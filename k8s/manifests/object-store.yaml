@@ -1,0 +1,33 @@
+# How step pods reach the artifact store is an open design question upstream
+# in axl. Whatever lands needs two things the cluster can provide now:
+#
+# 1. A stable in-cluster DNS name that does not encode which store KFP happens
+#    to ship. KFP 2.16 moved from MinIO to seaweedfs and kept the secret name
+#    `mlpipeline-minio-artifact` for compatibility; the service name did
+#    change. `object-store.kubeflow.svc.cluster.local` is an alias that only
+#    this file has to update if it changes again.
+#
+# 2. A namespaced secret the run ServiceAccount can read. The values mirror
+#    upstream's `mlpipeline-minio-artifact` (fixed in the 2.16.0 manifest as
+#    minio / minio123), in the env-var shape S3 clients pick up unchanged via
+#    envFrom. `workflow-runner` can also read it through the API: the
+#    pipeline-runner Role grants `secrets get` in this namespace.
+apiVersion: v1
+kind: Service
+metadata:
+  name: object-store
+spec:
+  type: ExternalName
+  externalName: seaweedfs.kubeflow.svc.cluster.local
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: axl-object-store
+type: Opaque
+stringData:
+  AWS_ACCESS_KEY_ID: minio
+  AWS_SECRET_ACCESS_KEY: minio123
+  AWS_ENDPOINT_URL: http://object-store.kubeflow.svc.cluster.local:8333
+  AWS_REGION: us-east-1
+  S3_BUCKET: mlpipeline
