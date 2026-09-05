@@ -69,6 +69,12 @@ k8s/down.sh --registry   # also the registry and every image pushed to it
 Recreating is `up.sh` again. Because the registry survives, images do not
 need re-pushing — that is what makes changing `cluster.yaml` affordable.
 
+A **reboot** also stops the cluster, without deleting it: kind's nodes are
+`restart=on-failure`, so they stay down while the registry comes back. Either
+`docker start homelab-control-plane homelab-worker`, which keeps KFP's
+database and artifacts, or re-run `up.sh`. See docs/10-kind.md — it matters
+here because the Wi-Fi watchdog can reboot this box on its own.
+
 ## Endpoints (from the LAN)
 
 | | |
