@@ -94,7 +94,13 @@ nodes:
   # ingress-nginx's kind manifest binds hostPort 80/443 on the ingress-ready
   # node, so these are plain hostPort passthroughs, not NodePorts. Nothing on
   # the host listens on 80 or 443 today (only sshd and the stub resolver).
-  # Strike these two if you would rather keep 80/443 free for the host.
+  #
+  # Note these are bound from cluster creation, not from when an ingress is
+  # installed: kind publishes every mapping on the node container, so the host
+  # gives them up with nothing behind them. Accepted deliberately — a host-level
+  # reverse proxy is an alternative to a cluster ingress, not a companion, and
+  # adding the ingress later without these would cost a full rebuild.
+  # docs/10-kind.md has the trade in full, including the 8000/8443 middle path.
   - containerPort: 80
     hostPort: 80
     listenAddress: "0.0.0.0"
