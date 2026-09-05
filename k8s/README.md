@@ -81,5 +81,9 @@ here because the Wi-Fi watchdog can reboot this box on its own.
 |---|---|
 | KFP UI server, and the axl `--endpoint` | `http://homelab:8080` |
 | S3 (seaweedfs), bucket `mlpipeline` | `http://homelab:8333` |
-| Registry, plain HTTP, no auth | `homelab:5001` |
+| Registry, plain HTTP, no auth | pull by any name; **push** to `localhost:5001` (no config) or configure `insecure-registries` for `homelab:5001` |
 | Kubernetes API | `127.0.0.1:6443` on the box; from the laptop, via SSH `LocalForward` — see docs/10-kind.md |
+
+Working from the laptop — kubeconfig over an SSH forward, and which name to
+push images under — is in
+[docs/10-kind.md](../docs/10-kind.md#using-the-cluster-from-another-machine).

@@ -159,6 +159,9 @@ cat <<MSG
   kubeconfig context : kind-$CLUSTER_NAME
   KFP UI / axl       : http://$(hostname):8080     (axl submit --endpoint http://$(hostname):8080 ...)
   S3 (seaweedfs)     : http://$(hostname):8333     bucket mlpipeline, creds in secret axl-object-store
-  registry           : $(hostname):$REGISTRY_PORT  (docker push $(hostname):$REGISTRY_PORT/<image>; plain HTTP)
+  registry           : from this box, docker push localhost:$REGISTRY_PORT/<image>
+                       by hostname ($(hostname):$REGISTRY_PORT) only from a daemon with
+                       "insecure-registries": ["$(hostname):$REGISTRY_PORT"] — it is plain HTTP,
+                       and Docker exempts only 127.0.0.0/8. Nodes pull either name.
   disk               : docker system df; du -sh /var/lib/docker
 MSG
