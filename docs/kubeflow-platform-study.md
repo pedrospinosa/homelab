@@ -111,10 +111,11 @@ Host Provider proven end to end.
 before P4.**
 
 - **A separate cluster, not a conversion.** Add a `platform` profile and build
-  the multi-user stack there, with its own ports. The live standalone cluster
-  keeps running the demo and keeps matching dagship's nightly. Turning the
-  live install into a multi-user one in place would replace every Pipelines
-  deployment under a database that is in use.
+  the multi-user stack there, with its own ports. Turning the live install
+  into a multi-user one in place would replace every Pipelines deployment
+  under a database that is in use, with no way back. Built beside it, the
+  standalone cluster keeps working until the new one is proven, and is then
+  retired (decided 2026-11-14; spec P6).
 - **Same contract.** Each piece becomes a component rendered from the
   distribution at one pinned tag, with a `verify.sh`. The login flow, a
   refused request without a token, and one user being unable to read another
@@ -149,11 +150,12 @@ service other people depend on needs the Ethernet adapter first.
 - Two new phases: P4, the multi-user core with the demo's tools (options B
   and C), and P5, KServe with Knative. The matching dagship work is tracked in
   the dagship repository.
-- The earlier public-surface phase moved from P4 to P6.
 - Argo CD moved into P4, where it applies the multi-user stack from the first
-  component. Two long-lived clusters and about ten ordered components are its
-  justification. Moving the live standalone cluster onto it stays optional, as
-  P7.
+  component.
+- A new P6 cuts over to the multi-user cluster and retires the standalone
+  one, so the box ends with one Kubeflow. The standalone install survives
+  only as a disposable test profile.
+- The earlier public-surface phase is now P7.
 - Profiles gained `platform`, with a newer kind and Kubernetes than the other
   two.
 

@@ -27,6 +27,9 @@ Rebuild the homelab from git.
   hand first.
 - **Sharing:** peers can log in and work in a namespace of their own, on a
   multi-user Kubeflow built the same way, and later serve models from it.
+- **One platform at the end.** The multi-user Kubeflow is built beside today's
+  standalone one, proven, and then replaces it. Today's cluster is retired in
+  P6. Two Kubeflows run side by side only in between.
 
 ## 2. Not in scope
 
@@ -65,13 +68,14 @@ New in this spec, open to objection in review:
 | D8 | The entry point is a bash script, `./hl`, not a Makefile. A thin Makefile forwards to it. | `make` is not installed on the box, and installing it needs root. The platform layer's rule is that nothing after `scripts/05-k8s-host.sh` needs root. |
 | D9 | Profiles. Every script takes a profile that names the cluster and its host ports. `homelab` is the live cluster. `test` is a second kind cluster on the same box with shifted ports. | This is what makes the work testable without tearing down the live cluster (section 6). |
 | D10 | No script changes kubectl's current context. Each one passes `--context kind-$CLUSTER_NAME`. | With two clusters on one box, a script that relies on the current context will eventually act on the wrong one. The Trainer kit does this today (`kubectl config use-context kind-homelab`). |
-| D11 | Destroying the live cluster needs a flag that no default supplies: `--yes-destroy-live`. | `down` on the live profile discards KFP's database and 200 Gi artifact store. |
+| D11 | Destroying a long-lived cluster needs a flag that no default supplies: `--yes-destroy-live`. This protects `homelab` until P6 and `platform` from P4 on. | `down` on such a profile discards a KFP database and an artifact store that people use. |
 | D12 | Tools the platform layer needs (kind, kubectl, helm, kubeconform, shellcheck) are fetched pinned and checksummed into `~/.local/bin`, the way `k8s/up.sh` already does for kind and kubectl. | Same rule as D8: no root. |
 | D13 | One phase is one or more pull requests against `master`. Pedro merges. | Matches how dagship and the host repository are run, and gives each phase its review point. |
-| D16 | The multi-user stack is a third cluster, the `platform` profile, not a conversion of the live one. | Converting in place replaces every Pipelines deployment under a database in use. The live standalone cluster keeps running the demo and keeps matching dagship's nightly. |
+| D16 | The multi-user stack is built as a separate cluster, the `platform` profile, not by converting the live one. | Converting in place replaces every Pipelines deployment under a database in use, with no way back. Built beside it, the old cluster keeps working until the new one is proven (D20). |
 | D17 | The multi-user stack is rendered from the Kubeflow Community Distribution at one pinned tag. First 26.03.1, then an upgrade to 26.10.0 inside the same phase. | 26.03.1 carries KFP 2.16.1, the version dagship pins, so the first build has one unknown and not two. The upgrade is then the first real test of render, diff, apply, and it is where dagship meets KFP 2.18. 26.03 is near the end of its support window, so it is a starting point only. |
 | D18 | Models are written through MLflow and read by KServe straight from the store. | MLflow's proxied artifacts keep write credentials in one pod. KServe has no MLflow URI; it reads `s3://`. So each user namespace gets a read-only credential for the model prefix, and nothing else changes in the MLflow design. |
-| D19 | Argo CD applies the `platform` clusters, starting in P4. It was the last phase and optional; it moved forward on 2026-11-14. | The multi-user stack is about ten components with strict ordering and an upgrade inside the phase, and it makes two long-lived clusters. That is the job a GitOps controller exists for, and the homemade part of this plan is exactly that job. What is in git does not change: the same rendered manifests, the same `verify.sh`. Only who applies them does. |
+| D19 | Argo CD applies the `platform` clusters, starting in P4. It was the last phase and optional; it moved forward on 2026-11-14. | The multi-user stack is about ten components with strict ordering and an upgrade inside the phase, and it becomes the one cluster other people depend on. That is the job a GitOps controller exists for, and the homemade part of this plan is exactly that job. What is in git does not change: the same rendered manifests, the same `verify.sh`. Only who applies them does. |
+| D20 | One long-lived cluster at the end. Once the multi-user cluster is proven (P6-1), clients move to it and the standalone cluster is deleted. Agreed 2026-11-14. | Keeping two Kubeflows means two of everything to patch, back up and explain, and the robust one is the one being built. The standalone install survives only as the disposable `test` profile, because that is the shape dagship's nightly CI runs. |
 
 ## 4. Repositories and the boundary
 
@@ -149,6 +153,11 @@ A profile is a file of variables. Scripts read the one named by `-p` or
 The `platform` profile is tested on a fourth, disposable cluster with the same
 settings and shifted ports (`platform-test`), exactly as `test` stands in for
 `homelab`.
+
+After P6 the `homelab` column is gone: its cluster is deleted and its profile
+file removed. `platform` is the one long-lived profile, `platform-test` its
+disposable twin, and `test` stays as a disposable standalone KFP for checking
+dagship against the same setup its nightly CI uses.
 
 - **C4.** `cluster/kind.yaml.tmpl` is today's `k8s/kind/cluster.yaml` with only
   the name, the node image and the host ports templated. Comments are kept.
@@ -244,8 +253,8 @@ is only ever adopted in place.
 - **A host reinstall.** There is no second MacBook. The host scripts get
   shellcheck and `scripts/check.sh`, a read-only report of whether the box
   matches what the scripts would produce.
-- **A stranger's machine.** Until P6, "clean clone" means a fresh clone on
-  the same box. P6 adds a GitHub Actions run on a hosted runner, which is the
+- **A stranger's machine.** Until P7, "clean clone" means a fresh clone on
+  the same box. P7 adds a GitHub Actions run on a hosted runner, which is the
   first machine that has never seen this setup.
 - **Real peers.** T9 uses two test users created for the test. A real peer
   logging in from outside the house is checked once, by hand, at the end of P4.
@@ -461,34 +470,56 @@ the gateway, logins, namespaces and the wildcard name.
   call it without a token.
 - **Needs Pedro:** merges.
 - **Risk:** Knative asks for about 1.45 CPU on its own. Fine on this box,
-  too much for the hosted runner in P6-3, which already allows a reduced
+  too much for the hosted runner in P7-3, which already allows a reduced
   profile.
 
-### P6. Public surface (S)
+### P6. Cut over, and retire the standalone cluster (M)
+
+Two Kubeflows are a transition, not a result (D20). This phase ends it. It
+starts when P6-1 holds, which may be before or after P5: the two are
+independent.
 
 | ID | Requirement |
 |---|---|
-| P6-1 | The demo's decision D: whether this repository goes public, or stays private and the demo repository carries what a reader needs. The recommendation is that it goes public and the demo pins it by tag. |
-| P6-2 | Public-readiness: a secret scan of the whole history is clean; no LAN address or hostname is hard-coded outside a profile; a LICENSE exists and the notices of rendered upstream manifests are kept; the README works for someone who has never seen the box. |
-| P6-3 | A GitHub Actions job runs `up`, `verify` and `e2e` on a hosted runner with a `ci` profile. This is the stranger's clean clone. If the full stack does not fit a hosted runner, the job runs KFP plus one component at a time, and the README says so. |
+| P6-1 | **Proven** means all of: P4 is merged; the demo's workflow runs green on `platform` as an ordinary user; dagship's own cluster tests (the nightly's conformance and parity suite) pass against `platform`; the cluster has come back by itself from one real reboot; and it has run for 14 days with no repair by hand. |
+| P6-2 | **What is kept is decided per data set and written down before anything moves:** KFP run history, pipeline artifacts, MLflow experiments and registered models. The default is that MLflow's registered models and their artifacts move, and KFP run history does not, since runs can be re-run and the host docs already call that data disposable. Pedro signs the list. |
+| P6-3 | A final backup of the standalone cluster is taken and kept on disk for 30 days: a MySQL dump, MLflow's database, and a copy of the `mlpipeline` bucket. **Restoring it is tested once**, into a disposable `test` cluster, before P6-5. |
+| P6-4 | Every client points at the new cluster: dagship Run Configs and endpoints, model-sandbox, the demo, the docs in both repositories. Nothing refers to `homelab:8080` or `:8333` any more. For 7 days the old cluster stays up but unused, as the way back. |
+| P6-5 | The standalone cluster is deleted with `./hl -p homelab down --yes-destroy-live`, on Pedro's explicit yes. Its volumes and unused node images are removed. The `homelab` profile file is removed. |
+| P6-6 | The boot unit from P2-2 starts `platform`. The host docs and the watchdog docs describe one cluster. |
+| P6-7 | Host ports 80 and 443 are free again. The gateway is reached on them, so peers use a plain `https://name/` (Q4). |
+| P6-8 | The `test` profile still builds a standalone KFP from nothing and passes `verify` and `e2e`, so the setup dagship's nightly uses can be reproduced on demand. |
 
-- **Tests:** the secret scan, and the P6-3 job green.
-- **Needs Pedro:** the decision in P6-1, and the visibility change itself.
+- **Tests:** the P6-3 restore. T2 to T4 on `test` after the removal (P6-8).
+  `verify`, `e2e` and T9 on `platform` after P6-4 and again after P6-5. A
+  search of both repositories and of dagship's and model-sandbox's configs for
+  the old endpoints returns nothing.
+- **Done when:** one Kubeflow runs on the box, everything uses it, and the old
+  one could still be rebuilt from the backup for 30 days.
+- **Needs Pedro:** the signed list in P6-2. The explicit yes for P6-5, which
+  cannot be undone once the backup expires. Sudo for the boot unit and for
+  P6-7.
+- **Way back:** until P6-5, moving back is repointing clients. After it, the
+  way back is rebuilding a standalone cluster with the `test` profile's
+  settings and restoring the backup, which P6-3 has already rehearsed.
+- **Risks:**
+  - The long-lived cluster no longer matches dagship's nightly (KFP 2.16.0
+    standalone). A failure on it can now be an environment difference and not
+    a bug. P6-8 keeps the matching setup one command away.
+  - The demo is built on the standalone cluster first. It has to run on the
+    multi-user one before P6-1 can hold, so that move belongs in the demo's
+    own plan.
 
-### P7. Argo CD for the live cluster (S, optional)
-
-After P4, Argo CD applies the `platform` clusters and scripts apply the live
-standalone one. This phase closes that gap. It starts only on Pedro's go-ahead.
+### P7. Public surface (S)
 
 | ID | Requirement |
 |---|---|
-| P7-1 | The `homelab` profile sets `GITOPS=1`. Its components (`kfp`, `trainer`, and the demo's) become Applications generated the same way as in P4-13. |
-| P7-2 | Adoption changes nothing that is running: before the switch, `./hl -p homelab diff` shows no drift, and after it every Application is synced without a single resource being replaced. |
-| P7-3 | The same is done first on `test`. |
+| P7-1 | The demo's decision D: whether this repository goes public, or stays private and the demo repository carries what a reader needs. The recommendation is that it goes public and the demo pins it by tag. |
+| P7-2 | Public-readiness: a secret scan of the whole history is clean; no LAN address or hostname is hard-coded outside a profile; a LICENSE exists and the notices of rendered upstream manifests are kept; the README works for someone who has never seen the box. |
+| P7-3 | A GitHub Actions job runs `up`, `verify` and `e2e` on a hosted runner with a `ci` profile. This is the stranger's clean clone. If the full stack does not fit a hosted runner, the job runs KFP plus one component at a time, and the README says so. |
 
-- **Tests:** T8 on `test`, then P7-2's check on the live cluster, then
-  `verify` and `e2e`.
-- **Needs Pedro:** the go-ahead.
+- **Tests:** the secret scan, and the P7-3 job green.
+- **Needs Pedro:** the decision in P7-1, and the visibility change itself.
 
 ## 9. Order with the demo plan
 
@@ -501,10 +532,11 @@ standalone one. This phase closes that gap. It starts only on Pedro's go-ahead.
 | 4 Redis and Feast repo | P1 | P3-3, then the demo's Feast repo |
 | 5 MLflow | P1 | P3-4 |
 | 6 to 8 Workflow, run, lineage check | P3 | demo work, not here |
-| D Public surface | P3 | P6 |
+| D Public surface | P3 | P7 |
 
 P2 is independent and fits anywhere after P1. P4 and P5 are not demo steps;
-the demo runs on the live standalone cluster and does not wait for them.
+the demo starts on the standalone cluster and does not wait for them. It must
+run on the multi-user cluster before the standalone one is retired (P6-1).
 
 ## 10. Risks and open questions
 
@@ -514,13 +546,13 @@ the demo runs on the live standalone cluster and does not wait for them.
 | R2 | The watchdog reboots the box during a test. | Until P2 lands, the cluster must be restarted by hand afterwards. P2 fixes it. |
 | R3 | First `up` of the test cluster pulls about ten KFP images over weak Wi-Fi. | Slow once. Images stay in Docker's cache for later rebuilds. |
 | R4 | Two clusters share one Docker network and one registry. | Intended. Node names differ by cluster name, and registry wiring is per node. |
-| R5 | A hosted runner for a private repository is small. | P6-3 allows the reduced `ci` profile. |
+| R5 | A hosted runner for a private repository is small. | P7-3 allows the reduced `ci` profile. |
 | Q1 | Should the default branch be `master` (as in dagship, atlas and the host repository) or `main` (as in model-sandbox)? | Created as `master`. Cheap to change before P0. |
 | Q2 | Should P0-2 keep `~/dev/dagship-io/homelab` as the checkout path on the box? | Assumed yes, since nothing else refers to it. |
-| R6 | Four clusters on one box at the worst moment (live, test, platform, platform-test). | About 3.6 GB for a standalone cluster and about 12 GB for the multi-user stack, against 62 GB. The disposable two are deleted after each run. |
+| R6 | Four clusters on one box at the worst moment (live, test, platform, platform-test). | About 3.6 GB for a standalone cluster and about 12 GB for the multi-user stack, against 62 GB. The disposable two are deleted after each run, and the live one goes in P6. |
 | R7 | 26.03 leaves community support around the end of 2026. | D17: it is where P4 starts, not where it stays. |
-| Q3 | Should the live standalone cluster also move to Argo CD (P7)? | Specified, but gated on a go-ahead. |
-| Q4 | The live cluster holds host ports 80 and 443, reserved for an ingress that does not exist. Should the `platform` cluster have them, so peers use a plain `https://name/`? | Assumed no for now: `platform` uses 8443 and 8880, because freeing 80 and 443 means rebuilding the live cluster. |
+| Q3 | Is 14 days without a manual repair the right bar for "proven" (P6-1), and 30 days the right time to keep the backup? | Assumed yes. |
+| Q4 | The live cluster holds host ports 80 and 443, and kind cannot move a port to another cluster. How does the multi-user cluster get them at cutover? | Assumed: it is created on 8443 and 8880, and after P6-5 a redirect on the host sends 443 and 80 to them. The alternative is to rebuild it once on the real ports before peers have data on it. |
 | Q5 | Who are the peers, and do they log in with a fixed list of users or with GitHub? | Needed before P4-3. |
 | Q6 | Which domain carries the name, and is Tailscale acceptable? | Needed before P4-5 and P4-6. |
 
@@ -528,15 +560,15 @@ the demo runs on the live standalone cluster and does not wait for them.
 
 | Phase | Needed |
 |---|---|
-| Spec | Review and merge PR #1. Answer Q1 to Q3. |
+| Spec | Review and merge PR #1. Answer Q1 and Q2 now; Q3 to Q6 before P4. |
 | P0 | Merge host PR #11. Run `scripts/02` and `scripts/03` with sudo. Two read-only sudo commands. |
 | P1 | Merges in both repositories. |
 | P2 | Sudo for `scripts/07`. One reboot. A yes before the registry cleanup. |
 | P3 | Merges. |
 | P4 | Peers and login method. A domain and DNS API token. Tailscale login. An Ethernet adapter. A read-only deploy key on GitHub. Merges here and in dagship. |
 | P5 | Merges. |
-| P6 | The public-or-private decision. The visibility change. |
-| P7 | The go-ahead. |
+| P6 | The signed list of what data is kept. The explicit yes to delete the old cluster. Sudo for the boot unit and the port redirect. |
+| P7 | The public-or-private decision. The visibility change. |
 
 ## 12. Changes to this spec
 
@@ -545,3 +577,4 @@ the demo runs on the live standalone cluster and does not wait for them.
 | 2026-11-14 | First draft. |
 | 2026-11-14 | Sharing with peers added before implementation. New P4 (multi-user Kubeflow) and P5 (KServe and Knative). The old P4 (public surface) is now P6 and the old P5 (GitOps) is now P7. Decisions D14 to D18, a `platform` profile, test level T9, questions Q4 to Q6. |
 | 2026-11-14 | Argo CD moved from the last phase into P4 (D19, C13, P4-12 to P4-16). It applies the multi-user stack from its first component. P7 shrinks to moving the live standalone cluster onto it, still optional. |
+| 2026-11-14 | One platform at the end (D20). New P6: cut over and retire the standalone cluster once the multi-user one is proven. Public surface moved from P6 to P7. The optional phase that put the live standalone cluster on Argo CD was removed, since that cluster is retired. Q3 and Q4 rewritten. |
