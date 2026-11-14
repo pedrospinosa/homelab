@@ -144,13 +144,15 @@ service other people depend on needs the Ethernet adapter first.
 
 ## What this changed in the spec
 
-- Section 2 lists "the full Kubeflow platform" as not in scope. Option B or C
-  replaces that line with a narrower one.
-- A new phase between P3 and P4, about L in size, with a matching item of
-  dagship work that lives in the dagship repository.
-- Profiles gain a third entry, `platform`, with a newer kind and Kubernetes
-  than the other two.
-- P5 (Argo CD) gets its justification: there would be two long-lived clusters.
+- Section 2 no longer excludes the Kubeflow platform as a whole. It excludes
+  Workspaces, Notebooks v1, Katib, Hub, Knative Eventing and Ray.
+- Two new phases: P4, the multi-user core with the demo's tools (options B
+  and C), and P5, KServe with Knative. The matching dagship work is tracked in
+  the dagship repository.
+- The earlier public-surface phase moved from P4 to P6, and Argo CD from P5 to
+  P7. Argo CD now has its justification: two long-lived clusters.
+- Profiles gained `platform`, with a newer kind and Kubernetes than the other
+  two.
 
 ## Open questions
 
