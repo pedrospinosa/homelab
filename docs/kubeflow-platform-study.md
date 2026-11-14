@@ -5,7 +5,7 @@
 | Date | 2026-11-14 |
 | Question | To share this Kubeflow with peers, is Kubeflow's authentication layer needed? What does Kubeflow ship today, and how much of it should the homelab run? |
 | Sources | [kubeflow/community-distribution](https://github.com/kubeflow/community-distribution) at tag `26.10.0` (README, release notes, `common/`, `applications/`), tag `26.03.1` for comparison, the READMEs of `kubeflow/hub`, `kubeflow/katib`, `kubeflow/sdk`, `kubeflow/mlflow-integration`, and dagship `master` (`dagship/sdk/providers/kfp.py`, `pyproject.toml`) |
-| Status | Findings and a recommendation. Nothing here is in [spec.md](spec.md) yet. |
+| Status | Findings and a recommendation. Adopted on 2026-11-14 as P4 and P5 of [spec.md](spec.md), without Workspaces, Katib or Hub. |
 
 ## Short answer
 
@@ -142,7 +142,7 @@ Two things are needed for peers whatever the option:
 And one thing no component fixes: the box is on Wi-Fi at about -72 dBm. A
 service other people depend on needs the Ethernet adapter first.
 
-## What this would change in the spec
+## What this changed in the spec
 
 - Section 2 lists "the full Kubeflow platform" as not in scope. Option B or C
   replaces that line with a narrower one.
