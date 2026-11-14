@@ -21,6 +21,7 @@ source "$(dirname "$0")/../lib/common.sh"
 hl_load_versions
 cd "$HL_ROOT"
 
+hl_require git curl envsubst python3-yaml
 hl_tool shellcheck
 hl_tool kubeconform
 
@@ -100,7 +101,8 @@ c3_exempt() {
     versions.env|*.md) return 0 ;;
     components/*/manifests/*) return 0 ;;   # rendered: says which pin made it
     tests/fixtures/*) return 0 ;;           # recorded: what the live cluster was made from
-    tests/e2e/iris/iris_example.py) return 0 ;;   # rendered from dagship's sdist
+    tests/e2e/iris/iris_example.py|tests/e2e/iris/pyproject.toml|tests/e2e/iris/uv.lock)
+      return 0 ;;                           # rendered by tests/e2e/render.sh
   esac
   return 1
 }

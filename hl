@@ -94,7 +94,9 @@ case "$verb" in
 
   diff)
     # A dry run, so taking over fields another manager owns costs nothing and
-    # shows the state `up` would leave. Exit: 0 no drift, 1 drift, 2 error.
+    # shows the state `up` would leave. Three parts per component: the
+    # manifests (kubectl diff), the replicas `up` restores, and the objects
+    # its install.sh creates (drift.sh). Exit: 0 no drift, 1 drift, 2 error.
     hl_load_profile
     rc=0
     while read -r c; do
@@ -110,6 +112,20 @@ case "$verb" in
           *) err "$c: ${f##*/} diff failed (exit $r)"; rc=2 ;;
         esac
       done
+      # Replicas a manifest leaves out are not in what apply owns, so
+      # kubectl diff cannot see them; `up` restores them (hl_restore_replicas).
+      if ! hl_replicas_drift "$HL_ROOT"/components/"$c"/manifests/*.yaml; then
+        err "$c: replicas drift"; (( rc < 1 )) && rc=1
+      fi
+      # Objects install.sh creates instead of committing them (Secrets, D5).
+      if [[ -x "$HL_ROOT/components/$c/drift.sh" ]]; then
+        set +e; "$HL_ROOT/components/$c/drift.sh"; r=$?; set -e
+        case "$r" in
+          0) ok "$c: created objects present" ;;
+          1) err "$c: created objects drift"; (( rc < 1 )) && rc=1 ;;
+          *) err "$c: drift.sh failed (exit $r)"; rc=2 ;;
+        esac
+      fi
     done < <(hl_components)
     exit "$rc"
     ;;

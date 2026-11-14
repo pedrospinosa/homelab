@@ -41,8 +41,8 @@ networking:
 # Both nodes run KIND_NODE_IMAGE from versions.env: the image the pinned kind
 # was released with. kind requires the digest, not just the tag, to guarantee
 # an image built for that release (see the release notes linked there).
-# Kubernetes 1.33; the pinned KFP's own CI runs on 1.34 (and 1.29 for one
-# job), so 1.33 sits inside the range they test.
+# The pinned KFP's own CI runs on the next Kubernetes minor up (and an older
+# one for one job), so this node image's sits inside the range they test.
 nodes:
 - role: control-plane
   image: ${KIND_NODE_IMAGE}

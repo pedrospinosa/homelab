@@ -11,8 +11,9 @@
 # Safe to re-run after an interruption (C11): every step checks for its
 # result first. Components are not installed here; `hl up` does that next.
 #
-# Never changes kubectl's current context (D10): kind's create and export
-# both switch it, and hl_keep_context switches it back.
+# Never changes kubectl's current context (D10): kind writes only to a
+# temporary kubeconfig, and hl_merge_kubeconfig copies the new cluster's
+# entries into the real one without touching its current context.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -40,6 +41,7 @@ if (( watches < 524288 || instances < 512 )); then
   die "inotify limits too low (max_user_watches=$watches max_user_instances=$instances): run scripts/05-k8s-host.sh."
 fi
 
+hl_require docker curl jq envsubst git python3-yaml
 hl_tool kind
 hl_tool kubectl
 
@@ -68,20 +70,24 @@ ok "registry $REGISTRY_NAME (localhost:$REGISTRY_PORT)"
 
 # --- cluster ------------------------------------------------------------------
 
+tmpkube="$(mktemp)"
+trap 'rm -f "$tmpkube"' EXIT
 if hl_cluster_exists; then
   ok "kind cluster '$CLUSTER_NAME' exists"
 else
   info "creating kind cluster '$CLUSTER_NAME' from cluster/kind.yaml.tmpl"
   config="$(mktemp)"
-  trap 'rm -f "$config"' EXIT
   "$HL_ROOT/cluster/render-kind.sh" > "$config"
-  hl_keep_context kind create cluster --name "$CLUSTER_NAME" --config "$config" --wait 180s
+  kind create cluster --name "$CLUSTER_NAME" --config "$config" --kubeconfig "$tmpkube" --wait 180s
+  rm -f "$config"
 fi
 
-# The context must exist in the kubeconfig for `kc` to work. Exported only
-# when missing, so a re-run leaves the kubeconfig untouched.
+# The context must be in the real kubeconfig for `kc` to work. Merged only
+# when missing, so a re-run leaves the kubeconfig untouched; a run interrupted
+# between create and merge lands here on the next try.
 if ! kubectl config get-contexts -o name 2>/dev/null | grep -qx "$KCTX"; then
-  hl_keep_context kind export kubeconfig --name "$CLUSTER_NAME" >/dev/null
+  kind export kubeconfig --name "$CLUSTER_NAME" --kubeconfig "$tmpkube" >/dev/null 2>&1
+  hl_merge_kubeconfig "$tmpkube"
 fi
 ok "context $KCTX (current context unchanged)"
 
@@ -93,6 +99,13 @@ for node in $(kind get nodes --name "$CLUSTER_NAME"); do
     docker start "$node" >/dev/null
   fi
 done
+# Right after `docker start` the API server refuses connections, and
+# `kubectl wait` gives up on that at once instead of retrying.
+for _ in $(seq 1 60); do
+  kc get --raw /readyz >/dev/null 2>&1 && break
+  sleep 3
+done
+kc get --raw /readyz >/dev/null || die "the API server of '$CLUSTER_NAME' is not ready after 180s"
 kc wait --for=condition=Ready node --all --timeout=180s >/dev/null
 ok "every node Ready"
 

@@ -15,7 +15,10 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_versions
+hl_require curl jq tar envsubst uv
 here="$HL_ROOT/tests/e2e/iris"
+have_uv="$(uv --version | awk '{print $2}')"
+[[ "$have_uv" == "$UV_VERSION" ]] || info "e2e: uv here is $have_uv, the pin is $UV_VERSION; if uv.lock changes, check it is not only uv's format"
 sdist="dagship-${DAGSHIP_VERSION}.tar.gz"
 
 tmp="$(mktemp -d)"

@@ -24,6 +24,7 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_versions
+hl_require git curl python3
 hl_tool kubectl
 
 here="$HL_ROOT/components/trainer"

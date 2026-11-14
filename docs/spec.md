@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft, for review in PR #1. Nothing here is implemented. |
+| Status | Approved in PR #1. P0 done; P1 in progress. Section 12 records where the work changed this spec. |
 | Date | 2026-11-14 |
 | Sources | [kubeflow-platform-study.md](kubeflow-platform-study.md) (what sharing needs), [Homelab as Code](https://claude.ai/artifact/BNtsKvXWG3QrVs9xFbaX22) (inventory and roadmap), [Dagship ML Platform Demo](https://claude.ai/artifact/FHveowfNhKok6Pv56iHLW2) (the proposal whose infrastructure this builds) |
 | Facts read from the box | 2026-11-14 |
@@ -183,6 +183,7 @@ Each `components/<name>/` has:
 | `verify.sh` | Print one `ok` or `FAIL` line per assertion and exit 1 if any failed. Be read-only unless given `--smoke`. | Leave anything behind. Smoke resources are labelled `homelab.dagship.io/smoke=true` and removed on exit. |
 | `uninstall.sh` | Remove what `install.sh` added. Ask first unless `--yes`. | Run against the live profile without `--yes-destroy-live`. |
 | `README.md` | Say what it is, which version, why that version, and what has gone wrong before. | |
+| `drift.sh` (optional) | Check the objects `install.sh` creates instead of committing (Secrets, D5): exit 0 as install would leave them, 1 if not, with a line saying which. `hl diff` runs it. | Change anything. |
 
 - **C6.** `components/ORDER` lists every component in install order. A
   profile names the ones it installs. `hl up` installs those in that order,
@@ -588,3 +589,4 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 | 2026-11-14 | One platform at the end (D20). New P6: cut over and retire the standalone cluster once the multi-user one is proven. Public surface moved from P6 to P7. The optional phase that put the live standalone cluster on Argo CD was removed, since that cluster is retired. Q3 and Q4 rewritten. |
 | 2026-11-14 | P0 done: `scripts/01` added to what P0 needs from Pedro, since `check.sh` found the t2 apt key in its old place. |
 | 2026-11-14 | P1: `lib/`, `tests/fixtures/` and the two moved docs added to the layout. C3 exempts Markdown and recorded files. C4 allows the gateway block to be dropped per profile. P1 needs a read token for CI's Trainer render. |
+| 2026-11-14 | P1 review: `hl diff` now also reports the replicas `up` restores and, through a component's optional `drift.sh` (5.3), the objects `install.sh` creates. KFP's `axl-object-store` Secret moved out of the overlays into `install.sh` (D5); the live cluster lacked it. D10 is met by kind writing to a temporary kubeconfig and merging, not by switching the context and back. |

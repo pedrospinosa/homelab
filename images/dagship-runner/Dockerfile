@@ -6,8 +6,8 @@
 ARG PYTHON_BASE_IMAGE
 FROM ${PYTHON_BASE_IMAGE}
 
-ARG RUNNER_UV_VERSION
-RUN pip install --no-cache-dir "uv==${RUNNER_UV_VERSION}"
+ARG UV_VERSION
+RUN pip install --no-cache-dir "uv==${UV_VERSION}"
 
 WORKDIR /app
 

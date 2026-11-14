@@ -5,7 +5,9 @@
 #            produce. Weekly, since upstream tags can move, and on demand.
 #
 # Neither needs a cluster. The tools come from versions.env through
-# lib/common.sh, exactly as on the box.
+# lib/common.sh, exactly as on the box. Actions are pinned by commit, with
+# the release they are in a comment; versions.env cannot hold them, since
+# GitHub reads `uses:` before anything runs.
 
 name: ci
 
@@ -25,7 +27,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # tests/lint.sh parses YAML with the system Python in isolated mode.
       - run: sudo apt-get install -y --no-install-recommends python3-yaml
       - run: ./hl lint
@@ -34,8 +36,13 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # uv locks the e2e project, so its version is a pin like any other.
+      - id: pins
+        run: grep -E '^UV_VERSION=' versions.env | tr -d '"' >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: ${{ steps.pins.outputs.UV_VERSION }}
       # components/trainer/render.sh reads dagship's deploy/kubeflow-trainer/
       # from the git tag v$DAGSHIP_VERSION, in a private repository. It needs
       # a read-only token in the DAGSHIP_READ_TOKEN secret; without one, the
@@ -43,7 +50,7 @@ jobs:
       - id: token
         run: echo "present=${{ secrets.DAGSHIP_READ_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
       - if: steps.token.outputs.present == 'true'
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: dagship-io/dagship
           token: ${{ secrets.DAGSHIP_READ_TOKEN }}

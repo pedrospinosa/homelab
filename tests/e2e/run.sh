@@ -20,6 +20,7 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
+hl_require uv jq python3
 hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up first."
 
 project="$HL_ROOT/tests/e2e/iris"

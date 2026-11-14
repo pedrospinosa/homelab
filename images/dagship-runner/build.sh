@@ -14,15 +14,19 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_versions
+hl_require docker curl jq
 
 here="$HL_ROOT/images/dagship-runner"
 image="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
 wheel="dagship-${DAGSHIP_VERSION}-py3-none-any.whl"
 label="org.dagship.homelab.source-hash"
 
+# C9: built on the box itself, never emulated.
+[[ "$(uname -m)" == x86_64 ]] || die "dagship-runner: builds only on an amd64 host (this is $(uname -m)); C9 forbids emulation."
+
 source_hash="$(
   { cat "$here/Dockerfile"
-    printf '%s\n' "$DAGSHIP_WHEEL_SHA256" "$PYTHON_BASE_IMAGE" "$RUNNER_UV_VERSION"; } | sha256sum | cut -d' ' -f1
+    printf '%s\n' "$DAGSHIP_WHEEL_SHA256" "$PYTHON_BASE_IMAGE" "$UV_VERSION"; } | sha256sum | cut -d' ' -f1
 )"
 # verify.sh compares the pushed image's label with this.
 [[ "${1:-}" == --print-hash ]] && { printf '%s\n' "$source_hash"; exit 0; }
@@ -46,7 +50,7 @@ echo "$DAGSHIP_WHEEL_SHA256  $ctx/$wheel" | sha256sum -c --quiet - >/dev/null 2>
 info "dagship-runner: building $image (linux/amd64)"
 docker buildx build --platform linux/amd64 \
   --build-arg "PYTHON_BASE_IMAGE=$PYTHON_BASE_IMAGE" \
-  --build-arg "RUNNER_UV_VERSION=$RUNNER_UV_VERSION" \
+  --build-arg "UV_VERSION=$UV_VERSION" \
   --build-arg "DAGSHIP_WHEEL=$wheel" \
   --label "$label=$source_hash" \
   --label "org.opencontainers.image.version=$DAGSHIP_VERSION" \

@@ -40,12 +40,16 @@ hl_tool kubectl
 
 if hl_cluster_exists; then
   info "deleting kind cluster '$CLUSTER_NAME'"
-  hl_keep_context kind delete cluster --name "$CLUSTER_NAME"
+  # Removes only this cluster's entries from the kubeconfig. If the current
+  # context was this cluster's, it is unset, since what it named is gone.
+  kind delete cluster --name "$CLUSTER_NAME"
 fi
 ok "no kind cluster '$CLUSTER_NAME'"
 
 if (( with_registry )); then
-  others="$(kind get clusters 2>/dev/null | grep -vx "$CLUSTER_NAME" || true)"
+  # If kind cannot list clusters, nothing proves the registry is unused.
+  all="$(kind get clusters 2>/dev/null)" || die "Not removing the registry: kind cannot list clusters."
+  others="$(grep -vx "$CLUSTER_NAME" <<<"$all" || true)"
   [[ -z "$others" ]] || die "Not removing the registry: other clusters use it: $(echo "$others" | tr '\n' ' ')"
   if docker inspect "$REGISTRY_NAME" >/dev/null 2>&1; then
     info "removing registry $REGISTRY_NAME and volume $REGISTRY_VOLUME"

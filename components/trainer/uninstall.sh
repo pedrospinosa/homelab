@@ -21,7 +21,7 @@ if [[ "$LONG_LIVED" == 1 ]]; then
   (( live )) || die "'$CLUSTER_NAME' is long-lived. Pass --yes-destroy-live to remove Trainer from it."
 elif (( ! yes && ! live )); then
   info "TrainJobs that will be deleted:"
-  kc get trainjobs -A --ignore-not-found
+  kc get trainjobs -A --ignore-not-found || true   # the CRD may be gone already
   read -rp "Uninstall Kubeflow Trainer and JobSet from '$CLUSTER_NAME'? [y/N] " go
   [[ "$go" =~ ^[yY]([eE][sS])?$ ]] || die "Left in place."
 fi

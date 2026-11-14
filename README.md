@@ -13,10 +13,19 @@ after that is here, and nothing here needs root.
 
 ## From a clean clone to a verified cluster
 
-On a Linux host with Docker, this user in the `docker` group and the inotify
-limits raised (on the homelab box, that is
-[`scripts/05-k8s-host.sh`](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/scripts/05-k8s-host.sh),
-the one step that needs root):
+On an amd64 Linux host with:
+
+- Docker, this user in the `docker` group, and the inotify limits raised. On
+  the homelab box that is
+  [`scripts/05-k8s-host.sh`](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/scripts/05-k8s-host.sh),
+  the one step that needs root.
+- `git`, `curl`, `jq`, `tar`, `envsubst` (`gettext-base`) and `python3` with
+  PyYAML (`python3-yaml`), from the distribution. Each script checks for the
+  ones it uses before it starts.
+- [`uv`](https://docs.astral.sh/uv/), for `e2e` and `render` only.
+
+`kind`, `kubectl`, `kubeconform` and `shellcheck` are fetched by the scripts,
+pinned and checksummed, into `~/.local/bin`.
 
 ```bash
 git clone https://github.com/dagship-io/homelab.git && cd homelab
@@ -25,8 +34,7 @@ git clone https://github.com/dagship-io/homelab.git && cd homelab
 ./hl -p test e2e        # dagship's iris example on the cluster, compared with a local run
 ```
 
-`up` installs `kind` and `kubectl` into `~/.local/bin`, pinned and
-checksummed. A first `up` pulls about ten images and takes several minutes;
+A first `up` pulls about ten images and takes several minutes;
 later ones are quick. Every verb is safe to run again after an
 interruption.
 
@@ -52,13 +60,17 @@ Every verb that touches a cluster takes a profile, and none has a default.
 Everything destructive happens on `test`. The live cluster is never torn down
 to prove anything: it is adopted in place and diffed against git.
 
+No script changes kubectl's current context. kind writes a new cluster's
+credentials to a temporary file, and only that cluster's entries are merged
+into your kubeconfig.
+
 ## Verbs
 
 ```
 ./hl -p <profile> up [--force-conflicts]    build or update everything
 ./hl -p <profile> verify [--smoke[=heavy]]  assertions; exit 1 on any FAIL
 ./hl -p <profile> e2e                       T3, end to end
-./hl -p <profile> diff                      committed manifests vs the cluster
+./hl -p <profile> diff                      what up would change: exit 0 none, 1 drift
 ./hl -p <profile> status                    nodes, unready deployments, endpoints
 ./hl -p <profile> down --yes                delete the cluster (registry kept)
 ./hl render                                 regenerate every rendered file

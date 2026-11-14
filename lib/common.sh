@@ -79,21 +79,39 @@ kc() { kubectl --context "$KCTX" "$@"; }
 
 hl_cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; }
 
-# Run a command that rewrites kubectl's current context (kind create and
-# export both do), then put the context back. D10 says no script changes it;
-# kind leaves no other way, so the change is undone instead.
-hl_keep_context() {
-  local prev rc=0
-  prev="$(kubectl config current-context 2>/dev/null || true)"
-  "$@" || rc=$?
-  if [[ -n "$prev" ]] && kubectl config get-contexts -o name 2>/dev/null | grep -qx "$prev"; then
-    kubectl config use-context "$prev" >/dev/null
+# The kubeconfig kubectl reads by default: the first entry of KUBECONFIG, or
+# ~/.kube/config.
+hl_kubeconfig() { local k="${KUBECONFIG:-$HOME/.kube/config}"; printf '%s\n' "${k%%:*}"; }
+
+# Merge a kubeconfig kind wrote (`kind ... --kubeconfig <tmp>`) into the real
+# one, leaving the current context exactly as it was (D10).
+#
+# kind never writes the real kubeconfig: create and export both switch its
+# current context, and doing that and switching back is not safe, since an
+# interruption in between (the normal case here, C11) would leave it switched.
+# Entries from <tmp> win over same-named old ones, so a recreated cluster's
+# new certificates replace the stale ones. The result is written beside the
+# real file and moved over it, so a reader never sees half a file.
+hl_merge_kubeconfig() {
+  local tmp="$1" real cur merged
+  real="$(hl_kubeconfig)"
+  mkdir -p "$(dirname "$real")"
+  [[ -f "$real" ]] || install -m 600 /dev/null "$real"
+  cur="$(KUBECONFIG="$real" kubectl config current-context 2>/dev/null || true)"
+  merged="$(mktemp "$real.hl.XXXXXX")"
+  KUBECONFIG="$tmp:$real" kubectl config view --flatten --raw > "$merged"
+  if [[ -n "$cur" ]]; then
+    KUBECONFIG="$merged" kubectl config use-context "$cur" >/dev/null
+  else
+    KUBECONFIG="$merged" kubectl config unset current-context >/dev/null
   fi
-  return "$rc"
+  chmod 600 "$merged"
+  mv "$merged" "$real"
 }
 
-# Server-side apply under one field manager, so `hl diff` predicts exactly
-# what `hl up` would do. HL_FORCE_CONFLICTS=1 takes over fields another
+# Server-side apply under one field manager, so `hl diff` predicts what
+# `hl up` would apply; the replicas `up` restores are reported separately
+# (hl_replicas_drift). HL_FORCE_CONFLICTS=1 takes over fields another
 # manager owns: needed once, to adopt objects created by client-side apply.
 hl_apply() {
   local force=()
@@ -110,8 +128,9 @@ hl_apply() {
 # the field over and the next apply conflicts. Scaling to the declared value
 # first fixes both: afterwards apply and the live object agree, so there is
 # nothing to conflict over. Found by tests/negative.sh (T5). Run before apply.
-hl_restore_replicas() {
-  local ns name want have
+# "<namespace> <name> <replicas>" for each Deployment in the given manifests:
+# the replicas it declares, or 1, Kubernetes' default, when it declares none.
+hl_manifest_replicas() {
   python3 -I -c '
 import sys, yaml
 for f in sys.argv[1:]:
@@ -119,12 +138,51 @@ for f in sys.argv[1:]:
         if isinstance(d, dict) and d.get("kind") == "Deployment":
             m = d["metadata"]
             print(m.get("namespace", ""), m["name"], d["spec"].get("replicas", 1))
-' "$@" | while read -r ns name want; do
+' "$@"
+}
+
+hl_restore_replicas() {
+  local ns name want have
+  hl_manifest_replicas "$@" | while read -r ns name want; do
     have="$(kc -n "$ns" get deploy "$name" -o jsonpath='{.spec.replicas}' 2>/dev/null)" || continue
     [[ -z "$have" || "$have" == "$want" ]] && continue
     info "restoring $ns/$name to $want replicas (found $have)"
     kc -n "$ns" scale deploy "$name" --replicas="$want" >/dev/null
   done
+}
+
+# For `hl diff`: print each Deployment whose live replicas differ from what
+# hl_restore_replicas would set, and fail if there is one. A field apply does
+# not own is invisible to `kubectl diff`, so this is how diff sees it.
+hl_replicas_drift() {
+  local ns name want have drift=0
+  while read -r ns name want; do
+    have="$(kc -n "$ns" get deploy "$name" -o jsonpath='{.spec.replicas}' 2>/dev/null)" || continue
+    if [[ -n "$have" && "$have" != "$want" ]]; then
+      printf '      %s/%s: %s replicas, %s wanted\n' "$ns" "$name" "$have" "$want"
+      drift=1
+    fi
+  done < <(hl_manifest_replicas "$@")
+  return "$drift"
+}
+
+# --- prerequisites -----------------------------------------------------------
+#
+# What the host must already have. D12 fetches the cluster tools, but these
+# come from the distribution, and finding one missing halfway through `up`
+# is the expensive way. `python3-yaml` means python3 that can import yaml.
+
+hl_require() {
+  local t missing=()
+  for t in "$@"; do
+    case "$t" in
+      python3-yaml) python3 -I -c 'import yaml' >/dev/null 2>&1 || missing+=("python3 with PyYAML (apt: python3-yaml)") ;;
+      envsubst)     command -v envsubst >/dev/null || missing+=("envsubst (apt: gettext-base)") ;;
+      uv)           command -v uv >/dev/null || missing+=("uv (https://docs.astral.sh/uv/)") ;;
+      *)            command -v "$t" >/dev/null || missing+=("$t") ;;
+    esac
+  done
+  (( ${#missing[@]} == 0 )) || die "Missing on this host: ${missing[*]}. See README, 'From a clean clone'."
 }
 
 # --- tools (D12, C2) ---------------------------------------------------------

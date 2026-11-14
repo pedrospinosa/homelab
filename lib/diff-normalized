@@ -69,4 +69,10 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Any failure of this script is trouble (2), never drift (1): `hl diff`
+    # must not read a crash as a difference.
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001
+        print(f"diff-normalized: {exc!r}", file=sys.stderr)
+        sys.exit(2)
