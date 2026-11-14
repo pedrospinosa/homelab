@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# Installs JobSet, the Trainer controller, the runtimes and the dagship RBAC, in that order.
-# Idempotent. Server-side apply is required: the CRDs exceed the client-side annotation limit.
+#
+# install.sh — JobSet, the Trainer controller, the stock runtimes, then
+# dagship's dispatcher RBAC and dagship-torch runtime, in that order.
+#
+# Server-side apply is required, not just preferred: the CRDs exceed the
+# client-side annotation limit. Each controller is waited for before the next
+# file, because the runtimes go through Trainer's admission webhook. Safe to
+# re-run; fetches nothing.
+
 set -euo pipefail
-export PATH="$HOME/.local/bin:$PATH"
-cd "$(dirname "$0")"
-kubectl config use-context kind-homelab >/dev/null
+# shellcheck source=lib/common.sh
+source "$(dirname "$0")/../../lib/common.sh"
+hl_load_profile
+m="$HL_ROOT/components/trainer/manifests"
 
-kubectl apply --server-side -f manifests/01-jobset.yaml
-kubectl -n kubeflow-system rollout status deploy/jobset-controller-manager --timeout=300s
+hl_apply -f "$m/01-jobset.yaml" >/dev/null
+kc -n kubeflow-system rollout status deploy/jobset-controller-manager --timeout=300s >/dev/null
+ok "trainer: JobSet controller ready"
 
-kubectl apply --server-side -f manifests/02-trainer.yaml
-kubectl -n kubeflow-system rollout status deploy/kubeflow-trainer-controller-manager --timeout=300s
+hl_apply -f "$m/02-trainer.yaml" >/dev/null
+kc -n kubeflow-system rollout status deploy/kubeflow-trainer-controller-manager --timeout=300s >/dev/null
+ok "trainer: Trainer controller ready"
 
-kubectl apply --server-side -f manifests/03-runtimes.yaml
-kubectl apply --server-side -f rbac.yaml
+hl_apply -f "$m/03-runtimes.yaml" >/dev/null
+hl_apply -f "$m/04-dagship.yaml" >/dev/null
+ok "trainer: runtimes, and dagship's RBAC and dagship-torch runtime, applied"

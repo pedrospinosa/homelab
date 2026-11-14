@@ -4,6 +4,8 @@
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
 metadata:
+  labels:
+    homelab.dagship.io/smoke: "true"
   name: dagship-smoke-b
   namespace: kubeflow
 spec:
@@ -11,7 +13,7 @@ spec:
     name: torch-distributed
   activeDeadlineSeconds: 300
   trainer:
-    image: homelab:5001/dagship-runner:0.1.0
+    image: ${RUNNER_IMAGE}
     numNodes: 1
     numProcPerNode: 1
     env:

@@ -27,7 +27,7 @@ spec:
                   restartPolicy: Never
                   containers:
                     - name: node
-                      image: homelab:5001/dagship-runner:0.1.0
+                      image: ${RUNNER_IMAGE}
 ---
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob

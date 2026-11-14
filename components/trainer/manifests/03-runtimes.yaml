@@ -1,4 +1,4 @@
-# Rendered by render.sh from kubeflow/trainer overlays/runtimes @ v2.3.0. Do not edit by hand.
+# Rendered by components/trainer/render.sh from kubeflow/trainer overlays/runtimes @ v2.3.0. Do not edit.
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: ClusterTrainingRuntime
 metadata:

@@ -1,4 +1,4 @@
-# Rendered by render.sh from kubeflow/trainer overlays/manager @ v2.3.0 (JobSet v0.12.0). Do not edit by hand.
+# Rendered by components/trainer/render.sh from kubeflow/trainer overlays/manager @ v2.3.0. Do not edit.
 ---
 apiVersion: v1
 kind: Namespace
