@@ -12,6 +12,10 @@
 #   squat     the registry holds the control plane's address and the worker
 #             starts first: what a reboot does, since the registry restarts
 #             by itself and joins the network before anything else
+#   moved     the control plane already running on another address (Docker
+#             restarted it after a crash): recover must restart it pinned
+#   stale     both nodes started by hand, not by recover: recover sees them
+#             running and must still wait until their pods are really back
 #
 # Each stage requires recover to exit 0, every node to be back on its
 # recorded address, and verify to pass at once, with no grace period.
@@ -77,6 +81,21 @@ docker network connect --ip "$(hl_node_recorded_ip "$cp_node")" kind "$REGISTRY_
 for n in "${nodes[@]:1}"; do docker start "$n" >/dev/null; done
 stage squat "$HL_ROOT/cluster/recover.sh"
 curl -fsS --max-time 5 -o /dev/null "http://localhost:${REGISTRY_PORT}/v2/" || { err "registry not answering after the squat stage"; failed=$((failed + 1)); }
+
+# Off its pinned address: reconnected on another one while stopped, then
+# started. Explicitly another one: left to itself, Docker tends to hand back
+# the same lowest free address, and the stage would test nothing.
+own="$(hl_node_recorded_ip "$cp_node")"
+docker stop "$cp_node" >/dev/null
+docker network disconnect kind "$cp_node"
+docker network connect --ip "${own%.*}.200" kind "$cp_node"
+docker start "$cp_node" >/dev/null
+[[ "$(hl_node_current_ip "$cp_node")" != "$own" ]] || die "moved: could not move $cp_node off $own"
+stage moved "$HL_ROOT/cluster/recover.sh"
+
+docker stop "${nodes[@]}" >/dev/null
+docker start "${nodes[@]}" >/dev/null
+stage stale "$HL_ROOT/cluster/recover.sh"
 
 info "reboot: $passed passed, $failed failed"
 (( failed == 0 ))

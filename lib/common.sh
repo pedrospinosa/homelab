@@ -115,17 +115,18 @@ hl_merge_kubeconfig() {
 
 # --- node addresses (P2) -----------------------------------------------------
 #
-# A kind node must come back on the address it was created with: its API
-# server certificate and etcd advertise that address, and kind does not
-# rewrite them when Docker hands out another one. After a reboot Docker can,
-# because the registry (restart=always) rejoins the `kind` network first, and
-# nodes start in whatever order something starts them. Shown on the test
-# cluster on 2026-11-14: two nodes swapped addresses, both claimed the same
-# InternalIP, and KFP and JobSet failed.
+# A kind node should come back on the address it was created with. After a
+# reboot Docker may hand it another: the registry (restart=always) rejoins
+# the `kind` network first and takes the lowest free address, and nodes
+# start in whatever order something starts them. kind's entrypoint repairs a
+# moved node's own certificate and kubelet flags, but the cluster still
+# broke when it happened on the test cluster on 2026-11-14: two nodes
+# swapped addresses, both reported the same InternalIP, JobSet crash-looped
+# and KFP stopped answering.
 #
-# So each node's creation address is recorded inside the node, while it is
-# provably still that address, and recover.sh pins it with a static IP before
-# the node starts. Docker reads the file from a stopped container too.
+# So each node's address is recorded inside the node, once, and recover.sh
+# pins it with a static IP before the node starts, so it never moves.
+# Docker reads the file from a stopped container too.
 
 HL_NODE_IP_FILE="/kind/homelab-node-ip"
 
@@ -138,10 +139,11 @@ hl_nodes() {
 hl_node_current_ip() { docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' "$1" 2>/dev/null; }
 hl_node_recorded_ip() { docker cp "$1:$HL_NODE_IP_FILE" - 2>/dev/null | tar -xO 2>/dev/null || true; }
 
-# Record each running node's address, once, and only when everything agrees
-# it is the creation address: the container's address, the kubelet's
-# node-ip, and on a control plane the API server's advertise address. kind
-# rewrites the kubelet's node-ip after a change, but not the API server's.
+# Record each running node's address, once, and only when the container's
+# address, the kubelet's node-ip and, on a control plane, the API server's
+# advertise address agree. That is the address the cluster is configured
+# for now; kind rewrites the other two after a move, so it is not proof of
+# the creation address, only of a consistent one.
 hl_record_node_ips() {
   local node cur flags adv
   while read -r node; do

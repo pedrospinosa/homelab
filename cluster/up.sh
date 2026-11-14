@@ -97,11 +97,12 @@ ok "context $KCTX (current context unchanged)"
 # Nodes stopped by a reboot are not "missing". recover.sh starts them on the
 # addresses they were created with, which a plain `docker start` does not
 # guarantee (see "node addresses" in lib/common.sh); on a running cluster it
-# changes nothing and only waits for it to be ready.
-"$HL_ROOT/cluster/recover.sh"
+# changes nothing. --cluster-only: wait for the cluster, not its workloads,
+# since repairing a component that is down is what the rest of `up` is for.
+"$HL_ROOT/cluster/recover.sh" --cluster-only
 
-# Record each node's creation address while it provably still is one, so a
-# later recover can pin it. Once per node.
+# Record each node's address, once, while every source agrees on it, so a
+# later recover can pin it (hl_record_node_ips).
 hl_record_node_ips
 
 # --- registry wiring, on every node of this cluster --------------------------

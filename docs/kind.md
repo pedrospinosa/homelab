@@ -390,36 +390,54 @@ in the host repository, runs after Docker at every boot, as the normal user:
 journalctl -u homelab-kind.service   # what it did at this boot
 ```
 
-`cluster/recover.sh` waits for Docker, starts each stopped node on the
-address it was created with, waits for the kubelets and the API server, and
-then waits until every pod on the restarted nodes has reported Ready since
-the restart. A watchdog reboot therefore costs the cluster a minute or two
-and nothing else: KFP's database and artifacts are on the nodes' volumes and
-survive. On a running cluster `recover` changes nothing.
+`cluster/recover.sh` waits for Docker and for a believable clock, starts
+each stopped node on its own address, waits for the kubelets and the API
+server, and then until every pod has reported Ready since its node last
+started. A watchdog reboot therefore costs the cluster a minute or two once
+the network is back, and nothing else: KFP's database and artifacts are on
+the nodes' volumes and survive. On a running cluster `recover` changes
+nothing. The unit runs beside the rest of boot (it does not hold it up), and
+`systemctl status homelab-kind.service` says whether this boot's recovery
+succeeded; it fails if any workload is still not Ready after ten minutes,
+naming it.
+
+### The clock at boot
+
+This box starts every boot with its clock about three months behind (the
+journal shows each boot beginning on 2026-07-27), and chrony puts it right
+about a minute later, over the network. With the clock that far back, every
+certificate in the cluster is "not yet valid". So `recover` first waits
+until the clock is past the moment the nodes last stopped, which Docker
+recorded while it was still right. After a watchdog reboot the network is
+often what failed, so that wait can be long; it gives up after 30 minutes
+and says why.
 
 ### Why a plain `docker start` is not enough
 
-A node must come back on the address it was created with: the API server's
-certificate and etcd advertise that address, and kind does not rewrite them
-when Docker hands out another. After a reboot Docker can, in two ways:
+A node should come back on the address it was created with. After a reboot
+Docker can hand it another, in two ways:
 
 - The registry restarts first and rejoins the `kind` network, taking the
   lowest free address, which is a node's.
 - Two clusters share the `kind` network. Nodes started in a different order
   swap addresses.
 
-Both were reproduced on the test cluster on 2026-11-14. After two nodes
-swapped, both reported the same InternalIP, the JobSet controller crash-looped
-and KFP stopped answering, while the API server itself was fine. Removing dead
-static-pod sandboxes, the remedy in earlier notes, does not help with that.
+Both were reproduced on the test cluster on 2026-11-14. kind's entrypoint
+repairs a moved node's own certificate and kubelet flags, but the cluster
+still broke: after two nodes swapped, both reported the same InternalIP, the
+JobSet controller crash-looped and KFP stopped answering, while the API
+server itself was fine. Removing dead static-pod sandboxes, the remedy in
+earlier notes, does not help with that.
 
-So `up` records each node's creation address inside the node
+So `up` records each node's address inside the node
 (`/kind/homelab-node-ip`), once, and only while its container address, its
 kubelet's node-ip and (on a control plane) the API server's advertise address
-all agree. `recover` pins that address as a static IP before the node
-starts, and moves the registry aside if it holds it: nodes reach the registry
-by name, so its own address does not matter. A node without a record (a
-cluster made before this) is started on whatever Docker gives, with a warning.
+all agree. `recover` pins that address as a static IP before the node starts,
+restarts a node it finds running on another address, and moves the registry
+aside if it holds the address (a trap puts it back however recover ends):
+nodes reach the registry by name, so its own address does not matter. A node
+without a record (a cluster made before this) is started on whatever Docker
+gives, with a warning.
 
 The dead-sandbox cleanup is still there, as a last resort: only if the API
 server is not ready after two minutes, and only the NotReady sandboxes of
@@ -427,8 +445,9 @@ etcd, kube-apiserver, kube-controller-manager and kube-scheduler. The kubelet
 removes other dead sandboxes on its own after a restart.
 
 `tests/reboot.sh` does all of this on purpose on a disposable profile: a
-clean stop, a kill with the cleanup forced, and the registry holding the
-control plane's address while the worker starts first.
+clean stop, a kill with the cleanup forced, the registry holding the control
+plane's address while the worker starts first, a node already running on
+another address, and nodes started by hand rather than by recover.
 
 ## Tear down and recreate
 

@@ -7,18 +7,21 @@
 #   ./hl registry-gc --apply    delete what the list shows, then reclaim space
 #
 # A tag is kept when anything refers to it:
-#   - an image in a pod, a workload template or a Trainer runtime in the
-#     cluster of ANY profile, by any of the names nodes pull it under
-#     (localhost:5001/..., homelab:5001/..., homelab.local:5001/...), or
+#   - an image in a pod, a workload template or a Trainer runtime in ANY kind
+#     cluster on the box (with a profile or not), by any of the names nodes
+#     pull it under (localhost:5001/..., homelab:5001/..., homelab.local:5001/...;
+#     a reference without a tag means :latest), or
 #   - its tag equals a value in versions.env (the runner and e2e images are
 #     tagged with DAGSHIP_VERSION).
 # Several tags can point at one manifest, and deleting a manifest removes all
 # of them, so a manifest is deleted only when none of its tags is kept.
 #
-# A cluster that exists but cannot be read makes the list incomplete, and
-# --apply then refuses: an image only that cluster uses would look unused.
-# --apply cannot be undone. It stops the registry for the garbage collection
-# (a few seconds, during which nothing can pull from it), then starts it.
+# A cluster that exists but cannot be read, or any lookup in it that fails,
+# makes the list incomplete, and --apply then refuses: an image only that
+# cluster uses would look unused. --apply cannot be undone. It stops the
+# registry for the garbage collection (a few seconds, during which nothing
+# can pull from it; a trap starts it again if interrupted). Manifests left
+# untagged are kept: something may refer to them by digest.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -42,24 +45,32 @@ trap 'rm -rf "$work"' EXIT
 
 incomplete=()
 : > "$work/used"
-for p in $(hl_profiles); do
-  cluster="$(hl_profile_cluster "$p")"
-  [[ -n "$cluster" ]] || die "registry-gc: profiles/$p.env sets no CLUSTER_NAME"
-  kind get clusters 2>/dev/null | grep -qx "$cluster" || continue
+hl_tool kind
+clusters="$(kind get clusters 2>&1)" || die "registry-gc: kind cannot list clusters ($clusters); nothing can be judged unused."
+[[ "$clusters" == "No kind clusters found." ]] && clusters=""
+for cluster in $clusters; do
   ctx="kind-$cluster"
   if ! kubectl --context "$ctx" get --raw /readyz >/dev/null 2>&1; then
     incomplete+=("$cluster")
     continue
   fi
-  for kind in pods deployments statefulsets daemonsets replicasets jobs cronjobs \
-              clustertrainingruntimes trainingruntimes trainjobs workflows; do
-    kubectl --context "$ctx" get "$kind" -A -o json 2>/dev/null | jq -r '.. | .image? // empty | strings' >> "$work/used" || true
+  for res in pods deployments statefulsets daemonsets replicasets jobs cronjobs \
+             clustertrainingruntimes trainingruntimes trainjobs workflows; do
+    if out="$(kubectl --context "$ctx" get "$res" -A -o json 2>"$work/err")"; then
+      jq -r '.. | .image? // empty | strings' <<<"$out" >> "$work/used"
+    elif ! grep -q "the server doesn't have a resource type" "$work/err"; then
+      # Only "this cluster has no such kind" is a clean miss; anything else
+      # means images may be in use that were not seen.
+      incomplete+=("$cluster/$res")
+    fi
   done
-  info "registry-gc: read $cluster ($p)"
+  info "registry-gc: read $cluster"
 done
 # Normalise to <repo>:<tag> or <repo>@<digest>, for the names that resolve to
-# this registry; anything else is another registry's image.
-sed -E "s#^(localhost|${host}|${host}\.local|${REGISTRY_NAME}):(${REGISTRY_PORT}|5000)/##; t; d" "$work/used" | sort -u > "$work/used-local"
+# this registry; anything else is another registry's image. A reference with
+# neither tag nor digest is :latest.
+sed -E "s#^(localhost|${host}|${host}\.local|${REGISTRY_NAME}):(${REGISTRY_PORT}|5000)/##; t; d" "$work/used" \
+  | awk '/@/ || /:[^\/]*$/ { print; next } { print $0 ":latest" }' | sort -u > "$work/used-local"
 grep -oE '"[^"]*[0-9][^"]*"' "$HL_ROOT/versions.env" | tr -d '"' | sort -u > "$work/pins"
 
 # --- what is in the registry ------------------------------------------------------
@@ -126,11 +137,16 @@ ok "registry-gc: $n tags deleted"
 
 # Garbage collection must not run while something pushes, so the registry is
 # stopped and the collector runs in a throwaway container on the same volume.
+# Without --delete-untagged: a manifest whose tag moved may still be used by
+# digest, and the scan above cannot tell. A stopped registry is started again
+# however this exits: restart=always does not restart a container stopped by
+# hand.
 info "registry-gc: stopping $REGISTRY_NAME to reclaim space"
+trap 'docker start "$REGISTRY_NAME" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 docker stop "$REGISTRY_NAME" >/dev/null
 docker run --rm -v "${REGISTRY_VOLUME}:/var/lib/registry" "$REGISTRY_IMAGE" \
-  garbage-collect --delete-untagged /etc/distribution/config.yml > "$work/gc.log" 2>&1 \
-  || { docker start "$REGISTRY_NAME" >/dev/null; tail -20 "$work/gc.log" >&2; die "registry-gc: garbage-collect failed; registry restarted"; }
+  garbage-collect /etc/distribution/config.yml > "$work/gc.log" 2>&1 \
+  || { tail -20 "$work/gc.log" >&2; die "registry-gc: garbage-collect failed; the registry is started again on exit"; }
 docker start "$REGISTRY_NAME" >/dev/null
 for _ in $(seq 1 30); do curl -fsS --max-time 2 "$reg/v2/" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS --max-time 5 "$reg/v2/" >/dev/null || die "registry-gc: registry did not come back"
