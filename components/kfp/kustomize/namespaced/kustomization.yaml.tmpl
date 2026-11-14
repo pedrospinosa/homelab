@@ -1,27 +1,28 @@
-# Namespaced half of KFP 2.16.0 standalone, plus this cluster's overlays.
+# Namespaced half of KFP standalone, plus this cluster's overlays.
 #
 # The upstream base is `env/platform-agnostic`: API server, UI server,
 # persistence agent, scheduled-workflow controller, MLMD, cache-server and
 # cache-deployer, the bundled Argo workflow controller, MySQL and seaweedfs.
-# It is referenced at a pinned tag, not vendored — thousands of lines nobody
-# here maintains would go stale silently. Bump `ref=` here and in
-# cluster-scoped/kustomization.yaml together.
+# A template: components/kfp/render.sh fills in KFP_VERSION from versions.env
+# for both kustomizations, renders them, and commits the output in
+# manifests/ (D2), so a version bump is a reviewable diff.
 #
 # Nothing upstream is removed. In particular cache-server and cache-deployer
-# stay: cached-rerun behaviour is an assertion in axl's test suite.
+# stay: cached-rerun behaviour is an assertion in dagship's test suite.
 #
-# What each overlay is for: docs/11-kubeflow-pipelines.md.
+# What each overlay is for: docs/kubeflow-pipelines.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: kubeflow
 
 resources:
-- https://github.com/kubeflow/pipelines/manifests/kustomize/env/platform-agnostic?ref=2.16.0
-# Host-facing NodePort services, matching the NodePorts in k8s/kind/cluster.yaml.
+- https://github.com/kubeflow/pipelines/manifests/kustomize/env/platform-agnostic?ref=${KFP_VERSION}
+# Host-facing NodePort services, matching the NodePorts in cluster/kind.yaml.tmpl.
 - nodeport-services.yaml
-# The ServiceAccount axl runs steps as, with the same RBAC as KFP's default.
+# The ServiceAccount dagship runs steps as, with the same RBAC as KFP's default.
 - workflow-runner.yaml
-# A stable in-cluster name and a namespaced secret for the object store.
+# A stable in-cluster name for the object store. Its Secret is created by
+# components/kfp/install.sh, not kept here (D5).
 - object-store.yaml
 
 patches:

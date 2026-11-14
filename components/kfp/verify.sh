@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+#
+# verify.sh — is KFP standalone up and reachable the way dagship uses it?
+# One `ok` or `FAIL` line per assertion; exit 1 if any failed.
+#
+#   verify.sh            read-only
+#   verify.sh --smoke    also runs an Argo Workflow as workflow-runner that
+#                        writes, reads and deletes an object through the
+#                        object-store alias with axl-object-store's
+#                        credentials. Labelled homelab.dagship.io/smoke=true
+#                        and deleted on exit.
+#
+# Includes refusals (C7): workflow-runner's grants are namespaced, so what it
+# must not do outside `kubeflow` is asserted too.
+
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source "$(dirname "$0")/../../lib/common.sh"
+hl_load_profile
+smoke=0
+[[ "${1:-}" == --smoke* ]] && smoke=1
+ns="$KFP_NAMESPACE"
+SA="system:serviceaccount:${ns}:workflow-runner"
+
+all_available() {  # every deployment in the namespace has all its replicas available
+  local bad
+  bad="$(kc -n "$ns" get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.replicas}{" "}{.status.availableReplicas}{"\n"}{end}' \
+    | awk '$2 != $3 { print $1 }')"
+  [[ -z "$bad" ]] || { printf 'unavailable: %s\n' "$bad" >&2; return 1; }
+}
+http_ok() { curl -fsS --max-time 5 -o /dev/null "$1"; }
+nodeport_is() { [[ "$(kc -n "$ns" get svc "$1" -o jsonpath='{.spec.ports[0].nodePort}')" == "$2" ]]; }
+secret_has_keys() {
+  local keys
+  keys="$(kc -n "$ns" get secret axl-object-store -o jsonpath='{.data}' | jq -r 'keys | sort | join(" ")')"
+  [[ "$keys" == "AWS_ACCESS_KEY_ID AWS_ENDPOINT_URL AWS_REGION AWS_SECRET_ACCESS_KEY S3_BUCKET" ]]
+}
+
+hl_check "every deployment in $ns Available" all_available
+hl_check "KFP UI server healthz on host port $KFP_UI_PORT" http_ok "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz"
+hl_check "seaweedfs S3 on host port $S3_PORT" http_ok "http://localhost:${S3_PORT}/status"
+hl_check "NodePort ml-pipeline-ui-nodeport is 30080" nodeport_is ml-pipeline-ui-nodeport 30080
+hl_check "NodePort seaweedfs-s3-nodeport is 30333" nodeport_is seaweedfs-s3-nodeport 30333
+hl_check "Service object-store aliases seaweedfs" \
+  test "$(kc -n "$ns" get svc object-store -o jsonpath='{.spec.externalName}')" = "seaweedfs.${ns}.svc.cluster.local"
+hl_check "Secret axl-object-store has its five keys" secret_has_keys
+
+# What a step pod's executor needs, per KFP's pipeline-runner Role, which
+# workflow-runner is bound to. The API server creates workflows; steps don't.
+hl_check "workflow-runner can patch workflows in $ns" hl_can "$SA" patch workflows.argoproj.io -n "$ns"
+hl_check "workflow-runner can get secrets in $ns" hl_can "$SA" get secrets -n "$ns"
+hl_check "workflow-runner can create workflowtaskresults in $ns" hl_can "$SA" create workflowtaskresults.argoproj.io -n "$ns"
+# Refused: nothing outside its namespace, nothing cluster-wide.
+hl_check "workflow-runner refused: create pods in default" hl_refused hl_can "$SA" create pods -n default
+hl_check "workflow-runner refused: get secrets in kube-system" hl_refused hl_can "$SA" get secrets -n kube-system
+hl_check "workflow-runner refused: create clusterrolebindings" hl_refused hl_can "$SA" create clusterrolebindings.rbac.authorization.k8s.io
+hl_check "workflow-runner refused: delete namespaces" hl_refused hl_can "$SA" delete namespaces
+
+if (( smoke )); then
+  name="hl-smoke-kfp-$(date +%s)"
+  cleanup() { kc -n "$ns" delete workflow "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
+  trap cleanup EXIT
+  image="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
+  kc -n "$ns" create -f - >/dev/null <<WF
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: $name
+  labels:
+    ${HL_SMOKE_LABEL}: "true"
+spec:
+  entrypoint: roundtrip
+  serviceAccountName: workflow-runner
+  ttlStrategy:
+    secondsAfterCompletion: 600
+  templates:
+  - name: roundtrip
+    container:
+      image: $image
+      envFrom:
+      - secretRef:
+          name: axl-object-store
+      command: [python, -c]
+      args:
+      - |
+        import os, boto3
+        s3 = boto3.client("s3")
+        key = "hl-smoke/$name"
+        s3.put_object(Bucket=os.environ["S3_BUCKET"], Key=key, Body=b"ok")
+        assert s3.get_object(Bucket=os.environ["S3_BUCKET"], Key=key)["Body"].read() == b"ok"
+        s3.delete_object(Bucket=os.environ["S3_BUCKET"], Key=key)
+        print("roundtrip ok")
+WF
+  hl_check "smoke: Argo Workflow as workflow-runner round-trips an object" \
+    kc -n "$ns" wait "workflow/$name" --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s
+fi
+
+hl_verify_done

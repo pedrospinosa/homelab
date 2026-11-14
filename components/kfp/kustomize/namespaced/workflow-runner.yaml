@@ -1,5 +1,5 @@
-# The ServiceAccount axl-submitted runs execute under. KFP's default is
-# `pipeline-runner`; a separate account means axl's permissions can diverge
+# The ServiceAccount dagship-submitted runs execute under. KFP's default is
+# `pipeline-runner`; a separate account means dagship's permissions can diverge
 # from KFP's later without editing upstream objects. It binds to the upstream
 # `pipeline-runner` Role rather than copying its rules: that Role is what the
 # Argo executor (workflowtaskresults) and the KFP launcher (secrets,

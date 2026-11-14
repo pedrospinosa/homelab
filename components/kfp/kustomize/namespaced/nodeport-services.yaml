@@ -1,7 +1,7 @@
 # Separate NodePort services rather than patching the upstream ClusterIP ones,
 # so the in-cluster names (`ml-pipeline-ui`, `seaweedfs`) keep behaving exactly
 # as upstream expects. The nodePort numbers are the containerPort side of the
-# extraPortMappings in k8s/kind/cluster.yaml — change both or neither.
+# extraPortMappings in cluster/kind.yaml.tmpl — change both or neither.
 apiVersion: v1
 kind: Service
 metadata:
