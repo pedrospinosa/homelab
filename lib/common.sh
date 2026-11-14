@@ -50,6 +50,10 @@ hl_load_profile() {
   case ":$PATH:" in *":$HL_BIN_DIR:"*) ;; *) export PATH="$HL_BIN_DIR:$PATH" ;; esac
 }
 
+# The cluster name a profile file sets, read without sourcing it, so a
+# script can look at every profile without one leaking into its own settings.
+hl_profile_cluster() { sed -n 's/^CLUSTER_NAME="\(.*\)"$/\1/p' "$HL_ROOT/profiles/$1.env"; }
+
 # Pins and shared settings only, for scripts that never touch a cluster
 # (render.sh, image builds, lint): they need no profile, so they take none.
 hl_load_versions() {
@@ -107,6 +111,57 @@ hl_merge_kubeconfig() {
   fi
   chmod 600 "$merged"
   mv "$merged" "$real"
+}
+
+# --- node addresses (P2) -----------------------------------------------------
+#
+# A kind node should come back on the address it was created with. After a
+# reboot Docker may hand it another: the registry (restart=always) rejoins
+# the `kind` network first and takes the lowest free address, and nodes
+# start in whatever order something starts them. kind's entrypoint repairs a
+# moved node's own certificate and kubelet flags, but the cluster still
+# broke when it happened on the test cluster on 2026-11-14: two nodes
+# swapped addresses, both reported the same InternalIP, JobSet crash-looped
+# and KFP stopped answering.
+#
+# So each node's address is recorded inside the node, once, and recover.sh
+# pins it with a static IP before the node starts, so it never moves.
+# Docker reads the file from a stopped container too.
+
+HL_NODE_IP_FILE="/kind/homelab-node-ip"
+
+# Nodes of the profile's cluster, control plane first.
+hl_nodes() {
+  docker ps -a --filter "label=io.x-k8s.kind.cluster=$CLUSTER_NAME" --format '{{.Names}}' \
+    | sort | awk '/control-plane/ { print; next } { rest[n++] = $0 } END { for (i = 0; i < n; i++) print rest[i] }'
+}
+
+hl_node_current_ip() { docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' "$1" 2>/dev/null; }
+hl_node_recorded_ip() { docker cp "$1:$HL_NODE_IP_FILE" - 2>/dev/null | tar -xO 2>/dev/null || true; }
+
+# Record each running node's address, once, and only when the container's
+# address, the kubelet's node-ip and, on a control plane, the API server's
+# advertise address agree. That is the address the cluster is configured
+# for now; kind rewrites the other two after a move, so it is not proof of
+# the creation address, only of a consistent one.
+hl_record_node_ips() {
+  local node cur flags adv
+  while read -r node; do
+    [[ -n "$(hl_node_recorded_ip "$node")" ]] && continue
+    [[ "$(docker inspect -f '{{.State.Running}}' "$node")" == true ]] || continue
+    cur="$(hl_node_current_ip "$node")"
+    flags="$(docker exec "$node" sh -c 'grep -o "node-ip=[0-9.]*" /var/lib/kubelet/kubeadm-flags.env' | cut -d= -f2)"
+    adv="$cur"
+    if [[ "$node" == *control-plane* ]]; then
+      adv="$(docker exec "$node" sh -c 'grep -o -- "--advertise-address=[0-9.]*" /etc/kubernetes/manifests/kube-apiserver.yaml' | cut -d= -f2)"
+    fi
+    if [[ -n "$cur" && "$cur" == "$flags" && "$cur" == "$adv" ]]; then
+      printf '%s\n' "$cur" | docker exec -i "$node" sh -c "cat > $HL_NODE_IP_FILE"
+      ok "recorded $node's address $cur"
+    else
+      err "$node: address $cur, kubelet node-ip $flags, advertised $adv: they disagree, so nothing is recorded. Recreate this cluster."
+    fi
+  done < <(hl_nodes)
 }
 
 # Server-side apply under one field manager, so `hl diff` predicts what

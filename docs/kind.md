@@ -373,44 +373,81 @@ This is host configuration, so it lives with the other host scripts, not in
 - **Memory.** 62 GB with 60 free; KFP's requests total well under 2 GB.
   No limits are set anywhere.
 
-## The cluster does not survive a reboot
+## After a reboot
 
-kind creates its node containers with `--restart=on-failure:1`, so a clean
-reboot leaves them **stopped**. Check it yourself:
+kind creates its node containers with `--restart=on-failure:1`, so a reboot
+leaves them **stopped**, while the registry (`restart=always`) comes back on
+its own. That matters here more than on most boxes, because this one reboots
+itself: when `t2-wifi-repair` cannot recover the link, the watchdog reboots
+([08-network-recovery.md](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/docs/08-network-recovery.md)).
 
-```bash
-docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' $(docker ps -aq)
-#  /homelab-control-plane  on-failure
-#  /homelab-worker         on-failure
-#  /kind-registry          always
-```
-
-The registry comes back on its own; the cluster does not. That matters more
-here than on an ordinary box, because this one reboots itself: when
-`t2-wifi-repair` cannot recover the link, the watchdog reboots
-([08-network-recovery.md](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/docs/08-network-recovery.md)). So the mechanism that
-keeps the box reachable is also the mechanism that will silently take the
-cluster down, with no one at a console to notice.
-
-After a reboot, either bring the same cluster back:
+**What now happens:** `homelab-kind.service`, installed by
+[`scripts/07-kind-autostart.sh`](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/scripts/07-kind-autostart.sh)
+in the host repository, runs after Docker at every boot, as the normal user:
 
 ```bash
-docker start homelab-control-plane homelab-worker
-kubectl -n kubeflow wait deploy --all --for=condition=Available --timeout=600s
+./hl -p homelab recover          # the same, by hand, at any time
+journalctl -u homelab-kind.service   # what it did at this boot
 ```
 
-or recreate it with `./hl -p homelab up`, which is idempotent and reuses the registry.
-`docker start` usually works and keeps KFP's database and artifacts, but kind
-does not officially support restarting nodes and it can come back unhealthy;
-if the API server does not settle within a few minutes, recreate rather than
-fight it. Nothing here is precious — that is the whole premise of the
-create-time decisions.
+`cluster/recover.sh` waits for Docker and for a believable clock, starts
+each stopped node on its own address, waits for the kubelets and the API
+server, and then until every pod has reported Ready since its node last
+started. A watchdog reboot therefore costs the cluster a minute or two once
+the network is back, and nothing else: KFP's database and artifacts are on
+the nodes' volumes and survive. On a running cluster `recover` changes
+nothing. The unit runs beside the rest of boot (it does not hold it up), and
+`systemctl status homelab-kind.service` says whether this boot's recovery
+succeeded; it fails if any workload is still not Ready after ten minutes,
+naming it.
 
-Automating this with a systemd unit is a deliberate non-goal for now: a unit
-that starts the nodes at boot has to wait for Docker, order itself against
-the network, and decide what to do when a node comes back unhealthy, which is
-more machinery than a dev cluster that reboots rarely deserves. It is a
-reasonable follow-up if the watchdog starts firing often.
+### The clock at boot
+
+This box starts every boot with its clock about three months behind (the
+journal shows each boot beginning on 2026-07-27), and chrony puts it right
+about a minute later, over the network. With the clock that far back, every
+certificate in the cluster is "not yet valid". So `recover` first waits
+until the clock is past the moment the nodes last stopped, which Docker
+recorded while it was still right. After a watchdog reboot the network is
+often what failed, so that wait can be long; it gives up after 30 minutes
+and says why.
+
+### Why a plain `docker start` is not enough
+
+A node should come back on the address it was created with. After a reboot
+Docker can hand it another, in two ways:
+
+- The registry restarts first and rejoins the `kind` network, taking the
+  lowest free address, which is a node's.
+- Two clusters share the `kind` network. Nodes started in a different order
+  swap addresses.
+
+Both were reproduced on the test cluster on 2026-11-14. kind's entrypoint
+repairs a moved node's own certificate and kubelet flags, but the cluster
+still broke: after two nodes swapped, both reported the same InternalIP, the
+JobSet controller crash-looped and KFP stopped answering, while the API
+server itself was fine. Removing dead static-pod sandboxes, the remedy in
+earlier notes, does not help with that.
+
+So `up` records each node's address inside the node
+(`/kind/homelab-node-ip`), once, and only while its container address, its
+kubelet's node-ip and (on a control plane) the API server's advertise address
+all agree. `recover` pins that address as a static IP before the node starts,
+restarts a node it finds running on another address, and moves the registry
+aside if it holds the address (a trap puts it back however recover ends):
+nodes reach the registry by name, so its own address does not matter. A node
+without a record (a cluster made before this) is started on whatever Docker
+gives, with a warning.
+
+The dead-sandbox cleanup is still there, as a last resort: only if the API
+server is not ready after two minutes, and only the NotReady sandboxes of
+etcd, kube-apiserver, kube-controller-manager and kube-scheduler. The kubelet
+removes other dead sandboxes on its own after a restart.
+
+`tests/reboot.sh` does all of this on purpose on a disposable profile: a
+clean stop, a kill with the cleanup forced, the registry holding the control
+plane's address while the worker starts first, a node already running on
+another address, and nodes started by hand rather than by recover.
 
 ## Tear down and recreate
 

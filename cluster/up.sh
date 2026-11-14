@@ -60,7 +60,10 @@ if [[ "$(docker inspect -f '{{.State.Running}}' "$REGISTRY_NAME" 2>/dev/null || 
   else
     info "creating registry $REGISTRY_NAME on 0.0.0.0:$REGISTRY_PORT"
     docker volume create "$REGISTRY_VOLUME" >/dev/null
+    # Deletes enabled (P2-3, for `hl registry-gc`). registry:3 enables them
+    # in its default config already; set here so it does not depend on that.
     docker run -d --restart=always --name "$REGISTRY_NAME" --network bridge \
+      -e REGISTRY_STORAGE_DELETE_ENABLED=true \
       -p "0.0.0.0:${REGISTRY_PORT}:5000" \
       -v "${REGISTRY_VOLUME}:/var/lib/registry" \
       "$REGISTRY_IMAGE" >/dev/null
@@ -91,23 +94,16 @@ if ! kubectl config get-contexts -o name 2>/dev/null | grep -qx "$KCTX"; then
 fi
 ok "context $KCTX (current context unchanged)"
 
-# Nodes stopped by a reboot are not "missing": start them rather than fail.
-# P2's recover.sh does this properly, with the dead-sandbox cleanup.
-for node in $(kind get nodes --name "$CLUSTER_NAME"); do
-  if [[ "$(docker inspect -f '{{.State.Running}}' "$node")" != "true" ]]; then
-    info "starting stopped node $node"
-    docker start "$node" >/dev/null
-  fi
-done
-# Right after `docker start` the API server refuses connections, and
-# `kubectl wait` gives up on that at once instead of retrying.
-for _ in $(seq 1 60); do
-  kc get --raw /readyz >/dev/null 2>&1 && break
-  sleep 3
-done
-kc get --raw /readyz >/dev/null || die "the API server of '$CLUSTER_NAME' is not ready after 180s"
-kc wait --for=condition=Ready node --all --timeout=180s >/dev/null
-ok "every node Ready"
+# Nodes stopped by a reboot are not "missing". recover.sh starts them on the
+# addresses they were created with, which a plain `docker start` does not
+# guarantee (see "node addresses" in lib/common.sh); on a running cluster it
+# changes nothing. --cluster-only: wait for the cluster, not its workloads,
+# since repairing a component that is down is what the rest of `up` is for.
+"$HL_ROOT/cluster/recover.sh" --cluster-only
+
+# Record each node's address, once, while every source agrees on it, so a
+# later recover can pin it (hl_record_node_ips).
+hl_record_node_ips
 
 # --- registry wiring, on every node of this cluster --------------------------
 #
