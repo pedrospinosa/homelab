@@ -149,8 +149,11 @@ service other people depend on needs the Ethernet adapter first.
 - Two new phases: P4, the multi-user core with the demo's tools (options B
   and C), and P5, KServe with Knative. The matching dagship work is tracked in
   the dagship repository.
-- The earlier public-surface phase moved from P4 to P6, and Argo CD from P5 to
-  P7. Argo CD now has its justification: two long-lived clusters.
+- The earlier public-surface phase moved from P4 to P6.
+- Argo CD moved into P4, where it applies the multi-user stack from the first
+  component. Two long-lived clusters and about ten ordered components are its
+  justification. Moving the live standalone cluster onto it stays optional, as
+  P7.
 - Profiles gained `platform`, with a newer kind and Kubernetes than the other
   two.
 

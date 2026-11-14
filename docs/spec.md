@@ -51,7 +51,7 @@ Agreed on 2026-11-14:
 | D1 | Two repositories, split by layer. `t2-mac-ubuntu-server` keeps the host. A new `dagship-io/homelab` takes `k8s/`, the Trainer kit and every new component. |
 | D2 | Render, commit, apply. Upstream YAML or a chart is rendered at a pinned version and committed. Clusters only ever receive committed files. Helm renders; it is never installed in a cluster. |
 | D3 | One contract per component: `render.sh`, `install.sh`, `verify.sh`, `uninstall.sh`. |
-| D4 | No GitOps until P7. Drift is caught by a `diff` command. |
+| D4 | Scripts apply the standalone clusters (P0 to P3), and drift there is caught by a `diff` command. From P4, Argo CD applies the multi-user stack (D19). |
 | D5 | No secrets in git. `install.sh` creates them. |
 | D6 | The host stays bash. |
 | D7 | Both repositories are private for now. Visibility is Pedro's to change. |
@@ -71,6 +71,7 @@ New in this spec, open to objection in review:
 | D16 | The multi-user stack is a third cluster, the `platform` profile, not a conversion of the live one. | Converting in place replaces every Pipelines deployment under a database in use. The live standalone cluster keeps running the demo and keeps matching dagship's nightly. |
 | D17 | The multi-user stack is rendered from the Kubeflow Community Distribution at one pinned tag. First 26.03.1, then an upgrade to 26.10.0 inside the same phase. | 26.03.1 carries KFP 2.16.1, the version dagship pins, so the first build has one unknown and not two. The upgrade is then the first real test of render, diff, apply, and it is where dagship meets KFP 2.18. 26.03 is near the end of its support window, so it is a starting point only. |
 | D18 | Models are written through MLflow and read by KServe straight from the store. | MLflow's proxied artifacts keep write credentials in one pod. KServe has no MLflow URI; it reads `s3://`. So each user namespace gets a read-only credential for the model prefix, and nothing else changes in the MLflow design. |
+| D19 | Argo CD applies the `platform` clusters, starting in P4. It was the last phase and optional; it moved forward on 2026-11-14. | The multi-user stack is about ten components with strict ordering and an upgrade inside the phase, and it makes two long-lived clusters. That is the job a GitOps controller exists for, and the homemade part of this plan is exactly that job. What is in git does not change: the same rendered manifests, the same `verify.sh`. Only who applies them does. |
 
 ## 4. Repositories and the boundary
 
@@ -92,7 +93,7 @@ dagship-io/homelab                      t2-mac-ubuntu-server (host only)
     dex/  kubeflow-roles/  dashboard/
     kfp-multi-user/                       (P4)
     knative-serving/  kserve/             (P5)
-    argocd/                               (P7)
+    argocd/                               (P4)
   images/
     dagship-runner/
     spark/  mlflow/                       (P3)
@@ -210,6 +211,12 @@ registry-gc   list unreferenced images; --apply deletes them (P2)
   the box drops often, so a half-finished run is the normal case.
 - **C12.** `diff` uses `kubectl diff --server-side` and treats a documented
   list of fields that controllers rewrite as not drift.
+- **C13.** On a profile with `GITOPS=1`, three things change and nothing else.
+  `install.sh` creates the component's Secrets if absent, applies its Argo CD
+  Application, and waits until it is synced and healthy. `diff` reports each
+  Application's sync status. `uninstall.sh` deletes the Application. A
+  component's `manifests/`, `render.sh` and `verify.sh` are the same files on
+  every profile.
 
 ## 6. How this is tested
 
@@ -229,7 +236,7 @@ is only ever adopted in place.
 | **T5** Negative | `verify.sh` actually fails when things are broken | `tests/negative.sh`: for each component, break one thing (scale a deployment to 0, delete a RoleBinding, delete a NodePort Service), assert `verify` fails, then restore with `up` | Box, test cluster |
 | **T6** Live adoption | The live cluster matches git, without a rebuild | `./hl -p homelab diff`, review the output in the PR, `./hl -p homelab up`, `verify`, `e2e` | Box, live cluster. Never `down`. |
 | **T7** Reboot (P2) | The cluster returns unattended | Four stages, section 8 P2 | Box, test then live |
-| **T8** GitOps (P7) | A commit reaches the cluster | Section 8 P7 | Box, test cluster |
+| **T8** GitOps (P4) | A commit reaches the cluster, and only through git | Bootstrap from nothing; a commit that changes one ConfigMap reaches the cluster and `verify` still passes; a manual `kubectl edit` is reported as out of sync and reverted on the next sync; reverting the commit restores the old value | Box, `platform-test` |
 | **T9** Isolation (P4, P5) | Logins and namespaces actually separate people | As two test users: no session redirects to the login page; no token is refused; a valid token for user A cannot list, submit to or read from user B's namespace; the upstream default user cannot log in | Box, `platform-test` then `platform` |
 
 **What is not testable here, and what stands in for it:**
@@ -381,7 +388,7 @@ the component's `verify.sh`.
 - **Order:** P3 runs inside the demo's steps 2 to 5, one PR per component, so
   it can start as soon as P1 is merged.
 
-### P4. Multi-user Kubeflow (L, plus dagship work)
+### P4. Multi-user Kubeflow, applied by Argo CD (L, plus M for Argo CD, plus dagship work)
 
 The background, the component list and the reasons are in
 [kubeflow-platform-study.md](kubeflow-platform-study.md).
@@ -399,17 +406,33 @@ The background, the component list and the reasons are in
 | P4-9 | **dagship is proven on it.** With a token and a namespace, `dship submit`, `status`, `logs` and `outputs` work through the gateway for the iris workflow, as each of two users. Whatever dagship needs for this is tracked as an issue in `dagship-io/dagship`, and this phase is not done until a pinned dagship release passes. |
 | P4-10 | **The upgrade.** `KUBEFLOW_DIST_VERSION` moves from 26.03.1 to 26.10.0 by render, reviewed diff, apply, following upstream's upgrade notes. `verify`, `e2e` and T9 pass afterwards. What broke is written into the component READMEs. |
 | P4-11 | The idle memory and CPU of the stack are measured and written into the README. |
+| P4-12 | `components/argocd/`: Argo CD pinned and rendered like any other component. It is the one component on a `GITOPS=1` profile that a script applies directly; it does not manage itself. |
+| P4-13 | One Application per component, pointing at `components/<name>/manifests`, using server-side apply, with pruning off at first. The Applications and their sync waves are **generated** from `components/ORDER` and the profile, so the install order still has one source (C6). |
+| P4-14 | Argo CD reads the private repository with a read-only deploy key that `install.sh` stores as a Secret. The key never enters git. |
+| P4-15 | `platform-test` follows the branch under test and syncs automatically. `platform` follows `master` and syncs only on request, after the diff Argo CD shows has been read. That is how P4-10's "reviewed diff, apply" is carried out. |
+| P4-16 | The Argo CD UI is reached by port-forward over SSH. It is not published through the gateway in this phase. |
 
-- **Tests:** T0 to T5 on `platform-test`. T9. `e2e` as two users. Then the
-  same on `platform`, and one login by a real peer from outside the house.
+**Order inside the phase.** P4-12 to P4-14 come first, on `platform-test`,
+with cert-manager as the first component Argo CD applies. Every later
+component of P4 and P5 arrives as an Application. Nothing in the multi-user
+stack is ever applied with `kubectl apply` by hand or by `install.sh`
+directly.
+
+- **Tests:** T0 to T5 and T8 on `platform-test`. T9. `e2e` as two users. Then
+  the same on `platform`, and one login by a real peer from outside the house.
 - **Done when:** two people can log in over HTTPS, each sees only their own
-  namespace, each can run the iris workflow with `dship`, and the stack has
-  been upgraded once.
+  namespace, each can run the iris workflow with `dship`, the stack has been
+  upgraded once, and every one of those changes reached the cluster from a
+  merged commit through Argo CD.
 - **Needs Pedro:** the list of peers and how they log in (Q5). A domain and a
   DNS API token (Q6). The Tailscale login. An Ethernet adapter: the box is on
-  Wi-Fi at about -72 dBm, and other people will depend on it. Merges, here and
-  in dagship.
+  Wi-Fi at about -72 dBm, and other people will depend on it. A read-only
+  deploy key added to the repository on GitHub. Merges, here and in dagship.
 - **Risks:**
+  - Argo CD is new here, and it arrives in the largest phase. It is brought
+    up first and alone, with one small component, before anything depends on
+    it. If it turns out to cost more than it saves, C13 means falling back is
+    a profile setting: with `GITOPS=0` the same components install by script.
   - The dagship side is read from code, not tested. The open points are the
     service account steps run as (`default-editor`, not `pipeline-runner`),
     the store from a user namespace, and the log and artifact bridges behind
@@ -427,7 +450,7 @@ the gateway, logins, namespaces and the wildcard name.
 
 | ID | Requirement |
 |---|---|
-| P5-1 | Components `knative-serving`, the cluster-local gateway inside `istio`, and `kserve` with its web UI, rendered from the same distribution tag as P4. |
+| P5-1 | Components `knative-serving`, the cluster-local gateway inside `istio`, and `kserve` with its web UI, rendered from the same distribution tag as P4 and applied as Argo CD Applications. |
 | P5-2 | A model's hostname works with no DNS or certificate change, because of the wildcard from P4-5. Asserted. |
 | P5-3 | D18 is implemented: a read-only store credential for the model prefix in each user namespace, created by `install.sh` and attached to a ServiceAccount. The MLflow server stays the only writer. |
 | P5-4 | With `--smoke`: an InferenceService in a user namespace serves a model that was **registered through MLflow**, using KServe's `mlflow` model format. A prediction through the gateway with a token returns the expected value. The same request without a token is refused. The service scales to zero and back. |
@@ -452,25 +475,20 @@ the gateway, logins, namespaces and the wildcard name.
 - **Tests:** the secret scan, and the P6-3 job green.
 - **Needs Pedro:** the decision in P6-1, and the visibility change itself.
 
-### P7. GitOps (L, optional)
+### P7. Argo CD for the live cluster (S, optional)
 
-The roadmap marked this as worth it only with a second cluster or real drift.
-After P4 there are two long-lived clusters, which is that case. It starts only
-after P6 is merged and Pedro says go, and it lands on the test profile first.
+After P4, Argo CD applies the `platform` clusters and scripts apply the live
+standalone one. This phase closes that gap. It starts only on Pedro's go-ahead.
 
 | ID | Requirement |
 |---|---|
-| P7-1 | `components/argocd/`: Argo CD pinned and rendered like any other component, installed by `up` only when the profile sets `GITOPS=1`. |
-| P7-2 | One Application per component, pointing at `components/<name>/manifests` at a branch, ordered with sync waves so CRDs come first, using server-side apply, with pruning off at first. |
-| P7-3 | While the repository is private, Argo CD reads it with a read-only deploy key that `install.sh` stores as a Secret. The key never enters git. |
-| P7-4 | `./hl` keeps `up` for bootstrap, and `verify`, `e2e` and `diff`. For a managed component, `install.sh` applies its Application and waits for it to be synced and healthy. |
-| P7-5 | The Argo CD UI is reached by port-forward over SSH. kind cannot add a host port to a running cluster, and the ports already reserved keep their purpose (2746 for argo-server, 80 and 443 for an ingress). |
+| P7-1 | The `homelab` profile sets `GITOPS=1`. Its components (`kfp`, `trainer`, and the demo's) become Applications generated the same way as in P4-13. |
+| P7-2 | Adoption changes nothing that is running: before the switch, `./hl -p homelab diff` shows no drift, and after it every Application is synced without a single resource being replaced. |
+| P7-3 | The same is done first on `test`. |
 
-- **Tests, T8, on the test cluster:** bootstrap from nothing; a commit that
-  changes one ConfigMap reaches the cluster and `verify` still passes; a
-  manual `kubectl edit` is reverted; reverting the commit restores the old
-  value. Only then the live cluster.
-- **Needs Pedro:** the go-ahead, and adding the deploy key on GitHub.
+- **Tests:** T8 on `test`, then P7-2's check on the live cluster, then
+  `verify` and `e2e`.
+- **Needs Pedro:** the go-ahead.
 
 ## 9. Order with the demo plan
 
@@ -501,7 +519,7 @@ the demo runs on the live standalone cluster and does not wait for them.
 | Q2 | Should P0-2 keep `~/dev/dagship-io/homelab` as the checkout path on the box? | Assumed yes, since nothing else refers to it. |
 | R6 | Four clusters on one box at the worst moment (live, test, platform, platform-test). | About 3.6 GB for a standalone cluster and about 12 GB for the multi-user stack, against 62 GB. The disposable two are deleted after each run. |
 | R7 | 26.03 leaves community support around the end of 2026. | D17: it is where P4 starts, not where it stays. |
-| Q3 | Is P7 (Argo CD) wanted? | Specified, but gated on a go-ahead after P6. |
+| Q3 | Should the live standalone cluster also move to Argo CD (P7)? | Specified, but gated on a go-ahead. |
 | Q4 | The live cluster holds host ports 80 and 443, reserved for an ingress that does not exist. Should the `platform` cluster have them, so peers use a plain `https://name/`? | Assumed no for now: `platform` uses 8443 and 8880, because freeing 80 and 443 means rebuilding the live cluster. |
 | Q5 | Who are the peers, and do they log in with a fixed list of users or with GitHub? | Needed before P4-3. |
 | Q6 | Which domain carries the name, and is Tailscale acceptable? | Needed before P4-5 and P4-6. |
@@ -515,10 +533,10 @@ the demo runs on the live standalone cluster and does not wait for them.
 | P1 | Merges in both repositories. |
 | P2 | Sudo for `scripts/07`. One reboot. A yes before the registry cleanup. |
 | P3 | Merges. |
-| P4 | Peers and login method. A domain and DNS API token. Tailscale login. An Ethernet adapter. Merges here and in dagship. |
+| P4 | Peers and login method. A domain and DNS API token. Tailscale login. An Ethernet adapter. A read-only deploy key on GitHub. Merges here and in dagship. |
 | P5 | Merges. |
 | P6 | The public-or-private decision. The visibility change. |
-| P7 | The go-ahead. A deploy key on GitHub. |
+| P7 | The go-ahead. |
 
 ## 12. Changes to this spec
 
@@ -526,3 +544,4 @@ the demo runs on the live standalone cluster and does not wait for them.
 |---|---|
 | 2026-11-14 | First draft. |
 | 2026-11-14 | Sharing with peers added before implementation. New P4 (multi-user Kubeflow) and P5 (KServe and Knative). The old P4 (public surface) is now P6 and the old P5 (GitOps) is now P7. Decisions D14 to D18, a `platform` profile, test level T9, questions Q4 to Q6. |
+| 2026-11-14 | Argo CD moved from the last phase into P4 (D19, C13, P4-12 to P4-16). It applies the multi-user stack from its first component. P7 shrinks to moving the live standalone cluster onto it, still optional. |
