@@ -57,6 +57,9 @@ Every verb that touches a cluster takes a profile, and none has a default.
 | Ports 80 and 443 | bound, nothing behind them | not bound |
 | Registry | `localhost:5001`, shared | the same |
 
+After a reboot, `homelab-kind.service` (installed from the host repository)
+runs `./hl -p homelab recover`; see [docs/kind.md](docs/kind.md#after-a-reboot).
+
 Everything destructive happens on `test`. The live cluster is never torn down
 to prove anything: it is adopted in place and diffed against git.
 
@@ -72,9 +75,11 @@ into your kubeconfig.
 ./hl -p <profile> e2e                       T3, end to end
 ./hl -p <profile> diff                      what up would change: exit 0 none, 1 drift
 ./hl -p <profile> status                    nodes, unready deployments, endpoints
+./hl -p <profile> recover                   bring a stopped cluster back (a reboot)
 ./hl -p <profile> down --yes                delete the cluster (registry kept)
 ./hl render                                 regenerate every rendered file
 ./hl lint                                   T0, the static checks
+./hl registry-gc [--apply]                  unused registry tags; --apply deletes them
 ```
 
 The Makefile forwards to `./hl` (`make up P=test`); `make` itself is not on
@@ -125,3 +130,4 @@ pipeline, live in their own repositories and point at a profile's endpoints.
 | T4 | A second `up` changes nothing | `./hl -p test up && ./hl -p test diff` |
 | T5 | `verify` fails when things are broken | `HL_PROFILE=test tests/negative.sh` |
 | T6 | The live cluster matches git | `./hl -p homelab diff`, then `up`, `verify`, `e2e` |
+| T7 | The cluster comes back after a reboot | `HL_PROFILE=test tests/reboot.sh`; then a real reboot of the box |
