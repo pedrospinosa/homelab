@@ -1,0 +1,15 @@
+# Cluster-scoped half of KFP standalone: the `kubeflow` namespace, CRDs,
+# ClusterRoles and the cache-deployer's cluster-scoped binding. Applied first
+# and separately, because the namespaced half contains an `Application` CR
+# whose CRD has to be established before it can be applied — the order the
+# upstream README and dagship's own nightly script use.
+#
+# A template: components/kfp/render.sh fills in KFP_VERSION from versions.env
+# and renders the result into manifests/, which is what gets applied (D2).
+# The backend and the kfp SDK are released in lockstep and dagship's adapter
+# pins the SDK, so bump KFP_VERSION when dagship does.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- https://github.com/kubeflow/pipelines/manifests/kustomize/cluster-scoped-resources?ref=${KFP_VERSION}

@@ -1,90 +1,58 @@
-# Kubeflow Trainer v2 on kind-homelab
+# components/trainer
 
-The test bed for dagship Phase C2 (Dispatch Step, with Kubeflow Trainer as the first
-Delegate Provider). Installed 2026-10-31.
+Kubeflow Trainer v2 and JobSet, in `kubeflow-system`, plus dagship's
+dispatcher RBAC and `dagship-torch` runtime: the test bed for dagship's
+Dispatch Step, with Trainer as the first Delegate Provider. First installed
+by hand on 2026-10-31; a component since spec P1.
 
-| Component | Version | Where |
+| | Version (`versions.env`) | Why that version |
 |---|---|---|
-| Kubeflow Trainer | `v2.3.0` | `kubeflow-system`, deploy `kubeflow-trainer-controller-manager` |
-| JobSet | `v0.12.0` (the version Trainer v2.3.0 pins, not the newest) | `kubeflow-system`, deploy `jobset-controller-manager` |
-| Cluster | Kubernetes `v1.33.1` | v2.3.0's e2e matrix runs 1.32.3, 1.33.1, 1.34.0 and 1.35.0; the docs ask for >= 1.31 |
+| Kubeflow Trainer | `TRAINER_VERSION`, v2.3.0 when written | The release dagship's C2 work was built against. Its e2e matrix runs Kubernetes 1.32 to 1.35. |
+| JobSet | `JOBSET_VERSION`, v0.12.0 | Not chosen here: Trainer's overlay pins it. `render.sh` refuses if they disagree. |
+| dagship's files | tag `v$DAGSHIP_VERSION` | dagship is their source of truth (spec section 4). |
 
-Runtimes (`ClusterTrainingRuntime`): `torch-distributed`, `jax-distributed`, `xgboost-distributed`,
-`mlx-distributed`, `deepspeed-distributed`, `torchtune-llama3.2-1b`, `torchtune-llama3.2-3b`,
-`torchtune-qwen2.5-1.5b`. Only `torch-distributed` has been run here.
+Runtimes (`ClusterTrainingRuntime`): the eight stock ones (`torch-distributed`,
+`jax-distributed`, `xgboost-distributed`, `mlx-distributed`,
+`deepspeed-distributed`, three `torchtune-*`) and `dagship-torch`. Only
+`torch-distributed` and `dagship-torch` have been run here.
 
-TrainJobs run in namespace `kubeflow`, beside KFP, so they get the store Secret and the
-`pipeline-runner` ServiceAccount.
+TrainJobs run in namespace `kubeflow`, beside KFP, so they get the store
+Secret and the `pipeline-runner` ServiceAccount.
 
 ## Files
 
 | Path | What |
 |---|---|
-| `install.sh` | Applies everything in order; idempotent |
-| `verify.sh` | Checks the controllers and the `pipeline-runner` grants, both ways |
-| `uninstall.sh` | Removes it all; asks first |
-| `manifests/` | The exact YAML applied, rendered from the `v2.3.0` tag |
-| `render.sh`, `split-manager.py` | Regenerate `manifests/`; only needed for a version change |
-| `rbac.yaml` | `pipeline-runner` grants for the Dispatch Step |
-| `smoke/` | The smoke tests and failure probes |
+| `render.sh`, `split-manager.py` | Regenerate `manifests/` from the pins. Needs a dagship checkout with tags (`DAGSHIP_SRC`). |
+| `manifests/01-jobset.yaml`, `02-trainer.yaml` | Trainer's `overlays/manager`, split so JobSet goes first. |
+| `manifests/03-runtimes.yaml` | Trainer's `overlays/runtimes`. |
+| `manifests/04-dagship.yaml` | dagship's `deploy/kubeflow-trainer/`: the `dagship-trainjob-dispatcher` Role and RoleBinding for `pipeline-runner` in `kubeflow`, and `dagship-torch`. |
+| `install.sh` | Applies them in that order, waiting for each controller. Server-side apply is required: the CRDs are too large for client-side. |
+| `verify.sh` | Controllers, runtimes, and `pipeline-runner`'s grants both ways: 10 that must be allowed, 6 that must be refused. `--smoke` runs (b) and (c) below, `--smoke=heavy` adds (a). |
+| `uninstall.sh` | Removes it all. Deleting the CRDs deletes every TrainJob, so it asks first. |
+| `smoke/*.yaml.tmpl` | The smoke tests, rendered with the pinned images by `verify.sh`. |
+| `smoke/probes/` | Failure probes. They fail on purpose, to show how each failure is reported; run by hand, see below. |
 
-Upstream's `overlays/manager` bundles JobSet with Trainer. `render.sh` splits the output so that
-JobSet goes first, and vendoring means a Wi-Fi drop can't break an install half way.
+## Smoke tests
 
-## Install order
+- **(a)** Two torch ranks on the stock runtime image rendezvous over gloo and
+  check an `all_reduce`. The image is 3 GB, so only with `--smoke=heavy`.
+- **(b)** A TrainJob pod, on the dagship runner image, writes, reads back and
+  deletes an object in the store.
+- **(c)** The Dispatch Step's whole lifecycle, run as `pipeline-runner` from an
+  ordinary pod: read the runtime, create a TrainJob, wait on its condition,
+  read the JobSet, pods and logs, delete it, and check nothing is left.
 
-```bash
-./install.sh
-```
-
-1. `manifests/01-jobset.yaml`, then wait for the rollout
-2. `manifests/02-trainer.yaml`, then wait for the rollout
-3. `manifests/03-runtimes.yaml`
-4. `rbac.yaml`
-
-`--server-side` is required because the CRDs are too large for client-side apply.
-
-## Verify
+The probes are templates too. To run one by hand:
 
 ```bash
-./verify.sh
+source lib/common.sh && HL_PROFILE=test hl_load_profile
+export RUNNER_IMAGE="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
+envsubst < components/trainer/smoke/probes/failure-probes.yaml.tmpl | kc create -f -
 ```
 
-Smoke tests, all in namespace `kubeflow`:
-
-```bash
-# (a) 2-node torch job on the stock runtime image (see "Slow first pull")
-kubectl create -f smoke/a-torch-2node.yaml
-kubectl -n kubeflow wait trainjob/dagship-smoke-a --for=condition=Complete --timeout=600s
-kubectl -n kubeflow logs -l jobset.sigs.k8s.io/jobset-name=dagship-smoke-a --prefix --tail=-1
-
-# (b) a TrainJob pod writes, reads and deletes an object in the store
-kubectl create -f smoke/b-store.yaml
-kubectl -n kubeflow wait trainjob/dagship-smoke-b --for=condition=Complete --timeout=180s
-kubectl -n kubeflow logs -l jobset.sigs.k8s.io/jobset-name=dagship-smoke-b --tail=-1
-
-# (c) the whole dispatch lifecycle, run as pipeline-runner; its last line is DISPATCH-LIFECYCLE-OK
-kubectl create -f smoke/c-as-pipeline-runner.yaml
-kubectl -n kubeflow wait pod/dagship-smoke-c-dispatcher --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s
-kubectl -n kubeflow logs dagship-smoke-c-dispatcher
-
-# Clean up
-kubectl -n kubeflow delete trainjob dagship-smoke-a dagship-smoke-b --ignore-not-found
-kubectl -n kubeflow delete pod dagship-smoke-c-dispatcher --ignore-not-found
-```
-
-`smoke/failure-probes.yaml` and `smoke/fail-fast-probe.yaml` fail on purpose. They show how
-failure is reported rather than passing or failing themselves. Delete them by name when done:
-the `dagship-probe-*` TrainJobs and the `dagship-probe-fail-fast` TrainingRuntime.
-
-## Uninstall
-
-```bash
-./uninstall.sh
-```
-
-This deletes every TrainJob and JobSet on the cluster, along with the CRDs and `kubeflow-system`.
-It leaves KFP alone. The torch image stays cached on `homelab-worker`.
+Then delete the `dagship-probe-*` TrainJobs, and the
+`dagship-probe-fail-fast` TrainingRuntime, by name.
 
 ## Cluster notes
 
@@ -117,7 +85,7 @@ A pod whose image is already on the node is not affected.
 
 | Test | Result |
 |---|---|
-| `verify.sh` | 22/22, including the 7 grants that must be refused |
+| `verify.sh` | 22/22, including the 7 grants that must be refused (the kit's verify.sh of that day; the one imported on 2026-11-14 made 16 assertions, and today's makes 21) |
 | (a) 2-node torch, stock image | Complete in 10s; ranks 0 and 1 of 2 rendezvoused over gloo, `all_reduce` correct |
 | (b) store from a TrainJob pod | Wrote, read and deleted an object using the runner image; prefix empty afterwards |
 | (c) lifecycle as `pipeline-runner` | Created, waited, read JobSet, pods and logs, deleted; 0 pods left |

@@ -1,0 +1,37 @@
+# Separate NodePort services rather than patching the upstream ClusterIP ones,
+# so the in-cluster names (`ml-pipeline-ui`, `seaweedfs`) keep behaving exactly
+# as upstream expects. The nodePort numbers are the containerPort side of the
+# extraPortMappings in cluster/kind.yaml.tmpl — change both or neither.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-pipeline-ui-nodeport
+  labels:
+    app: ml-pipeline-ui
+spec:
+  type: NodePort
+  selector:
+    app: ml-pipeline-ui
+  ports:
+  - name: http
+    port: 80
+    targetPort: 3000
+    nodePort: 30080
+    protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs-s3-nodeport
+  labels:
+    app: seaweedfs
+spec:
+  type: NodePort
+  selector:
+    app: seaweedfs
+  ports:
+  - name: http-s3
+    port: 8333
+    targetPort: 8333
+    nodePort: 30333
+    protocol: TCP

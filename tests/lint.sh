@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+#
+# lint.sh — T0, the static checks (spec section 6). No cluster, no profile,
+# nothing written outside a temporary directory. One `ok` or `FAIL` line per
+# check; exit 1 if any failed. Runs on the box and in GitHub Actions.
+#
+#   1. bash -n and shellcheck on every shell script
+#   2. kubeconform on every rendered manifest, CRDs included where a schema
+#      exists (the rest are counted and reported, not passed silently)
+#   3. C3: no pinned version string in a hand-written file other than
+#      versions.env (Markdown explains versions and is exempt, as are rendered
+#      and recorded files)
+#   4. no Secret in git outside the C8 allowlist, and the allowlisted
+#      webhook-certificate placeholders really are empty
+#   5. C5: the kind template rendered for `homelab` parses to the fixture
+#   6. no two profiles share a host port
+
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source "$(dirname "$0")/../lib/common.sh"
+hl_load_versions
+cd "$HL_ROOT"
+
+hl_require git curl envsubst python3-yaml
+hl_tool shellcheck
+hl_tool kubeconform
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+# Files git knows about, so a stray local file never fails or passes lint.
+git ls-files > "$tmp/files"
+shell_files() {
+  while read -r f; do
+    [[ -f "$f" ]] || continue
+    case "$f" in
+      *.sh|hl) printf '%s\n' "$f" ;;
+      *) if head -1 "$f" | grep -qE '^#!.*\bbash\b'; then printf '%s\n' "$f"; fi ;;
+    esac
+  done < "$tmp/files" | sort -u
+}
+shell_files > "$tmp/shell"
+
+# --- 1. shell -----------------------------------------------------------------
+
+syntax() { local f rc=0; while read -r f; do bash -n "$f" || rc=1; done < "$tmp/shell"; return "$rc"; }
+hl_check "bash -n on $(wc -l < "$tmp/shell") scripts" syntax
+# -x follows `source`; the directives in each file point it at the right one.
+shellcheck_all() { xargs -a "$tmp/shell" shellcheck -x -P SCRIPTDIR -P "$HL_ROOT" >"$tmp/sc.out" 2>&1; }
+hl_check "shellcheck $SHELLCHECK_VERSION on every script" shellcheck_all
+(( HL_LAST_OK )) || sed 's/^/      /' "$tmp/sc.out" | head -60
+
+# --- 2. kubeconform ----------------------------------------------------------
+
+k8s_version="${KIND_NODE_IMAGE#*:v}"; k8s_version="${k8s_version%%@*}"
+grep -E '^components/[^/]+/manifests/.*\.yaml$' "$tmp/files" > "$tmp/manifests" || true
+kubeconform_all() {
+  xargs -a "$tmp/manifests" kubeconform -strict -summary -output text \
+    -kubernetes-version "$k8s_version" \
+    -schema-location default \
+    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+    -ignore-missing-schemas >"$tmp/kc.out" 2>&1
+}
+hl_check "kubeconform on $(wc -l < "$tmp/manifests") rendered manifests (Kubernetes $k8s_version)" kubeconform_all
+if (( HL_LAST_OK )); then
+  printf '      %s\n' "$(tail -1 "$tmp/kc.out")"
+else
+  grep -vE ' is valid$' "$tmp/kc.out" | sed 's/^/      /' | head -40
+fi
+
+# --- 3. C3: pins live in versions.env only -------------------------------------
+#
+# Every value in versions.env, plus the tag and the digest of each image
+# reference in it, and each version without its leading v. Matched as a
+# whole token, so a pin 1.2.3 does not match inside 11.2.3.4.
+
+python3 -I - versions.env > "$tmp/needles" <<'PY'
+import re, sys
+out = set()
+for line in open(sys.argv[1]):
+    m = re.match(r'^([A-Z0-9_]+)="([^"]*)"', line)
+    if not m or not m.group(2):
+        continue
+    v = m.group(2)
+    if not re.search(r"\d", v):
+        continue                       # a name, not a version
+    out.add(v)
+    if "@sha256:" in v:
+        out.add(v.split("@sha256:")[1])
+        v = v.split("@")[0]
+    if ":" in v:
+        out.add(v.rsplit(":", 1)[1])   # the tag
+    for x in list(out):
+        if re.fullmatch(r"v\d+(\.\d+)+", x):
+            out.add(x[1:])
+for n in sorted(out):
+    print(n)
+PY
+c3_exempt() {
+  case "$1" in
+    versions.env|*.md) return 0 ;;
+    components/*/manifests/*) return 0 ;;   # rendered: says which pin made it
+    tests/fixtures/*) return 0 ;;           # recorded: what the live cluster was made from
+    tests/e2e/iris/iris_example.py|tests/e2e/iris/pyproject.toml|tests/e2e/iris/uv.lock)
+      return 0 ;;                           # rendered by tests/e2e/render.sh
+  esac
+  return 1
+}
+pins_in_one_place() {
+  local f n hit=0
+  while read -r f; do
+    [[ -f "$f" ]] || continue
+    c3_exempt "$f" && continue
+    while read -r n; do
+      if grep -nP "(?<![\w.])\Q${n}\E(?![\w])" "$f" >/dev/null 2>&1; then
+        printf '      %s: contains pin %s\n' "$f" "$n" >> "$tmp/c3.out"
+        hit=1
+      fi
+    done < "$tmp/needles"
+  done < "$tmp/files"
+  return "$hit"
+}
+: > "$tmp/c3.out"
+hl_check "C3: no pin outside versions.env ($(wc -l < "$tmp/needles") pinned strings)" pins_in_one_place
+(( HL_LAST_OK )) || cat "$tmp/c3.out"
+
+# --- 4. Secrets (D5, C8) -----------------------------------------------------
+
+python3 -I - "$tmp/files" > "$tmp/secrets.out" <<'PY'
+import sys, yaml
+# C8: upstream KFP ships these with public default credentials. Trainer and
+# JobSet ship their webhook-certificate Secrets empty, for the controllers to
+# fill in; they must stay empty.
+CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
+EMPTY_ALLOWLIST = {"jobset-webhook-server-cert", "kubeflow-trainer-webhook-cert"}
+bad = []
+for path in open(sys.argv[1]).read().split():
+    if not path.endswith((".yaml", ".yml", ".tmpl")):
+        continue
+    try:
+        docs = list(yaml.safe_load_all(open(path)))
+    except Exception:
+        continue        # templates with placeholders may not parse; shellcheck and review cover them
+    for d in docs:
+        if not isinstance(d, dict) or d.get("kind") != "Secret":
+            continue
+        name = (d.get("metadata") or {}).get("name")
+        if name in CREDENTIAL_ALLOWLIST and "/manifests/" in path:
+            continue
+        if name in EMPTY_ALLOWLIST and not d.get("data") and not d.get("stringData"):
+            continue
+        bad.append(f"{path}: Secret {name}")
+if bad:
+    print("\n".join(bad))
+PY
+no_secrets() { [[ ! -s "$tmp/secrets.out" ]]; }
+hl_check "no Secret in git outside the C8 allowlist" no_secrets
+(( HL_LAST_OK )) || sed 's/^/      /' "$tmp/secrets.out"
+
+# --- 5. C5 -------------------------------------------------------------------
+
+c5() {
+  HL_PROFILE=homelab "$HL_ROOT/cluster/render-kind.sh" > "$tmp/kind-homelab.yaml"
+  python3 -I -c 'import sys, yaml; sys.exit(0 if yaml.safe_load(open(sys.argv[1])) == yaml.safe_load(open(sys.argv[2])) else 1)' \
+    "$tmp/kind-homelab.yaml" tests/fixtures/kind-homelab.yaml
+}
+hl_check "C5: kind template for homelab parses to tests/fixtures/kind-homelab.yaml" c5
+
+# --- 6. profiles don't collide -----------------------------------------------
+
+no_shared_ports() {
+  local p
+  for p in $(hl_profiles); do
+    # shellcheck source=/dev/null
+    ( set -a; source profiles/common.env; source "profiles/$p.env"
+      # Unquoted on purpose: a profile without gateway ports leaves them out.
+      # shellcheck disable=SC2086
+      printf '%s\n' "$API_PORT" "$KFP_UI_PORT" "$S3_PORT" "$PORT_30888" "$ARGO_PORT" ${GATEWAY_HTTP_PORT:-} ${GATEWAY_HTTPS_PORT:-} )
+  done | sort | uniq -d | grep -q . && return 1
+  return 0
+}
+hl_check "no host port shared by two profiles" no_shared_ports
+
+hl_verify_done

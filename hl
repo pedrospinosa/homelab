@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+#
+# hl — the one entry point (spec D8, section 5.5). A bash script, not a
+# Makefile: `make` is not on the box and installing it needs root, and nothing
+# in this repository may. The Makefile only forwards here.
+#
+#   ./hl -p <profile> <verb> [flags]
+#
+#   render        every component's render.sh (no cluster, no profile needed)
+#   lint          tests/lint.sh (no cluster, no profile needed)
+#   up            registry, cluster, images, then components in ORDER
+#                   --force-conflicts  adopt fields another manager owns (once)
+#   down          delete the cluster; the registry is kept
+#                   --yes | --yes-destroy-live (long-lived profiles, D11)
+#   verify        every component's verify.sh; exit 1 if any failed
+#                   --smoke  also run workloads   --smoke=heavy  and the big ones
+#   e2e           tests/e2e/run.sh: dagship's iris example, end to end (T3)
+#   diff          committed manifests against the cluster: exit 0 none, 1 drift
+#   status        nodes, deployments that are not ready, endpoints
+#
+# Every verb is safe to run again after an interruption (C11). The profile is
+# never defaulted: `-p` or HL_PROFILE, or the verb refuses.
+
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
+
+usage() { sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -p|--profile) HL_PROFILE="${2:-}"; shift 2 || { usage >&2; exit 2; } ;;
+    -h|--help)    usage; exit 0 ;;
+    -*)           err "Unknown option: $1"; usage >&2; exit 2 ;;
+    *)            break ;;
+  esac
+done
+verb="${1:-}"; shift || true
+export HL_PROFILE="${HL_PROFILE:-}"
+
+run_components() {  # script-name [args...]: run it for each component of the profile, in ORDER
+  local script="$1" c rc=0; shift
+  while read -r c; do
+    if [[ -x "$HL_ROOT/components/$c/$script" ]]; then
+      info "$c: $script"
+      "$HL_ROOT/components/$c/$script" "$@" || rc=1
+    fi
+  done < <(hl_components)
+  return "$rc"
+}
+
+case "$verb" in
+  render)
+    hl_load_versions
+    for d in "$HL_ROOT"/components/*/ "$HL_ROOT"/tests/e2e/; do
+      [[ -x "$d/render.sh" ]] && "$d/render.sh"
+    done
+    ;;
+
+  lint)
+    exec "$HL_ROOT/tests/lint.sh" "$@"
+    ;;
+
+  up)
+    for a in "$@"; do
+      case "$a" in --force-conflicts) export HL_FORCE_CONFLICTS=1 ;; *) die "up: unknown flag $a" ;; esac
+    done
+    hl_load_profile
+    "$HL_ROOT/cluster/up.sh"
+    for img in $IMAGES; do "$HL_ROOT/images/$img/build.sh"; done
+    run_components install.sh
+    ok "$CLUSTER_NAME is up. Next: ./hl -p $HL_PROFILE verify"
+    ;;
+
+  down)
+    hl_load_profile
+    exec "$HL_ROOT/cluster/down.sh" "$@"
+    ;;
+
+  verify)
+    hl_load_profile
+    hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up."
+    rc=0
+    run_components verify.sh "$@" || rc=1
+    for img in $IMAGES; do "$HL_ROOT/images/$img/verify.sh" || rc=1; done
+    if (( rc == 0 )); then ok "verify: every assertion passed"; else err "verify: something failed (lines marked FAIL)"; fi
+    exit "$rc"
+    ;;
+
+  e2e)
+    hl_load_profile
+    exec "$HL_ROOT/tests/e2e/run.sh" "$@"
+    ;;
+
+  diff)
+    # A dry run, so taking over fields another manager owns costs nothing and
+    # shows the state `up` would leave. Three parts per component: the
+    # manifests (kubectl diff), the replicas `up` restores, and the objects
+    # its install.sh creates (drift.sh). Exit: 0 no drift, 1 drift, 2 error.
+    hl_load_profile
+    rc=0
+    while read -r c; do
+      for f in "$HL_ROOT"/components/"$c"/manifests/*.yaml; do
+        set +e
+        KUBECTL_EXTERNAL_DIFF="$HL_ROOT/lib/diff-normalized" \
+          kc diff --server-side --force-conflicts --field-manager="$HL_FIELD_MANAGER" -f "$f"
+        r=$?
+        set -e
+        case "$r" in
+          0) ok "$c: ${f##*/} no drift" ;;
+          1) err "$c: ${f##*/} drift"; (( rc < 1 )) && rc=1 ;;
+          *) err "$c: ${f##*/} diff failed (exit $r)"; rc=2 ;;
+        esac
+      done
+      # Replicas a manifest leaves out are not in what apply owns, so
+      # kubectl diff cannot see them; `up` restores them (hl_restore_replicas).
+      if ! hl_replicas_drift "$HL_ROOT"/components/"$c"/manifests/*.yaml; then
+        err "$c: replicas drift"; (( rc < 1 )) && rc=1
+      fi
+      # Objects install.sh creates instead of committing them (Secrets, D5).
+      if [[ -x "$HL_ROOT/components/$c/drift.sh" ]]; then
+        set +e; "$HL_ROOT/components/$c/drift.sh"; r=$?; set -e
+        case "$r" in
+          0) ok "$c: created objects present" ;;
+          1) err "$c: created objects drift"; (( rc < 1 )) && rc=1 ;;
+          *) err "$c: drift.sh failed (exit $r)"; rc=2 ;;
+        esac
+      fi
+    done < <(hl_components)
+    exit "$rc"
+    ;;
+
+  status)
+    hl_load_profile
+    if ! hl_cluster_exists; then info "no cluster '$CLUSTER_NAME'"; exit 0; fi
+    kc get nodes -o wide
+    echo
+    info "deployments not fully available"
+    kc get deploy -A --no-headers | awk '{ split($3, r, "/"); if (r[1] != r[2]) print }'
+    echo
+    printf 'KFP UI     http://%s:%s  ' "$(hostname)" "$KFP_UI_PORT"
+    curl -fsS --max-time 5 -o /dev/null "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" && echo up || echo down
+    printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
+    curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
+    printf 'registry   localhost:%s\n' "$REGISTRY_PORT"
+    printf 'context    %s\n' "$KCTX"
+    ;;
+
+  "")
+    usage; exit 2 ;;
+  *)
+    err "Unknown verb: $verb"; usage >&2; exit 2 ;;
+esac

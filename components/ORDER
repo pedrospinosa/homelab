@@ -1,0 +1,5 @@
+# Install order (spec C6). A profile names which of these it installs;
+# `hl up` installs those in this order and `hl down` is the only thing
+# that removes them all.
+kfp
+trainer

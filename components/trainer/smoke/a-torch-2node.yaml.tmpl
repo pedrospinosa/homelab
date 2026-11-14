@@ -3,6 +3,8 @@
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
 metadata:
+  labels:
+    homelab.dagship.io/smoke: "true"
   name: dagship-smoke-a
   namespace: kubeflow
 spec:

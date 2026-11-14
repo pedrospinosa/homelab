@@ -1,9 +1,15 @@
 # (c) The Dispatch Step's whole lifecycle, run as kubeflow:pipeline-runner from an ordinary
-# pod in the KFP namespace: read the runtime, create the TrainJob, wait on its condition,
-# read the JobSet, pods and logs, then delete it and check the children went with it.
+# pod in the KFP namespace: create the TrainJob, wait on its condition, read its status, pods
+# and logs, then delete it and check the children went with it. Exactly the calls dagship's
+# Trainer delegate makes (dagship/delegates/trainer.py: namespaced TrainJobs and pods only),
+# so it passes on exactly the grants of dagship's RBAC. An earlier version also read the
+# ClusterTrainingRuntime and the JobSet, which that RBAC does not grant and the delegate
+# never does.
 apiVersion: v1
 kind: Pod
 metadata:
+  labels:
+    homelab.dagship.io/smoke: "true"
   name: dagship-smoke-c-dispatcher
   namespace: kubeflow
 spec:
@@ -12,7 +18,7 @@ spec:
   activeDeadlineSeconds: 300
   containers:
     - name: dispatcher
-      image: alpine/k8s:1.33.1
+      image: ${SMOKE_KUBECTL_IMAGE}
       resources:
         requests: {cpu: 100m, memory: 128Mi}
         limits: {cpu: 500m, memory: 256Mi}
@@ -22,7 +28,6 @@ spec:
           set -euo pipefail
           NS=kubeflow JOB=dagship-smoke-c
           kubectl auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
-          kubectl get clustertrainingruntime torch-distributed -o name
 
           kubectl create -f - <<'YAML'
           apiVersion: trainer.kubeflow.org/v1alpha1
@@ -35,7 +40,7 @@ spec:
               name: torch-distributed
             activeDeadlineSeconds: 120
             trainer:
-              image: homelab:5001/dagship-runner:0.1.0
+              image: ${RUNNER_IMAGE}
               numNodes: 2
               numProcPerNode: 1
               command: ["python", "-c"]
@@ -48,7 +53,6 @@ spec:
 
           kubectl -n $NS wait trainjob/$JOB --for=condition=Complete --timeout=180s
           kubectl -n $NS get trainjob $JOB -o jsonpath='{.status}{"\n"}'
-          kubectl -n $NS get jobset $JOB
           kubectl -n $NS get pods -l jobset.sigs.k8s.io/jobset-name=$JOB
           kubectl -n $NS logs -l jobset.sigs.k8s.io/jobset-name=$JOB --prefix --tail=-1
 
