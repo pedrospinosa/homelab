@@ -13,7 +13,10 @@
 # It does nothing when sourced except define these and HL_ROOT.
 
 HL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Used by the scripts that source this file, which shellcheck cannot see.
+# shellcheck disable=SC2034
 HL_FIELD_MANAGER="hl"
+# shellcheck disable=SC2034
 HL_SMOKE_LABEL="homelab.dagship.io/smoke"
 
 err()  { printf '\033[31m!!\033[0m %s\n' "$*" >&2; }
@@ -156,14 +159,24 @@ hl_rendered_header() { printf '# Rendered by %s from %s. Do not edit.\n' "$1" "$
 # verify.sh prints one line per assertion and exits 1 if any failed. Each
 # assertion is a command: ok when it succeeds, FAIL when it does not.
 
+#
+# hl_check always returns 0, so a script under `set -e` reports every
+# assertion instead of stopping at the first FAIL. HL_LAST_OK says how the
+# last one went, for a caller that wants to print details after a FAIL.
+
 HL_FAILED=0
+# shellcheck disable=SC2034   # read by the caller after hl_check
+HL_LAST_OK=1
 hl_check() {
   local what="$1"; shift
   if "$@" >/dev/null 2>&1; then
     printf 'ok    %s\n' "$what"
+    HL_LAST_OK=1
   else
     printf 'FAIL  %s\n' "$what"
     HL_FAILED=1
+    # shellcheck disable=SC2034
+    HL_LAST_OK=0
   fi
 }
 hl_verify_done() { return "$HL_FAILED"; }

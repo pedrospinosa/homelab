@@ -1,0 +1,280 @@
+# 11. Kubeflow Pipelines standalone
+
+> **Moved here** from t2-mac-ubuntu-server `docs/11-kubeflow-pipelines.md` on 2026-11-14 (spec P1-1); its history is there.
+> It was written before dagship was renamed from axl-workflows: an `axl` command is now `dship`,
+> an `axl/` path is now `dagship/`, and `AXL_*` variables are `DAGSHIP_*`. Paths in this repository
+> are current: `./hl -p homelab up` replaced `k8s/up.sh`.
+
+Applied by `./hl -p homelab up`, or by hand:
+
+```bash
+kubectl --context kind-homelab apply --server-side -f components/kfp/manifests/01-cluster-scoped.yaml
+kubectl wait --for=condition=established --timeout=120s crd/applications.app.k8s.io
+kubectl --context kind-homelab apply --server-side -f components/kfp/manifests/02-kfp.yaml
+kubectl -n kubeflow wait deploy --all --for=condition=Available --timeout=900s
+```
+
+Two applies because the second contains an `Application` custom resource
+whose CRD the first creates — the order upstream's own README and axl's
+nightly script use. Both kustomizations reference
+`github.com/kubeflow/pipelines` at `ref=2.16.0`; kubectl's built-in
+kustomize fetches that with `git`, which is installed, and the KFP manifests
+themselves reference Argo's manifests the same way, so the apply needs
+network. Nothing upstream is vendored.
+
+## What is installed
+
+KFP 2.16.0 standalone, `env/platform-agnostic`, namespace `kubeflow`. That
+brings the API server, the UI server, the persistence agent, the
+scheduled-workflow controller, MLMD, the visualization server,
+`cache-server` and `cache-deployer`, the bundled Argo workflow controller
+(v3.7.3, referenced remotely by the KFP manifests), MySQL 8.4, and seaweedfs
+4.00 as the object store.
+
+**Why 2.16.0.** axl pins `kfp==2.16.0` and the backend is tagged in
+lockstep with the SDK — `scripts/ci/kfp-env.sh` in axl says exactly that,
+and the release page for [2.16.0](https://github.com/kubeflow/pipelines/releases/tag/2.16.0)
+(published 2026-02-25) lists SDK, pipeline-spec and server-api at 2.16.0. If
+axl bumps its SDK, bump `KFP_VERSION` in `versions.env` and run `./hl render`.
+
+**seaweedfs, not MinIO.** 2.16.0 finished removing MinIO
+(`chore: Remove minio`, kubeflow/pipelines#12613). The object store is the
+`seaweedfs` deployment; the bucket is still `mlpipeline` and the credential
+secret is still called `mlpipeline-minio-artifact`
+(`third-party/seaweedfs/base/seaweedfs/mlpipeline-minio-artifact-secret.yaml`
+notes the name is load-bearing for CI). Its service exposes the S3 API on
+8333 and, for configs that expect MinIO, the same thing on 9000; the
+workflow controller is pointed at `seaweedfs.kubeflow:9000`.
+
+**Namespace `kubeflow`.** Fixed by the upstream manifests, and what the axl
+adapter assumes: it creates its experiment there and defaults pod-log
+lookups to it (`DEFAULT_LOG_NAMESPACE = "kubeflow"` in
+`axl/sdk/providers/kfp.py`).
+
+## The overlays, and why each exists
+
+Everything this repo adds is in `components/kfp/kustomize/namespaced/`; upstream is untouched.
+
+### NodePort services for the UI server and S3
+
+Two extra Services, `ml-pipeline-ui-nodeport` (30080) and
+`seaweedfs-s3-nodeport` (30333), matching the `extraPortMappings` in
+`cluster.yaml`. Separate objects rather than patches on upstream's ClusterIP
+services, so `ml-pipeline-ui` and `seaweedfs` keep behaving exactly as
+everything upstream expects. Change a NodePort here and in `cluster.yaml`
+together, or not at all.
+
+### The endpoint is the UI server, not the API server
+
+`http://homelab:8080` is the UI server. This is not a convenience: the axl
+adapter reads step logs through two bridges that only the UI server has,
+`GET /k8s/pod/logs` and `GET /artifacts/get` (the routes are in
+`frontend/server/app.ts` at tag 2.16.0, and the adapter's docstring names
+them). The UI server proxies the v2beta1 run API through to `ml-pipeline`,
+so submit and status work either way — which is exactly why pointing at the
+API server is a trap: everything appears to work and `axl logs` silently
+degrades. The API server's own port (8888) is reserved for debugging with
+`kfp_server_api` directly, nothing else.
+
+### The seaweedfs NetworkPolicy
+
+kind enforces NetworkPolicy — since v0.24.0 it ships
+[kube-network-policies](https://github.com/kubernetes-sigs/kube-network-policies)
+— and upstream's `seaweedfs` policy only admits pods in the same namespace
+and a couple of Kubeflow-platform namespaces. Traffic arriving through a
+NodePort is SNATed from the node, which no `podSelector` matches, so the S3
+port would answer in-cluster and be silently unreachable from the host. The
+overlay adds an ingress rule admitting any source on 8333 — the same fix
+upstream's own `env/dev-kind` overlay applies. The UI server has no policy.
+
+### The artifact PVC
+
+`seaweedfs-pvc` is patched from 20Gi to a nominal 200Gi. On kind this
+changes nothing (the previous doc explains where the bytes really go); it is
+there so that on a Kubernetes that does enforce claims, the artifact store
+is not the first thing to fill. MySQL's claim is left at upstream's 20Gi.
+
+### `cache-server` and `cache-deployer` stay
+
+Cached-rerun behaviour is an assertion in axl's test suite
+(`TestCachedRunHonesty` in `tests/test_kfp_cluster_e2e.py`: a resubmitted
+run must complete as a cache hit, map to `SUCCEEDED`, and refuse `outputs`
+loudly). Removing the cache would make those tests meaningless here. They
+are part of `base/installs/generic` and the overlay does not touch them.
+
+### The `workflow-runner` ServiceAccount
+
+Standalone Argo Workflows is deliberately not installed — the roadmap
+targets the controller KFP bundles, and KFP's `namespace` install of Argo
+explicitly omits `argo-server`. What axl asked for instead is a
+ServiceAccount of its own in `kubeflow`: `workflow-runner`, bound to
+upstream's `pipeline-runner` Role. Binding rather than copying, because that
+Role is precisely what a step pod needs (`workflowtaskresults` for the Argo
+executor, `secrets`/`configmaps` for the KFP launcher) and a copy would
+drift. Having its own account means axl's permissions can later diverge from
+KFP's default without editing upstream objects. A namespaced `argo-server`
+can be added on top of all this without recreating anything; port 2746 is
+already reserved for it.
+
+### The object store: a stable name and a secret
+
+How step pods get object-store credentials is an unresolved design question
+upstream in axl. Whatever lands needs two things, both set up now:
+
+- **`object-store.kubeflow.svc.cluster.local`**, an `ExternalName` Service
+  aliasing `seaweedfs.kubeflow.svc.cluster.local`. KFP has already renamed
+  its store once (MinIO to seaweedfs) while keeping the secret name; this
+  alias means only `object-store.yaml` has to change if it happens again.
+  Port 8333.
+- **Secret `axl-object-store`**, readable by `workflow-runner` (the
+  `pipeline-runner` Role grants `secrets get`), holding the same credentials
+  as `mlpipeline-minio-artifact` — fixed upstream as `minio` / `minio123` —
+  in the env-var shape S3 clients pick up unchanged via `envFrom`:
+  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL`,
+  `AWS_REGION`, `S3_BUCKET`. If upstream ever changes its default
+  credentials, this secret has to follow; it is a copy, not a reference.
+
+From outside the cluster the same store is `http://homelab:8333`, with the
+same credentials and path-style addressing.
+
+## Using it from axl
+
+```bash
+# On whichever machine builds the image. `localhost:5001` needs no Docker
+# configuration anywhere; from the laptop, keep `ssh -L 5001:localhost:5001
+# homelab` open. Pushing as homelab:5001 instead requires insecure-registries
+# on that daemon — docs/kind.md, "Pulling is configured; pushing is not".
+axl build-image examples/iris_example.py:IrisKNN \
+    --tag localhost:5001/iris:v1 --push
+
+axl compile examples/iris_example.py:IrisKNN \
+    --target kfp --image-mode baked --image-tag localhost:5001/iris:v1 \
+    --out iris.kfp.yaml
+
+axl submit iris.kfp.yaml --target kfp --endpoint http://homelab:8080
+axl status <run-id>
+axl logs <run-id>
+```
+
+The reference is pulled by the worker as-is: every node has a `hosts.toml`
+for `localhost:5001`, `homelab:5001` and `homelab.local:5001`, all pointing
+at the registry container, so whichever name you push under is the name the
+cluster resolves. The UI is `http://homelab:8080` in a browser.
+
+`axl logs` works here, but through its fallback route rather than its fast
+path — see "The KFP API reports node IDs, not pod names" below.
+
+## Verifying
+
+```bash
+kubectl -n kubeflow get pods                               # 14 deployments, everything Running
+curl -s http://homelab:8080/apis/v2beta1/healthz            # the UI server, proxying the API
+curl -s http://homelab:8333/status                          # seaweedfs
+kubectl -n kubeflow get sa workflow-runner secret axl-object-store svc object-store
+```
+
+`./hl -p homelab up` runs the two `curl` checks itself and complains if either is
+silent, which is the symptom of a wrong NodePort or the NetworkPolicy patch
+not having applied.
+
+Two of those commands look like failures and are not:
+
+- **`/status` on seaweedfs returns HTTP 200 with a zero-byte body.** It is a
+  liveness signal, not a status document — it is what upstream's own
+  readiness and liveness probes hit. To see the S3 API actually answer, do an
+  unsigned `curl http://homelab:8333/` and expect a proper `AccessDenied` XML
+  document with HTTP 403.
+- **`curl http://homelab:8888/...` refuses the connection.** Correct: 8888 is
+  a reserved host mapping (`cluster.yaml`) with no NodePort service behind
+  it. Reserving the port and wiring a service to it are separate steps, and
+  only the first has been done.
+
+## What a first run actually looks like
+
+This cluster was proven end to end with a hello-world pipeline — a container
+component with an explicit image/command/args, which is the shape axl
+compiles to, rather than a lightweight Python component that would
+pip-install `kfp` inside the step pod and prove something else. It reached
+`SUCCEEDED`, and the step's stdout came back through the log surface. Three
+things about that run are worth knowing before you see them yourself.
+
+### Several components crashloop for the first few minutes
+
+On a first install, expect restart counts like `metadata-grpc` 6,
+`scheduledworkflow` 3, `ml-pipeline` 2, `metadata-writer` 2,
+`persistenceagent` 1, and a `FailedMount` on `cache-server` for a secret
+called `webhook-server-tls`. Nothing is wrong. Those components start before
+MySQL and MLMD accept connections and crashloop until their dependency is
+up, and `cache-server` waits for `cache-deployer` to create its webhook
+certificate. They settle on their own within about seven minutes.
+
+The way to tell "settled" from "still cycling" is not the restart count,
+which never decreases — it is whether the count is *stable* while the
+"last restart" age keeps growing. Sample twice, a minute apart.
+
+### The KFP API reports node IDs, not pod names
+
+This one costs real time if you meet it cold. KFP's v2beta1 run detail has a
+field called `pod_name` on each child task. It does not contain the pod name.
+It contains the **Argo node ID**, which is also visible on the pod itself as
+the `workflows.argoproj.io/node-id` annotation:
+
+```
+API says:      hello-homelab-lbvpf-1217900086
+actual pod:    hello-homelab-lbvpf-system-container-impl-1217900086
+```
+
+The two are equal only under Argo's *v1* pod naming. Argo 3.7.3 — the version
+KFP 2.16.0 bundles — defaults to v2 naming, which inserts the template name.
+So feeding the API's `pod_name` straight into the UI server's
+`/k8s/pod/logs?podname=…` bridge returns **HTTP 500 every time**, and the
+bridge's own archive fallback then builds a path containing `undefined`
+segments and fails too.
+
+The bridge itself is fine. Given a real pod name it returns exactly what
+`kubectl logs` returns.
+
+**What this means for axl:** its adapter passes node IDs to that bridge, so
+its fast path will always miss here — but it documents a fallback to the API
+server's `GET /apis/v2beta1/runs/{run}/nodes/{node}/artifacts/main-logs:read`,
+and *that* takes the node ID and works. `axl logs` therefore works on this
+cluster, at the cost of one failed request per step. Driver tasks return 404
+from the fallback because they have no step log; axl filters them out anyway.
+
+This is deliberately **not** worked around here. Setting `POD_NAMES=v1` on
+the workflow controller would make the fast path work, but this cluster earns
+its keep by matching axl's nightly exactly, and hand-tuning the controller
+away from KFP 2.16.0's shipped configuration would trade that away for a
+latency nicety. Same reasoning for the UI server's `ARGO_ARCHIVE_*`
+configuration, which is what produces the `undefined` path: axl does not use
+that route.
+
+### Checking a run yourself
+
+```bash
+RUN=<run-id>; NODE=<the API's pod_name for the task>
+# what axl's fallback does, and what works:
+curl -s "http://homelab:8080/apis/v2beta1/runs/$RUN/nodes/$NODE/artifacts/main-logs:read" \
+  | python3 -c 'import json,sys,base64; print(base64.b64decode(json.load(sys.stdin)["data"]).decode())'
+
+# the live pod route needs the REAL pod name:
+kubectl -n kubeflow get pods -l workflows.argoproj.io/workflow=<workflow> \
+  -o custom-columns='POD:.metadata.name,NODEID:.metadata.annotations.workflows\.argoproj\.io/node-id'
+```
+
+## Deliberately not installed, and what adding each would take
+
+| | Why not now | Adding later |
+|---|---|---|
+| Standalone Argo Workflows | axl targets KFP's bundled controller | namespaced `argo-server` in `kubeflow`; port 2746 reserved |
+| KServe | consumes models after a run; never touches compiled output | its own namespaces plus an ingress; ports 80/443 reserved |
+| Model Registry | not needed by the compiler | additive; would front through the same ingress |
+| Prometheus | nothing to measure yet | additive |
+| k3s | the nightly is kind; parity matters more than a second distribution | not planned |
+
+## Sources
+
+- [kubeflow/pipelines 2.16.0](https://github.com/kubeflow/pipelines/releases/tag/2.16.0) — release, and the `manifests/kustomize` tree at that tag: `env/platform-agnostic`, `cluster-scoped-resources`, `third-party/seaweedfs`, `third-party/argo/installs/namespace`, `base/pipeline/pipeline-runner-role.yaml`
+- [KFP standalone install docs](https://www.kubeflow.org/docs/components/pipelines/operator-guides/installation/)
+- [axl-workflows](https://github.com/axl-platform/axl-workflows) — `scripts/ci/kfp-env.sh`, `scripts/ci/kfp-standalone-up.sh`, `axl/sdk/providers/kfp.py`, `tests/test_kfp_cluster_e2e.py`, `docs/compilers/kfp/axl-to-kfp.md`
+- [kind v0.24.0 release notes](https://github.com/kubernetes-sigs/kind/releases/tag/v0.24.0) — NetworkPolicy support

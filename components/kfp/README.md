@@ -1,89 +1,64 @@
-# k8s/
+# components/kfp
 
-A kind cluster running Kubeflow Pipelines standalone, for developing
-[axl-workflows](https://github.com/axl-platform/axl-workflows) against.
-Why it looks the way it does: [docs/10-kind.md](../docs/10-kind.md) and
-[docs/11-kubeflow-pipelines.md](../docs/11-kubeflow-pipelines.md).
+Kubeflow Pipelines standalone, version `KFP_VERSION` in `versions.env`
+(2.16.0 when written), in namespace `kubeflow`: API server, UI server,
+persistence agent, scheduled-workflow controller, MLMD, cache server and
+deployer, the bundled Argo workflow controller, MySQL and seaweedfs. How it is
+set up and why: [docs/kubeflow-pipelines.md](../../docs/kubeflow-pipelines.md).
 
-## What is here
+## Why this version
+
+dagship's nightly CI runs KFP 2.16.0 on kind, and the backend is released in
+lockstep with the `kfp` SDK that dagship pins. Matching it means a failure
+here is a bug, not an environment difference. Bump `KFP_VERSION` when dagship
+does, then `./hl render` and read the diff.
+
+## Files
 
 | Path | What |
 |---|---|
-| `kind/cluster.yaml` | The create-time decisions: nodes, host ports, API port, registry config. Commented per line — read it before changing it. |
-| `manifests/cluster-scoped/` | KFP's cluster-scoped half (namespace, CRDs), referenced upstream at a pinned tag. |
-| `manifests/` | KFP's namespaced half at the same tag, plus this cluster's overlays: host-facing NodePort services, a bigger artifact PVC, a NetworkPolicy fix for kind, the `workflow-runner` ServiceAccount, and the `object-store` alias + secret. |
-| `versions.env` | Pins for the binaries `up.sh` installs. |
-| `up.sh` / `down.sh` | Create and tear down. Unprivileged. |
+| `kustomize/cluster-scoped/` | The namespace, CRDs and ClusterRoles, from upstream at `KFP_VERSION`. |
+| `kustomize/namespaced/` | Everything namespaced, from upstream, plus this cluster's overlays: host-facing NodePort services, a larger artifact PVC, a NetworkPolicy fix for kind, the `workflow-runner` ServiceAccount, and the `object-store` alias. |
+| `render.sh` | Fills in `KFP_VERSION` and renders both into `manifests/`. Byte-identical when re-run. |
+| `manifests/` | The exact YAML `install.sh` applies. Never edited by hand. |
+| `install.sh` | Server-side apply, cluster-scoped first, then waits for every deployment. Creates the `axl-object-store` Secret if absent. |
+| `verify.sh` | Deployments, both host ports, NodePorts, the alias, the Secret, `workflow-runner`'s grants and what it is refused. `--smoke`: an Argo Workflow as `workflow-runner` round-trips an object through the alias. |
+| `uninstall.sh` | Removes it all, database and artifacts included. |
 
-## What deliberately is not
+## Secrets
 
-- **Standalone Argo Workflows.** KFP bundles the controller; axl targets that.
-  A namespaced `argo-server` can be added later without recreating anything
-  (its port is already reserved).
-- **k3s, KServe, Model Registry, Prometheus.** All additive later. KServe
-  only consumes models after a pipeline finishes and never touches compiled
-  output, so installing it later costs nothing.
-- **Upstream YAML.** Nothing is vendored; the two kustomizations reference
-  `github.com/kubeflow/pipelines` at `ref=2.16.0`.
+**Known exception to D5 (spec C8).** Upstream's manifests ship two Secrets
+with public default credentials, and they appear in `manifests/02-kfp.yaml`:
 
-## Versions, and where to change them
+- `mlpipeline-minio-artifact`: the artifact store's access key and secret key;
+- `mysql-secret`: the database user.
 
-| What | Pinned | Where |
-|---|---|---|
-| kind | v0.29.0 | `versions.env` |
-| Kubernetes (node image) | v1.33.1, by digest | `kind/cluster.yaml` |
-| kubectl | v1.33.13 | `versions.env` |
-| KFP backend / manifests | 2.16.0 | `manifests/kustomization.yaml` and `manifests/cluster-scoped/kustomization.yaml` (change both) |
-| registry | 3.1.1 | `versions.env` |
-| Docker Engine | whatever Docker's `resolute` stable suite ships | `apt` |
+They are fine for a lab reached only from the LAN, and **must change before
+any use beyond one**. `tests/lint.sh` fails if any other Secret is committed.
 
-kind and KFP follow axl's nightly (`scripts/ci/kfp-env.sh` in that repo).
-The KFP backend and the `kfp` SDK release in lockstep; bump the manifests
-tag when axl bumps its SDK pin.
+`axl-object-store` is ours. It is the same store credentials in the env-var
+shape S3 clients read through `envFrom`, and `install.sh` creates it from
+`mlpipeline-minio-artifact` instead of keeping a copy in git. The name
+predates the rename to dagship and is kept for the clients that use it.
 
-## Create
+## What has gone wrong before
 
-Once, as root — Docker, the `docker` group, inotify sysctls:
-
-```bash
-bash scripts/05-k8s-host.sh     # then log out and back in
-```
-
-Everything else, unprivileged and re-runnable:
-
-```bash
-k8s/up.sh
-```
-
-That installs `kind` and `kubectl` into `~/.local/bin`, starts the registry,
-creates the cluster, wires the registry into every node, applies KFP, waits
-for it, and prints the endpoints. First run pulls about ten images.
-
-## Tear down
-
-```bash
-k8s/down.sh              # cluster only; KFP's database and artifacts go with it
-k8s/down.sh --registry   # also the registry and every image pushed to it
-```
-
-Recreating is `up.sh` again. Because the registry survives, images do not
-need re-pushing — that is what makes changing `cluster.yaml` affordable.
-
-A **reboot** also stops the cluster, without deleting it: kind's nodes are
-`restart=on-failure`, so they stay down while the registry comes back. Either
-`docker start homelab-control-plane homelab-worker`, which keeps KFP's
-database and artifacts, or re-run `up.sh`. See docs/10-kind.md — it matters
-here because the Wi-Fi watchdog can reboot this box on its own.
-
-## Endpoints (from the LAN)
-
-| | |
-|---|---|
-| KFP UI server, and the axl `--endpoint` | `http://homelab:8080` |
-| S3 (seaweedfs), bucket `mlpipeline` | `http://homelab:8333` |
-| Registry, plain HTTP, no auth | pull by any name; **push** to `localhost:5001` (no config) or configure `insecure-registries` for `homelab:5001` |
-| Kubernetes API | `127.0.0.1:6443` on the box; from the laptop, via SSH `LocalForward` — see docs/10-kind.md |
-
-Working from the laptop — kubeconfig over an SSH forward, and which name to
-push images under — is in
-[docs/10-kind.md](../docs/10-kind.md#using-the-cluster-from-another-machine).
+- **The UI server, not the API server, is dagship's endpoint.** The adapter
+  needs the UI server's `/k8s/pod/logs` and `/artifacts/get` bridges; pointed
+  at the API server, everything appears to work and `dship logs` silently
+  degrades.
+- **kind enforces NetworkPolicy**, and upstream's seaweedfs policy admits only
+  same-namespace pods, so the S3 port was unreachable from the host until the
+  overlay admitted port 8333 from anywhere.
+- **The cluster was first created with client-side `kubectl apply`.** Moving to
+  server-side apply hits one field owned by that manager
+  (`cache-deployer`'s `NAMESPACE_TO_WATCH`), so adopting a cluster built that
+  way takes one `./hl -p <profile> up --force-conflicts`. `hl diff` shows the
+  result first.
+- **`axl-object-store` was missing on the live cluster** on 2026-11-14,
+  although the manifests of the time declared it. Now `install.sh` recreates
+  it on every `up` when it is absent.
+- **KFP's API returns node IDs in a field called `pod_name`.** Under the Argo
+  version this KFP bundles they are different strings, so pod-log lookups by
+  that value return HTTP 500. The details are in
+  [docs/kubeflow-pipelines.md](../../docs/kubeflow-pipelines.md).

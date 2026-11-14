@@ -15,6 +15,7 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 hl_load_profile
 
+# shellcheck disable=SC2016   # the literal list envsubst substitutes
 vars='${CLUSTER_NAME} ${KIND_NODE_IMAGE} ${API_PORT} ${KFP_UI_PORT} ${S3_PORT} ${PORT_30888} ${ARGO_PORT} ${GATEWAY_HTTP_PORT} ${GATEWAY_HTTPS_PORT}'
 
 gateway=0

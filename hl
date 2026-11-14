@@ -83,7 +83,7 @@ case "$verb" in
     rc=0
     run_components verify.sh "$@" || rc=1
     for img in $IMAGES; do "$HL_ROOT/images/$img/verify.sh" || rc=1; done
-    (( rc == 0 )) && ok "verify: every assertion passed" || err "verify: something failed (lines marked FAIL)"
+    if (( rc == 0 )); then ok "verify: every assertion passed"; else err "verify: something failed (lines marked FAIL)"; fi
     exit "$rc"
     ;;
 

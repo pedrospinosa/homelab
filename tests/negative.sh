@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+#
+# negative.sh — T5 (spec section 6): verify.sh must fail when things are
+# broken, and fail for the right reason. For each case: break one thing,
+# require the component's verify.sh to exit 1 with the expected FAIL line,
+# restore with `hl up`, and require verify.sh to pass again.
+#
+#   HL_PROFILE=test tests/negative.sh            every case
+#   HL_PROFILE=test tests/negative.sh kfp-ui     one case, by name
+#
+# Disposable profiles only: it refuses a long-lived one, whatever flags it is
+# given, because breaking things is the point.
+
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source "$(dirname "$0")/../lib/common.sh"
+hl_load_profile
+[[ "$LONG_LIVED" == 0 ]] || die "negative.sh breaks things on purpose; '$HL_PROFILE' is long-lived. Use a disposable profile."
+hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up first."
+ns="$KFP_NAMESPACE"
+
+# name | component | expected FAIL line (substring) | command that breaks it
+CASES=(
+  "kfp-ui|kfp|every deployment in $ns Available|kc -n $ns scale deploy ml-pipeline-ui --replicas=0"
+  "kfp-nodeport|kfp|NodePort seaweedfs-s3-nodeport is 30333|kc -n $ns delete svc seaweedfs-s3-nodeport"
+  "kfp-secret|kfp|Secret axl-object-store has its five keys|kc -n $ns delete secret axl-object-store"
+  "kfp-rolebinding|kfp|workflow-runner can patch workflows|kc -n $ns delete rolebinding workflow-runner-pipeline-runner"
+  "trainer-rolebinding|trainer|pipeline-runner can create trainjobs|kc -n $ns delete rolebinding dagship-trainjob-dispatcher"
+  "trainer-runtime|trainer|runtime dagship-torch exists|kc delete clustertrainingruntime dagship-torch"
+  "trainer-controller|trainer|Trainer controller Available|kc -n kubeflow-system scale deploy kubeflow-trainer-controller-manager --replicas=0"
+)
+
+only="${1:-}"
+passed=0 failed=0
+for case in "${CASES[@]}"; do
+  IFS='|' read -r name comp expect breaker <<<"$case"
+  [[ -n "$only" && "$only" != "$name" ]] && continue
+  info "case $name: $breaker"
+  start=$SECONDS
+  verify="$HL_ROOT/components/$comp/verify.sh"
+
+  "$verify" >/dev/null 2>&1 || die "case $name: $comp was already failing before the break; fix that first."
+  eval "$breaker" >/dev/null
+  # Scaling to 0 takes a moment to show in availableReplicas.
+  sleep 5
+  set +e
+  out="$("$verify" 2>&1)"; rc=$?
+  set -e
+  if (( rc == 1 )) && grep -q "^FAIL  .*${expect}" <<<"$out"; then
+    caught=1
+  else
+    caught=0
+    printf '%s\n' "$out" | sed 's/^/      /'
+  fi
+
+  "$HL_ROOT/hl" -p "$HL_PROFILE" up >/dev/null 2>&1 || { err "case $name: restoring with hl up failed"; failed=$((failed + 1)); continue; }
+  restored=0
+  "$verify" >/dev/null 2>&1 && restored=1
+
+  if (( caught && restored )); then
+    printf 'ok    %-20s verify failed on "%s", hl up restored it (%ss)\n' "$name" "$expect" "$((SECONDS - start))"
+    passed=$((passed + 1))
+  else
+    printf 'FAIL  %-20s caught=%s restored=%s\n' "$name" "$caught" "$restored"
+    failed=$((failed + 1))
+  fi
+done
+
+info "negative: $passed passed, $failed failed"
+(( failed == 0 ))

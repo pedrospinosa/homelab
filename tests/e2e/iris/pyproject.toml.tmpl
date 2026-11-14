@@ -1,0 +1,12 @@
+# Template: tests/e2e/render.sh writes pyproject.toml from this and locks it.
+#
+# The iris example's own dependencies. dagship is not one: the runner image
+# provides it on the cluster, and run.sh adds it for the local run, both at
+# DAGSHIP_VERSION. uv.lock pins scikit-learn and the rest with hashes, and
+# `dship build-image` installs exactly that lock into the baked image.
+[project]
+name = "iris-e2e"
+version = "0"
+description = "dagship's iris example, as the homelab's end-to-end test (T3)"
+requires-python = "==${RUNNER_PYTHON_MINOR}.*"
+dependencies = ["scikit-learn"]
