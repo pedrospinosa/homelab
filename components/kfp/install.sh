@@ -22,6 +22,8 @@ hl_load_profile
 here="$HL_ROOT/components/kfp"
 READY_TIMEOUT="${KFP_READY_TIMEOUT:-900s}"
 
+hl_restore_replicas "$here/manifests/02-kfp.yaml"
+
 info "kfp: cluster-scoped resources"
 hl_apply -f "$here/manifests/01-cluster-scoped.yaml" >/dev/null
 kc wait --for=condition=established --timeout=120s crd/applications.app.k8s.io >/dev/null

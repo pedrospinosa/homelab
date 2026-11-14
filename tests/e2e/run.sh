@@ -34,7 +34,7 @@ work="$(mktemp -d)"
 keep=1
 trap '(( keep )) && err "e2e: work directory kept for inspection: $work" || rm -rf "$work"' EXIT
 
-dship() { uv run --quiet --project "$project" --with "dagship[kfp]==${DAGSHIP_VERSION}" dship "$@"; }
+dship() { uv run --quiet --project "$project" --with "dagship[kfp,s3]==${DAGSHIP_VERSION}" dship "$@"; }
 
 # --- 1. image -----------------------------------------------------------------
 
@@ -108,17 +108,26 @@ ok "e2e: local run $(jq -r .data.run_id "$work/local.json")"
 # the accuracy itself, from both sides, read back with the project's Python.
 
 python3 -I - "$work/cluster" "$work/local" <<'PY'
-import glob, json, os, sys
+import hashlib, os, sys
 cluster, local = sys.argv[1], sys.argv[2]
+# Each output file, keyed by <step>/<output>: `dship outputs` writes
+# <dest>/<step>/<output>, and a local run keeps <workflow>/<run>/<step>/<output>
+# beside its sidecars and run records, which are skipped.
 def outputs(root):
     found = {}
-    for meta in glob.glob(os.path.join(root, "**", "*.meta.json"), recursive=True):
-        m = json.load(open(meta))
-        found[(m["step"], m["output"])] = m["sha256"]
+    for d, _, files in os.walk(root):
+        if "_dagship" in d.split(os.sep):
+            continue
+        for f in files:
+            if f.endswith(".meta.json") or f.startswith("_"):
+                continue
+            path = os.path.join(d, f)
+            key = (os.path.basename(d), f)
+            found[key] = hashlib.sha256(open(path, "rb").read()).hexdigest()
     return found
 c, l = outputs(cluster), outputs(local)
 if not c:
-    sys.exit("no outputs with metadata fetched from the cluster")
+    sys.exit("no outputs fetched from the cluster")
 if set(c) != set(l):
     sys.exit(f"different outputs: cluster {sorted(c)} local {sorted(l)}")
 diff = [k for k in c if c[k] != l[k]]

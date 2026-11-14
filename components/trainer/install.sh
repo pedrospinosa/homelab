@@ -14,6 +14,8 @@ source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
 m="$HL_ROOT/components/trainer/manifests"
 
+hl_restore_replicas "$m/01-jobset.yaml" "$m/02-trainer.yaml"
+
 hl_apply -f "$m/01-jobset.yaml" >/dev/null
 kc -n kubeflow-system rollout status deploy/jobset-controller-manager --timeout=300s >/dev/null
 ok "trainer: JobSet controller ready"

@@ -101,6 +101,32 @@ hl_apply() {
   kc apply --server-side --field-manager="$HL_FIELD_MANAGER" "${force[@]}" "$@"
 }
 
+# Put every Deployment in the given manifests back to the replicas its
+# manifest declares, or to 1 (Kubernetes' default) when it declares none.
+#
+# Server-side apply cannot do this alone. Most upstream Deployments leave
+# replicas out, so apply never owns the field and a `kubectl scale` to 0
+# survives every `up`. Where a manifest does set it, `kubectl scale` takes
+# the field over and the next apply conflicts. Scaling to the declared value
+# first fixes both: afterwards apply and the live object agree, so there is
+# nothing to conflict over. Found by tests/negative.sh (T5). Run before apply.
+hl_restore_replicas() {
+  local ns name want have
+  python3 -I -c '
+import sys, yaml
+for f in sys.argv[1:]:
+    for d in yaml.safe_load_all(open(f)):
+        if isinstance(d, dict) and d.get("kind") == "Deployment":
+            m = d["metadata"]
+            print(m.get("namespace", ""), m["name"], d["spec"].get("replicas", 1))
+' "$@" | while read -r ns name want; do
+    have="$(kc -n "$ns" get deploy "$name" -o jsonpath='{.spec.replicas}' 2>/dev/null)" || continue
+    [[ -z "$have" || "$have" == "$want" ]] && continue
+    info "restoring $ns/$name to $want replicas (found $have)"
+    kc -n "$ns" scale deploy "$name" --replicas="$want" >/dev/null
+  done
+}
+
 # --- tools (D12, C2) ---------------------------------------------------------
 #
 # A tool is left alone only when its checksum matches the pin: the binary's
