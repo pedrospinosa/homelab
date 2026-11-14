@@ -101,10 +101,11 @@ dagship-io/homelab                      t2-mac-ubuntu-server (host only)
   images/
     dagship-runner/
     spark/  mlflow/                       (P3)
+  lib/               what every script sources; hl diff's normaliser
   tests/
-    lint.sh  e2e/  negative.sh
+    lint.sh  e2e/  negative.sh  fixtures/
   docs/
-    spec.md  adr/
+    spec.md  kind.md  kubeflow-pipelines.md
 ```
 
 **The boundary is one line.** The host repository installs Docker and a
@@ -130,7 +131,10 @@ review.
 - **C2.** Downloaded binaries carry a SHA-256, and the download is refused on
   mismatch.
 - **C3.** `tests/lint.sh` fails if a pinned version string appears in any
-  hand-written file other than `versions.env`. Rendered manifests are exempt.
+  hand-written file other than `versions.env`. Rendered and recorded files are
+  exempt (`manifests/`, `tests/fixtures/`, the e2e workflow rendered from
+  dagship's sdist), and so is Markdown: a component README must say which
+  version it runs and why (5.3).
 
 ### 5.2 Profiles
 
@@ -160,7 +164,10 @@ disposable twin, and `test` stays as a disposable standalone KFP for checking
 dagship against the same setup its nightly CI uses.
 
 - **C4.** `cluster/kind.yaml.tmpl` is today's `k8s/kind/cluster.yaml` with only
-  the name, the node image and the host ports templated. Comments are kept.
+  the name, the node image and the host ports templated. Comments are kept,
+  except that those naming a version point at `versions.env` (C3). The 80/443
+  mappings sit between `hl:gateway` markers and are dropped for a profile with
+  no gateway ports, as `test` has none.
 - **C5.** Rendering the template with the `homelab` profile gives a file whose
   parsed YAML equals today's `cluster.yaml`.
 
@@ -309,8 +316,9 @@ five or six.
 - **Tests:** T0 on both repositories. `check.sh` exits 0 on the box. The
   imported `verify.sh` passes from the new checkout. `ping homelab.local` from
   the laptop. SSH still works after P0-3.
-- **Needs Pedro:** merge PR #11. Run `scripts/02` (it asks for the Wi-Fi
-  password) and `scripts/03` with sudo. Two read-only sudo commands for P0-6.
+- **Needs Pedro:** merge PR #11. Run `scripts/01` (the t2 apt key had
+  drifted), `scripts/02` (it asks for the Wi-Fi password) and `scripts/03`
+  with sudo. Three read-only sudo commands for P0-6.
 - **Risk:** P0-3 changes the network config on a Wi-Fi-only box. `netplan try`
   reverts by itself after 120 s without confirmation, and the watchdog is a
   second net. Do it when someone can reach the keyboard.
@@ -562,7 +570,7 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 |---|---|
 | Spec | Review and merge PR #1. Answer Q1 and Q2 now; Q3 to Q6 before P4. |
 | P0 | Merge host PR #11. Run `scripts/02` and `scripts/03` with sudo. Two read-only sudo commands. |
-| P1 | Merges in both repositories. |
+| P1 | Merges in both repositories. For CI's weekly render to cover Trainer, a read-only token for `dagship-io/dagship` in the `DAGSHIP_READ_TOKEN` secret. |
 | P2 | Sudo for `scripts/07`. One reboot. A yes before the registry cleanup. |
 | P3 | Merges. |
 | P4 | Peers and login method. A domain and DNS API token. Tailscale login. An Ethernet adapter. A read-only deploy key on GitHub. Merges here and in dagship. |
@@ -578,3 +586,5 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 | 2026-11-14 | Sharing with peers added before implementation. New P4 (multi-user Kubeflow) and P5 (KServe and Knative). The old P4 (public surface) is now P6 and the old P5 (GitOps) is now P7. Decisions D14 to D18, a `platform` profile, test level T9, questions Q4 to Q6. |
 | 2026-11-14 | Argo CD moved from the last phase into P4 (D19, C13, P4-12 to P4-16). It applies the multi-user stack from its first component. P7 shrinks to moving the live standalone cluster onto it, still optional. |
 | 2026-11-14 | One platform at the end (D20). New P6: cut over and retire the standalone cluster once the multi-user one is proven. Public surface moved from P6 to P7. The optional phase that put the live standalone cluster on Argo CD was removed, since that cluster is retired. Q3 and Q4 rewritten. |
+| 2026-11-14 | P0 done: `scripts/01` added to what P0 needs from Pedro, since `check.sh` found the t2 apt key in its old place. |
+| 2026-11-14 | P1: `lib/`, `tests/fixtures/` and the two moved docs added to the layout. C3 exempts Markdown and recorded files. C4 allows the gateway block to be dropped per profile. P1 needs a read token for CI's Trainer render. |
