@@ -1,43 +1,51 @@
 # kind cluster for the Kubeflow Pipelines dev cluster on homelab.
 #
+# A TEMPLATE (spec C4): cluster/render-kind.sh fills in, from the profile, the
+# name, the node image and the host ports, and nothing else. Rendered with the
+# `homelab` profile it parses to exactly the file the live cluster was
+# created from (C5, checked by tests/lint.sh against
+# tests/fixtures/kind-homelab.yaml). One addition: the 80/443 block between
+# the hl:gateway markers is dropped for a profile with no gateway ports.
+#
 # Everything in this file is a CREATE-TIME decision. kind cannot add nodes,
 # port mappings or API-server settings to a running cluster
 # (https://github.com/kubernetes-sigs/kind/issues/452, closed won't-fix);
-# changing any of it means `k8s/down.sh && k8s/up.sh`, which also discards
+# changing any of it means `hl down && hl up`, which also discards
 # the KFP database and artifact store. That is why ports for things that are
 # NOT installed yet are reserved here, with the reason for each.
 #
 # Things that are deliberately not in this file, because they are not
 # create-time and belong elsewhere:
-#   - host sysctls (inotify limits)          -> scripts/05-k8s-host.sh
-#   - the local registry container           -> k8s/up.sh (a sibling Docker
+#   - host sysctls (inotify limits)          -> scripts/05-k8s-host.sh in
+#     t2-mac-ubuntu-server
+#   - the local registry container           -> cluster/up.sh (a sibling Docker
 #     container, published by Docker itself, not through a kind mapping)
-#   - the per-node registry hosts.toml       -> k8s/up.sh (a file on the node's
+#   - the per-node registry hosts.toml       -> cluster/up.sh (a file on the node's
 #     persistent filesystem; can be re-applied to a running cluster)
-#   - KFP itself                             -> k8s/manifests/
+#   - KFP itself                             -> components/kfp/
 #
-# Reasoning: docs/10-kind.md.
+# Reasoning: docs/kind.md.
 
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
-name: homelab
+name: ${CLUSTER_NAME}
 
 networking:
   # Pin the API server's host port so a kubeconfig copied to another machine
   # stays valid across cluster recreations. kind otherwise picks a random
   # port every time. The listen address stays at kind's default 127.0.0.1;
-  # off-box kubectl goes through an SSH LocalForward (docs/10-kind.md), so
+  # off-box kubectl goes through an SSH LocalForward (docs/kind.md), so
   # the admin credential is never on a LAN port.
-  apiServerPort: 6443
+  apiServerPort: ${API_PORT}
 
-# Both nodes run the image kind v0.29.0 was released with. kind requires the
-# digest, not just the tag, to guarantee an image built for that release:
-# https://github.com/kubernetes-sigs/kind/releases/tag/v0.29.0
-# Kubernetes 1.33.1; KFP 2.16.0's own CI runs on 1.34.0 (and 1.29.2 for one
+# Both nodes run KIND_NODE_IMAGE from versions.env: the image the pinned kind
+# was released with. kind requires the digest, not just the tag, to guarantee
+# an image built for that release (see the release notes linked there).
+# Kubernetes 1.33; the pinned KFP's own CI runs on 1.34 (and 1.29 for one
 # job), so 1.33 sits inside the range they test.
 nodes:
 - role: control-plane
-  image: kindest/node:v1.33.1@sha256:050072256b9a903bd914c0b2866828150cb229cea0efe5892e2b644d5dd3b34f
+  image: ${KIND_NODE_IMAGE}
   kubeadmConfigPatches:
   # Label the control plane as the ingress node, the convention ingress-nginx's
   # kind manifest selects on (nodeSelector ingress-ready=true, hostPort 80/443):
@@ -57,20 +65,20 @@ nodes:
   # `kubectl port-forward`.
   extraPortMappings:
   # ---- installed by this repo ----------------------------------------------
-  # KFP UI server. This is THE endpoint for axl (`--endpoint http://homelab:8080`):
+  # KFP UI server. This is THE endpoint for dagship (`--endpoint http://homelab:8080`):
   # the adapter needs the UI server's /k8s/pod/logs and /artifacts/get bridges,
   # which the API server does not have; pointing at the API server silently
-  # degrades `axl logs`. 8080 matches axl's default AXL_KFP_ENDPOINT.
+  # degrades `dship logs`.
   - containerPort: 30080
-    hostPort: 8080
+    hostPort: ${KFP_UI_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
   # seaweedfs S3 API (bucket `mlpipeline`). 8333 is seaweedfs's native S3
-  # port; KFP 2.16 also exposes 9000 as a MinIO-compatibility alias, but the
+  # port; the pinned KFP also exposes 9000 as a MinIO-compatibility alias, but the
   # host side uses the real number so it is not mistaken for MinIO. Needed
-  # from outside the cluster for the client-side artifact I/O on axl's roadmap.
+  # from outside the cluster for client-side artifact I/O (`dship outputs`).
   - containerPort: 30333
-    hostPort: 8333
+    hostPort: ${S3_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
   # ---- reserved for things NOT installed yet --------------------------------
@@ -80,16 +88,17 @@ nodes:
   # bundled controller, and a namespaced argo-server is additive — it needs a
   # port, and 2746 is its upstream service port.
   - containerPort: 32746
-    hostPort: 2746
+    hostPort: ${ARGO_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
-  # ml-pipeline API server, HTTP (8888). Not an axl endpoint — see 8080 — but
+  # ml-pipeline API server, HTTP (8888). Not a dagship endpoint — see 8080 — but
   # a direct route for kfp_server_api debugging without going through the UI
   # server's proxy. Costs nothing to reserve, expensive to add later.
   - containerPort: 30888
-    hostPort: 8888
+    hostPort: ${PORT_30888}
     listenAddress: "0.0.0.0"
     protocol: TCP
+  # hl:gateway-begin
   # An ingress controller, for whatever fronts KServe / Model Registry later.
   # ingress-nginx's kind manifest binds hostPort 80/443 on the ingress-ready
   # node, so these are plain hostPort passthroughs, not NodePorts. Nothing on
@@ -100,30 +109,31 @@ nodes:
   # gives them up with nothing behind them. Accepted deliberately — a host-level
   # reverse proxy is an alternative to a cluster ingress, not a companion, and
   # adding the ingress later without these would cost a full rebuild.
-  # docs/10-kind.md has the trade in full, including the 8000/8443 middle path.
+  # docs/kind.md has the trade in full, including the 8000/8443 middle path.
   - containerPort: 80
-    hostPort: 80
+    hostPort: ${GATEWAY_HTTP_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
   - containerPort: 443
-    hostPort: 443
+    hostPort: ${GATEWAY_HTTPS_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
+  # hl:gateway-end
 
 # One worker, not two. Multi-node buys the compiler nothing today, and every
 # node that runs a pod keeps its own copy of every image it pulls (186 MB to
-# 1.14 GB each for axl's images) on a soldered SSD. A second worker doubles
+# 1.14 GB each for dagship's images) on a soldered SSD. A second worker doubles
 # that for no test coverage the project has. It is still a real multi-node
 # cluster: the control plane keeps its NoSchedule taint (kind only removes it
 # on single-node clusters), so workloads land on the worker and the topology
-# assumptions hold. Reasoning in full: docs/10-kind.md.
+# assumptions hold. Reasoning in full: docs/kind.md.
 - role: worker
-  image: kindest/node:v1.33.1@sha256:050072256b9a903bd914c0b2866828150cb229cea0efe5892e2b644d5dd3b34f
+  image: ${KIND_NODE_IMAGE}
 
 # Registry mirror configuration. kind's node images since v0.27.0 already set
-# containerd's registry config_path, so this patch is a no-op on v0.29.0 —
+# containerd's registry config_path, so this patch is a no-op on the pinned kind —
 # kept because it is the documented form and makes the mechanism explicit:
-# the per-registry hosts.toml files that k8s/up.sh drops under this directory
+# the per-registry hosts.toml files that cluster/up.sh drops under this directory
 # on every node are what actually redirect localhost:5001 / homelab:5001 to
 # the registry container. https://kind.sigs.k8s.io/docs/user/local-registry/
 containerdConfigPatches:

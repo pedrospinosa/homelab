@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""diff-normalized LIVE MERGED: the KUBECTL_EXTERNAL_DIFF behind `hl diff` (spec C12).
+
+kubectl diff writes the live objects and the objects as the apply would leave
+them into two directories, one YAML file per object, and runs this. It drops
+the fields listed in IGNORED from both sides, then diffs what is left.
+
+Exit status follows diff(1), which is what kubectl expects back:
+0 no drift, 1 drift, 2 trouble.
+
+IGNORED is the documented list of fields that are not drift: each is set or
+rewritten by something other than this repository, with the reason. A field
+joins the list only with a reason, and only after it was seen in real output.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+IGNORED = [
+    # Written by client-side `kubectl apply`, which created the live objects
+    # before this repository existed. Server-side apply neither reads nor
+    # updates it, but `kubectl diff --server-side` rewrites it in MERGED.
+    ("metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration"),
+    # Bumped by the API server whenever the spec changes: a consequence of
+    # drift in the spec, which the spec lines already show.
+    ("metadata", "generation"),
+]
+
+
+def drop(obj, path):
+    *parents, leaf = path
+    for key in parents:
+        if not isinstance(obj, dict) or key not in obj:
+            return
+        obj = obj[key]
+    if isinstance(obj, dict):
+        obj.pop(leaf, None)
+
+
+def normalize(src_dir, dst_dir):
+    for name in sorted(os.listdir(src_dir)):
+        with open(os.path.join(src_dir, name)) as f:
+            obj = yaml.safe_load(f)
+        if isinstance(obj, dict):
+            for path in IGNORED:
+                drop(obj, path)
+            meta = obj.get("metadata")
+            if isinstance(meta, dict) and meta.get("annotations") == {}:
+                del meta["annotations"]
+        with open(os.path.join(dst_dir, name), "w") as f:
+            yaml.safe_dump(obj, f, sort_keys=True, default_flow_style=False)
+
+
+def main():
+    if len(sys.argv) != 3:
+        print("usage: diff-normalized LIVE MERGED", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory() as tmp:
+        live, merged = os.path.join(tmp, "LIVE"), os.path.join(tmp, "MERGED")
+        os.mkdir(live)
+        os.mkdir(merged)
+        normalize(sys.argv[1], live)
+        normalize(sys.argv[2], merged)
+        return subprocess.call(["diff", "-ruN", "LIVE", "MERGED"], cwd=tmp)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

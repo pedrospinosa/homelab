@@ -1,0 +1,175 @@
+# shellcheck shell=bash
+#
+# lib/common.sh — sourced by every script in this repository. Loads the
+# profile, and holds the few helpers the contracts in docs/spec.md section 5
+# depend on, so each script states them once:
+#
+#   hl_load_profile   versions.env, then profiles/common.env, then the profile
+#   kc                kubectl, always with --context (D10: never the current one)
+#   hl_tool           a pinned, checksummed binary in ~/.local/bin (D12, C2)
+#   hl_apply          server-side apply under one field manager
+#   hl_check          one `ok` or `FAIL` line per verify assertion
+#
+# It does nothing when sourced except define these and HL_ROOT.
+
+HL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HL_FIELD_MANAGER="hl"
+HL_SMOKE_LABEL="homelab.dagship.io/smoke"
+
+err()  { printf '\033[31m!!\033[0m %s\n' "$*" >&2; }
+info() { printf '\033[36m::\033[0m %s\n' "$*"; }
+ok()   { printf '\033[32mok\033[0m %s\n' "$*"; }
+die()  { err "$*"; exit 1; }
+
+# --- profile -----------------------------------------------------------------
+#
+# There is no default profile. A verb that destroys things must never pick a
+# cluster by itself, and the cheapest way to guarantee that is for no verb to.
+
+hl_profiles() { local f; for f in "$HL_ROOT"/profiles/*.env; do f="${f##*/}"; [[ "$f" == common.env ]] || printf '%s ' "${f%.env}"; done; }
+
+hl_load_profile() {
+  local p="${HL_PROFILE:-}"
+  [[ -n "$p" ]] || die "No profile. Pass -p <profile> to ./hl, or set HL_PROFILE. Profiles: $(hl_profiles)"
+  [[ "$p" != common && -f "$HL_ROOT/profiles/$p.env" ]] \
+    || die "Unknown profile '$p'. Profiles: $(hl_profiles)"
+  set -a
+  # shellcheck source=versions.env
+  source "$HL_ROOT/versions.env"
+  # shellcheck source=profiles/common.env
+  source "$HL_ROOT/profiles/common.env"
+  # shellcheck source=/dev/null
+  source "$HL_ROOT/profiles/$p.env"
+  set +a
+  HL_PROFILE="$p"
+  KCTX="kind-$CLUSTER_NAME"
+  export HL_PROFILE KCTX
+  case ":$PATH:" in *":$HL_BIN_DIR:"*) ;; *) export PATH="$HL_BIN_DIR:$PATH" ;; esac
+}
+
+# Pins and shared settings only, for scripts that never touch a cluster
+# (render.sh, image builds, lint): they need no profile, so they take none.
+hl_load_versions() {
+  set -a
+  # shellcheck source=versions.env
+  source "$HL_ROOT/versions.env"
+  # shellcheck source=profiles/common.env
+  source "$HL_ROOT/profiles/common.env"
+  set +a
+  case ":$PATH:" in *":$HL_BIN_DIR:"*) ;; *) export PATH="$HL_BIN_DIR:$PATH" ;; esac
+}
+
+# Components of the loaded profile, in components/ORDER's order (C6).
+hl_components() {
+  local c
+  while read -r c; do
+    [[ -z "$c" || "$c" == \#* ]] && continue
+    [[ " $COMPONENTS " == *" $c "* ]] && printf '%s\n' "$c"
+  done < "$HL_ROOT/components/ORDER"
+}
+
+# --- kubectl -----------------------------------------------------------------
+
+# Every kubectl call names its cluster. With two clusters on one box, a
+# script that trusts the current context eventually acts on the wrong one.
+kc() { kubectl --context "$KCTX" "$@"; }
+
+hl_cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; }
+
+# Run a command that rewrites kubectl's current context (kind create and
+# export both do), then put the context back. D10 says no script changes it;
+# kind leaves no other way, so the change is undone instead.
+hl_keep_context() {
+  local prev rc=0
+  prev="$(kubectl config current-context 2>/dev/null || true)"
+  "$@" || rc=$?
+  if [[ -n "$prev" ]] && kubectl config get-contexts -o name 2>/dev/null | grep -qx "$prev"; then
+    kubectl config use-context "$prev" >/dev/null
+  fi
+  return "$rc"
+}
+
+# Server-side apply under one field manager, so `hl diff` predicts exactly
+# what `hl up` would do. HL_FORCE_CONFLICTS=1 takes over fields another
+# manager owns: needed once, to adopt objects created by client-side apply.
+hl_apply() {
+  local force=()
+  [[ "${HL_FORCE_CONFLICTS:-0}" == 1 ]] && force=(--force-conflicts)
+  kc apply --server-side --field-manager="$HL_FIELD_MANAGER" "${force[@]}" "$@"
+}
+
+# --- tools (D12, C2) ---------------------------------------------------------
+#
+# A tool is left alone only when its checksum matches the pin: the binary's
+# own for kind and kubectl, a stamp of the verified archive for the others.
+# So a re-run neither downloads again nor executes anything to ask its
+# version, and a mismatch is never installed.
+
+hl_tool() {
+  local name="$1" url sha member="" bin stamp tmp
+  bin="$HL_BIN_DIR/$name"
+  stamp="$HL_BIN_DIR/.hl-$name.sha256"
+  case "$name" in
+    kind)        url="https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+                 sha="$KIND_SHA256" ;;
+    kubectl)     url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+                 sha="$KUBECTL_SHA256" ;;
+    helm)        url="https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+                 sha="$HELM_SHA256"; member="linux-amd64/helm" ;;
+    kubeconform) url="https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+                 sha="$KUBECONFORM_SHA256"; member="kubeconform" ;;
+    shellcheck)  url="https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+                 sha="$SHELLCHECK_SHA256"; member="shellcheck-${SHELLCHECK_VERSION}/shellcheck" ;;
+    *) die "hl_tool: no pin for '$name'" ;;
+  esac
+  if [[ -x "$bin" ]]; then
+    if [[ -z "$member" && "$(sha256sum < "$bin" | cut -d' ' -f1)" == "$sha" ]]; then return 0; fi
+    if [[ -n "$member" && "$(cat "$stamp" 2>/dev/null)" == "$sha" ]]; then return 0; fi
+  fi
+  info "fetching $name into $HL_BIN_DIR"
+  mkdir -p "$HL_BIN_DIR"
+  tmp="$(mktemp -d)"
+  if ! curl -fsSL --retry 3 -o "$tmp/download" "$url"; then
+    rm -rf "$tmp"; die "download failed: $url"
+  fi
+  if ! echo "$sha  $tmp/download" | sha256sum -c --quiet - >/dev/null 2>&1; then
+    rm -rf "$tmp"; die "checksum mismatch for $name ($url); nothing installed"
+  fi
+  if [[ -n "$member" ]]; then
+    tar -xf "$tmp/download" -C "$tmp" "$member"
+    install -m 755 "$tmp/$member" "$bin"
+    printf '%s\n' "$sha" > "$stamp"
+  else
+    install -m 755 "$tmp/download" "$bin"
+  fi
+  rm -rf "$tmp"
+  ok "$name installed"
+}
+
+# --- rendered files ----------------------------------------------------------
+
+# The first line of every rendered file (component contract: render.sh).
+hl_rendered_header() { printf '# Rendered by %s from %s. Do not edit.\n' "$1" "$2"; }
+
+# --- verify ------------------------------------------------------------------
+#
+# verify.sh prints one line per assertion and exits 1 if any failed. Each
+# assertion is a command: ok when it succeeds, FAIL when it does not.
+
+HL_FAILED=0
+hl_check() {
+  local what="$1"; shift
+  if "$@" >/dev/null 2>&1; then
+    printf 'ok    %s\n' "$what"
+  else
+    printf 'FAIL  %s\n' "$what"
+    HL_FAILED=1
+  fi
+}
+hl_verify_done() { return "$HL_FAILED"; }
+
+# For C7: an assertion that something is refused.
+hl_refused() { ! "$@"; }
+
+# `kubectl auth can-i` as a service account; succeeds on "yes".
+hl_can() { local sa="$1"; shift; [[ "$(kc auth can-i "$@" --as="$sa" 2>/dev/null)" == yes ]]; }
