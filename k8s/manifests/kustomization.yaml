@@ -1,0 +1,50 @@
+# Namespaced half of KFP 2.16.0 standalone, plus this cluster's overlays.
+#
+# The upstream base is `env/platform-agnostic`: API server, UI server,
+# persistence agent, scheduled-workflow controller, MLMD, cache-server and
+# cache-deployer, the bundled Argo workflow controller, MySQL and seaweedfs.
+# It is referenced at a pinned tag, not vendored — thousands of lines nobody
+# here maintains would go stale silently. Bump `ref=` here and in
+# cluster-scoped/kustomization.yaml together.
+#
+# Nothing upstream is removed. In particular cache-server and cache-deployer
+# stay: cached-rerun behaviour is an assertion in axl's test suite.
+#
+# What each overlay is for: docs/11-kubeflow-pipelines.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kubeflow
+
+resources:
+- https://github.com/kubeflow/pipelines/manifests/kustomize/env/platform-agnostic?ref=2.16.0
+# Host-facing NodePort services, matching the NodePorts in k8s/kind/cluster.yaml.
+- nodeport-services.yaml
+# The ServiceAccount axl runs steps as, with the same RBAC as KFP's default.
+- workflow-runner.yaml
+# A stable in-cluster name and a namespaced secret for the object store.
+- object-store.yaml
+
+patches:
+# Nominal size for the artifact store. Advisory only: kind's local-path
+# provisioner does not enforce it, and everything lands in Docker's data root
+# on the host. Large so the claim never becomes the thing that fills up first
+# in a Kubernetes that does enforce it. MySQL keeps the upstream 20Gi.
+- path: patches/seaweedfs-pvc.yaml
+# kind enforces NetworkPolicy (kube-network-policies, since kind v0.24.0), and
+# upstream's seaweedfs policy only admits same-namespace pods. NodePort traffic
+# from the host arrives SNATed from the node, which no podSelector matches, so
+# the S3 port would be unreachable from outside. Same fix as upstream's own
+# env/dev-kind overlay: admit any source on 8333.
+- target:
+    kind: NetworkPolicy
+    name: seaweedfs
+  patch: |-
+    - op: add
+      path: /spec/ingress/-
+      value:
+        from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        ports:
+        - port: 8333
+          protocol: TCP
