@@ -1,0 +1,52 @@
+# (b) A TrainJob pod reaches the artifact store. The torch runtime with the image overridden
+# by the dagship runner, which is what a Dispatch Step would run. Writes, reads back and deletes
+# one object under the smoke prefix.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  name: dagship-smoke-b
+  namespace: kubeflow
+spec:
+  runtimeRef:
+    name: torch-distributed
+  activeDeadlineSeconds: 300
+  trainer:
+    image: homelab:5001/dagship-runner:0.1.0
+    numNodes: 1
+    numProcPerNode: 1
+    env:
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: {name: mlpipeline-minio-artifact, key: accesskey}
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: {name: mlpipeline-minio-artifact, key: secretkey}
+    command: ["python", "-c"]
+    args:
+      - |
+        import os
+        import boto3
+        from botocore.client import Config
+        from botocore.exceptions import ClientError
+
+        s3 = boto3.client(
+            "s3",
+            endpoint_url="http://seaweedfs.kubeflow:8333",
+            region_name="us-east-1",
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        )
+        bucket, key = "mlpipeline", f"_dagship/trainer-smoke/{os.environ['HOSTNAME']}.txt"
+        body = f"hello from {os.environ['HOSTNAME']}".encode()
+
+        s3.put_object(Bucket=bucket, Key=key, Body=body)
+        got = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        assert got == body, got
+        print(f"wrote and read back s3://{bucket}/{key} ({len(got)} bytes)", flush=True)
+
+        s3.delete_object(Bucket=bucket, Key=key)
+        try:
+            s3.head_object(Bucket=bucket, Key=key)
+            raise SystemExit("object still present after delete")
+        except ClientError as e:
+            assert e.response["Error"]["Code"] == "404", e.response
+        print("deleted, HEAD now 404", flush=True)

@@ -1,0 +1,37 @@
+# Source of truth: dagship-io/dagship deploy/kubeflow-trainer/rbac.yaml (copied 2026-11-13, namespace pinned).
+# What a Dispatch Step needs to run a step on Kubeflow Trainer (ADR-0021): it's
+# an ordinary KFP pod running as the run's service account, `pipeline-runner`
+# in a standalone install, that creates, watches and deletes TrainJobs and
+# reads their pods and logs. It patches a TrainJob only to add a retried
+# Dispatch Step's pod as an owner. Apply in the namespace your runs use:
+#
+#   kubectl apply -n kubeflow -f deploy/kubeflow-trainer/rbac.yaml
+#
+# Change the subject if your runs use another service account. KFP's own
+# Role for pipeline-runner is left alone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dagship-trainjob-dispatcher
+  namespace: kubeflow
+rules:
+  - apiGroups: ["trainer.kubeflow.org"]
+    resources: ["trainjobs"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dagship-trainjob-dispatcher
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dagship-trainjob-dispatcher
+subjects:
+  - kind: ServiceAccount
+    name: pipeline-runner
+    namespace: kubeflow

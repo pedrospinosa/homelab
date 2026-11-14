@@ -1,0 +1,73 @@
+# Not pass/fail tests: these fail on purpose, to see how a TrainJob reports each failure.
+---
+# Rank 1 crashes while rank 0 would keep running. How long until Failed, how often is it
+# retried, and is rank 0 stopped?
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  name: dagship-probe-crash
+  namespace: kubeflow
+spec:
+  runtimeRef:
+    name: torch-distributed
+  trainer:
+    image: homelab:5001/dagship-runner:0.1.0
+    numNodes: 2
+    numProcPerNode: 1
+    command: ["python", "-c"]
+    args:
+      - |
+        import os, sys, time
+        rank = int(os.environ["PET_NODE_RANK"])
+        print(f"rank {rank} up", flush=True)
+        if rank == 1:
+            print("rank 1 crashing with exit 3", flush=True)
+            sys.exit(3)
+        time.sleep(900)
+---
+# spec.activeDeadlineSeconds firing on a job that would otherwise run on.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  name: dagship-probe-deadline
+  namespace: kubeflow
+spec:
+  runtimeRef:
+    name: torch-distributed
+  activeDeadlineSeconds: 20
+  trainer:
+    image: homelab:5001/dagship-runner:0.1.0
+    numNodes: 1
+    numProcPerNode: 1
+    command: ["python", "-c", "import time; time.sleep(900)"]
+---
+# An image that cannot be pulled.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  name: dagship-probe-badimage
+  namespace: kubeflow
+spec:
+  runtimeRef:
+    name: torch-distributed
+  trainer:
+    image: homelab:5001/dagship-runner:does-not-exist
+    numNodes: 1
+    numProcPerNode: 1
+    command: ["python", "-c", "print('never runs')"]
+---
+# The same bad image with a deadline: does the deadline still end the job?
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  name: dagship-probe-badimage-deadline
+  namespace: kubeflow
+spec:
+  runtimeRef:
+    name: torch-distributed
+  activeDeadlineSeconds: 20
+  trainer:
+    image: homelab:5001/dagship-runner:does-not-exist
+    numNodes: 1
+    numProcPerNode: 1
+    command: ["python", "-c", "print('never runs')"]
