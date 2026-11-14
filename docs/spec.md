@@ -1,0 +1,431 @@
+# Homelab as Code: spec
+
+| | |
+|---|---|
+| Status | Draft, for review in PR #1. Nothing here is implemented. |
+| Date | 2026-11-14 |
+| Sources | [Homelab as Code](https://claude.ai/artifact/BNtsKvXWG3QrVs9xFbaX22) (inventory and roadmap), [Dagship ML Platform Demo](https://claude.ai/artifact/FHveowfNhKok6Pv56iHLW2) (the proposal whose infrastructure this builds) |
+| Facts read from the box | 2026-11-14 |
+
+This document says what "done" means for each phase, P0 to P5, in a form a
+reviewer can check line by line. Every requirement has an ID (`P1-5`). A phase
+is finished when its requirements are met, its tests pass, and a code review
+has compared the change against those IDs (section 7).
+
+## 1. Goal
+
+Rebuild the homelab from git.
+
+- **Host layer:** every setting on the MacBook comes from a script in
+  `t2-mac-ubuntu-server`, or is a documented manual step where a script is
+  impossible (firmware, OS install, router).
+- **Platform layer:** from a clean clone of `dagship-io/homelab`, one command
+  builds the kind cluster and everything on it, a second command proves it
+  works, and the same two commands work on any Linux host with Docker.
+- **Demo pieces:** Spark Operator, the Spark image, Redis and MLflow from the
+  demo proposal arrive as components of the platform layer, never applied by
+  hand first.
+
+## 2. Not in scope
+
+- The demo's workflow, MLflow helper, Feast repository and lineage check
+  (demo steps 1, 6, 7, 8). Those are user code and live with the demo.
+- The `spark-operator` delegate in dagship (demo steps 9 and 10).
+- The full Kubeflow platform: Istio, Dex, Notebooks, Katib, KServe.
+- Terraform or OpenTofu, host autoinstall, Ansible.
+- megafllex's containers on the same box.
+
+## 3. Decisions
+
+Agreed on 2026-11-14:
+
+| # | Decision |
+|---|---|
+| D1 | Two repositories, split by layer. `t2-mac-ubuntu-server` keeps the host. A new `dagship-io/homelab` takes `k8s/`, the Trainer kit and every new component. |
+| D2 | Render, commit, apply. Upstream YAML or a chart is rendered at a pinned version and committed. Clusters only ever receive committed files. Helm renders; it is never installed in a cluster. |
+| D3 | One contract per component: `render.sh`, `install.sh`, `verify.sh`, `uninstall.sh`. |
+| D4 | No GitOps until P5. Drift is caught by a `diff` command. |
+| D5 | No secrets in git. `install.sh` creates them. |
+| D6 | The host stays bash. |
+| D7 | Both repositories are private for now. Visibility is Pedro's to change. |
+
+New in this spec, open to objection in review:
+
+| # | Decision | Why |
+|---|---|---|
+| D8 | The entry point is a bash script, `./hl`, not a Makefile. A thin Makefile forwards to it. | `make` is not installed on the box, and installing it needs root. The platform layer's rule is that nothing after `scripts/05-k8s-host.sh` needs root. |
+| D9 | Profiles. Every script takes a profile that names the cluster and its host ports. `homelab` is the live cluster. `test` is a second kind cluster on the same box with shifted ports. | This is what makes the work testable without tearing down the live cluster (section 6). |
+| D10 | No script changes kubectl's current context. Each one passes `--context kind-$CLUSTER_NAME`. | With two clusters on one box, a script that relies on the current context will eventually act on the wrong one. The Trainer kit does this today (`kubectl config use-context kind-homelab`). |
+| D11 | Destroying the live cluster needs a flag that no default supplies: `--yes-destroy-live`. | `down` on the live profile discards KFP's database and 200 Gi artifact store. |
+| D12 | Tools the platform layer needs (kind, kubectl, helm, kubeconform, shellcheck) are fetched pinned and checksummed into `~/.local/bin`, the way `k8s/up.sh` already does for kind and kubectl. | Same rule as D8: no root. |
+| D13 | One phase is one or more pull requests against `master`. Pedro merges. | Matches how dagship and the host repository are run, and gives each phase its review point. |
+
+## 4. Repositories and the boundary
+
+```
+dagship-io/homelab                      t2-mac-ubuntu-server (host only)
+  hl                 entry point          scripts/01-t2-kernel.sh
+  Makefile           forwards to hl       scripts/02-network.sh
+  versions.env       every pin            scripts/03-cleanup.sh
+  profiles/                               scripts/04-network-recovery.sh
+    homelab.env  test.env                 scripts/05-k8s-host.sh
+  cluster/                                scripts/06-wifi-tuning.sh
+    kind.yaml.tmpl                        scripts/07-kind-autostart.sh   (P2)
+    up.sh  down.sh  recover.sh            scripts/check.sh               (P0)
+  components/
+    ORDER            install order
+    kfp/  trainer/
+    spark-operator/  redis/  mlflow/      (P3)
+    argocd/                               (P5)
+  images/
+    dagship-runner/
+    spark/  mlflow/                       (P3)
+  tests/
+    lint.sh  e2e/  negative.sh
+  docs/
+    spec.md  adr/
+```
+
+**The boundary is one line.** The host repository installs Docker and a
+systemd unit. The unit runs `cluster/recover.sh` from a checkout of the
+platform repository, whose path is set in `/etc/default/homelab-kind`. The host
+repository knows nothing about Kubeflow.
+
+**dagship stays the source of truth** for `deploy/kubeflow-trainer/rbac.yaml`
+and `dagship-torch.yaml`. The Trainer component's `render.sh` copies them from
+a dagship checkout at the tag that matches `DAGSHIP_VERSION`, and refuses if
+the tag differs. The copies are committed, so installing never needs the
+private repository.
+
+## 5. Contracts
+
+These are normative. A component or script that does not follow them fails
+review.
+
+### 5.1 `versions.env`
+
+- **C1.** Every version, tag, digest and checksum is defined here and nowhere
+  else. Each has a comment with its upstream URL.
+- **C2.** Downloaded binaries carry a SHA-256, and the download is refused on
+  mismatch.
+- **C3.** `tests/lint.sh` fails if a pinned version string appears in any
+  hand-written file other than `versions.env`. Rendered manifests are exempt.
+
+### 5.2 Profiles
+
+A profile is a file of variables. Scripts read the one named by `-p` or
+`HL_PROFILE`. There is no default for destructive verbs.
+
+| | `homelab` (live) | `test` |
+|---|---|---|
+| `CLUSTER_NAME` | `homelab` | `homelab-test` |
+| API server | 127.0.0.1:6443 | 127.0.0.1:16443 |
+| KFP UI | 8080 | 18080 |
+| seaweedfs S3 | 8333 | 18333 |
+| NodePort 30888 (MLflow in P3) | 8888 | 18888 |
+| NodePort 32746 (reserved, argo-server) | 2746 | 12746 |
+| 80 and 443 | bound | not bound |
+| Registry | shared `kind-registry` on :5001 | same |
+
+- **C4.** `cluster/kind.yaml.tmpl` is today's `k8s/kind/cluster.yaml` with only
+  the name, the node image and the host ports templated. Comments are kept.
+- **C5.** Rendering the template with the `homelab` profile gives a file whose
+  parsed YAML equals today's `cluster.yaml`.
+
+### 5.3 Components
+
+Each `components/<name>/` has:
+
+| File | Must | Must not |
+|---|---|---|
+| `render.sh` | Regenerate `manifests/` from the pinned upstream. Write a "Rendered by ... @ version. Do not edit." header on each file. Give byte-identical output when run twice. | Touch a cluster. |
+| `manifests/` | Hold the exact YAML that is applied, numbered in apply order. Include our own patches, already merged in. | Be edited by hand. Contain a Secret we generate. |
+| `install.sh` | Apply `manifests/` with server-side apply, wait for each rollout, exit non-zero on failure. Be safe to run again. Create any Secret it needs if absent, and keep it if present. | Fetch manifests from the network. Prompt. |
+| `verify.sh` | Print one `ok` or `FAIL` line per assertion and exit 1 if any failed. Be read-only unless given `--smoke`. | Leave anything behind. Smoke resources are labelled `homelab.dagship.io/smoke=true` and removed on exit. |
+| `uninstall.sh` | Remove what `install.sh` added. Ask first unless `--yes`. | Run against the live profile without `--yes-destroy-live`. |
+| `README.md` | Say what it is, which version, why that version, and what has gone wrong before. | |
+
+- **C6.** `components/ORDER` lists components in install order. `hl up`
+  installs in that order, `hl down` is the only thing that removes them all.
+- **C7.** Verification includes refusals. Where a component grants
+  permissions, `verify.sh` also asserts what must be refused, as the Trainer
+  kit's does today.
+- **C8.** Known exception to D5: KFP's upstream manifests ship
+  `mlpipeline-minio-artifact` and `mysql-secret` with public default
+  credentials, and those appear in the rendered YAML. `components/kfp/README.md`
+  says so and says they must change before any use beyond a lab.
+
+### 5.4 Images
+
+Each `images/<name>/` has a `Dockerfile`, a `build.sh` and a `verify.sh`.
+
+- **C9.** `build.sh` builds for `linux/amd64` on the box (never emulated),
+  tags `localhost:5001/<name>:<version from versions.env>`, pushes to the
+  local registry, and skips the build when that tag already carries the same
+  source hash label.
+- **C10.** No image build needs a private repository. `dagship-runner` builds
+  from the PyPI wheel at `DAGSHIP_VERSION`.
+
+### 5.5 The entry point
+
+```
+./hl -p <profile> <verb>
+
+render        run every component's render.sh
+lint          tests/lint.sh (no cluster)
+up            registry, cluster, images, components in ORDER
+down          delete the cluster (registry kept)
+verify        every verify.sh; --smoke also runs workloads
+e2e           tests/e2e (section 6, T3)
+diff          committed manifests vs the cluster; exit 0 none, 1 drift
+status        nodes, deployments, endpoints
+recover       cluster/recover.sh (P2)
+registry-gc   list unreferenced images; --apply deletes them (P2)
+```
+
+- **C11.** Every verb is safe to run again after an interruption. The link to
+  the box drops often, so a half-finished run is the normal case.
+- **C12.** `diff` uses `kubectl diff --server-side` and treats a documented
+  list of fields that controllers rewrite as not drift.
+
+## 6. How this is tested
+
+The question was how to test it at all, given one box with a live cluster on
+it. The answer is a second cluster. The live cluster uses about 3.6 GB of
+62 GB, and the disk is 18% full, so a `homelab-test` cluster with shifted
+ports runs beside it. Everything destructive happens there. The live cluster
+is only ever adopted in place.
+
+| Level | What it proves | How | Where |
+|---|---|---|---|
+| **T0** Static | Scripts parse, YAML is valid Kubernetes, pins are in one place, no secret is committed | `./hl lint`: `shellcheck`, `bash -n`, `kubeconform` with CRD schemas on `manifests/`, the C3 pin check, a scan for `kind: Secret` outside the C8 allowlist | Laptop, box, GitHub Actions on every PR |
+| **T1** Render reproducibility | What is committed is what the pins produce | `./hl render && git diff --exit-code` | Box; GitHub Actions weekly and on demand |
+| **T2** Clean-room rebuild | A clean clone builds everything | `./hl -p test down --yes && ./hl -p test up && ./hl -p test verify --smoke`, from a fresh clone in a temporary directory | Box, test cluster |
+| **T3** End to end | A real dagship workflow runs on what was built | `./hl -p test e2e`: bake the iris image, compile with the pinned `dship` (via `uvx`, checked working on the box), submit to the profile's KFP endpoint, wait, fetch outputs, compare with a local run | Box, test cluster |
+| **T4** Idempotency | A second `up` changes nothing | `./hl -p test up` again, then `./hl -p test diff` exits 0 | Box, test cluster |
+| **T5** Negative | `verify.sh` actually fails when things are broken | `tests/negative.sh`: for each component, break one thing (scale a deployment to 0, delete a RoleBinding, delete a NodePort Service), assert `verify` fails, then restore with `up` | Box, test cluster |
+| **T6** Live adoption | The live cluster matches git, without a rebuild | `./hl -p homelab diff`, review the output in the PR, `./hl -p homelab up`, `verify`, `e2e` | Box, live cluster. Never `down`. |
+| **T7** Reboot (P2) | The cluster returns unattended | Four stages, section 8 P2 | Box, test then live |
+| **T8** GitOps (P5) | A commit reaches the cluster | Section 8 P5 | Box, test cluster |
+
+**What is not testable here, and what stands in for it:**
+
+- **A host reinstall.** There is no second MacBook. The host scripts get
+  shellcheck and `scripts/check.sh`, a read-only report of whether the box
+  matches what the scripts would produce.
+- **A stranger's machine.** Until P4, "clean clone" means a fresh clone on
+  the same box. P4 adds a GitHub Actions run on a hosted runner, which is the
+  first machine that has never seen this setup.
+- **Heavy pulls.** The 3 GB torch image is not pulled into the test cluster
+  by default. Trainer's 2-node torch smoke runs only with `--smoke=heavy`.
+- **Cross-host networking.** One worker node, so never exercised.
+
+**Evidence.** Each phase PR's description carries, for every test level the
+phase lists: the command, pass or fail, duration, and the output in a
+collapsed block. A test that could not run is listed as not run, with the
+reason.
+
+## 7. Phase gate
+
+Every phase goes through the same five steps.
+
+1. **Build** on a branch `p<n>-<slug>`.
+2. **Test.** Run the levels the phase lists. Put the evidence in the PR.
+3. **Review.** A reviewer that has seen only the diff and this spec checks
+   two things and writes its findings into the PR:
+   - **Spec:** each requirement ID of the phase is met, not met, or deviated.
+   - **Standards:** the contracts in section 5, plus the house style of the
+     existing scripts (a header that says what and why, `set -euo pipefail`,
+     the `err`/`info`/`ok` helpers, comments that give the reason).
+4. **Fix or record.** Findings are fixed, or listed in the PR as accepted
+   deviations. If reality differs from this spec, the spec changes in the same
+   PR and section 12 gets a line.
+5. **Merge.** Pedro merges. The next phase starts from merged `master`.
+
+**Only Pedro can:** run `sudo` on the box, merge, change router settings,
+reboot the box, add a deploy key, change repository visibility. Each phase
+lists what it needs from him.
+
+## 8. Phases
+
+Effort uses the proposal's scale: S is about one evening, M two or three, L
+five or six.
+
+### P0. Freeze what exists (S)
+
+| ID | Requirement |
+|---|---|
+| P0-1 | `t2-mac-ubuntu-server` PR #11 is merged. The watchdog and Wi-Fi settings running on the box are on `master`. |
+| P0-2 | `dagship-io/homelab` exists and is private. The Trainer kit is committed as `components/trainer/`, **unchanged**, in one import commit, so history records exactly what was running on 2026-11-14. The directory on the box becomes a checkout of the repository. |
+| P0-3 | The box uses `/etc/netplan/90-t2-server.yaml`, written by the current `scripts/02-network.sh` and applied with `netplan try`. `00-network.yaml` is removed after the new file is confirmed. |
+| P0-4 | The cause of avahi being absent is found (a bug in `scripts/03-cleanup.sh`, or the script was not re-run) and fixed in the script if it is a bug. `avahi-daemon` runs and `homelab.local` resolves from the laptop. |
+| P0-5 | `scripts/check.sh` in the host repository reports, per script, `ok` or `DRIFT`, and exits 1 on drift. It changes nothing. Without root it reports what it could not read as `unknown`. |
+| P0-6 | The `ufw` rules and the sshd drop-in are read once and written into the host docs, without secrets. |
+
+- **Tests:** T0 on both repositories. `check.sh` exits 0 on the box. The
+  imported `verify.sh` passes from the new checkout. `ping homelab.local` from
+  the laptop. SSH still works after P0-3.
+- **Needs Pedro:** merge PR #11. Run `scripts/02` (it asks for the Wi-Fi
+  password) and `scripts/03` with sudo. Two read-only sudo commands for P0-6.
+- **Risk:** P0-3 changes the network config on a Wi-Fi-only box. `netplan try`
+  reverts by itself after 120 s without confirmation, and the watchdog is a
+  second net. Do it when someone can reach the keyboard.
+
+### P1. One repository builds the cluster (M)
+
+| ID | Requirement |
+|---|---|
+| P1-1 | The layout in section 4 exists. `k8s/` moves from the host repository with its history (`git subtree split`). The host repository drops `k8s/`, and docs 10 and 11 move here or link here. |
+| P1-2 | `versions.env` meets C1 to C3 and holds kind, kubectl, the node image digest, KFP, Trainer, JobSet, the registry image, `DAGSHIP_VERSION`, and the tool pins of D12. |
+| P1-3 | The two profiles exist and meet C4 and C5. |
+| P1-4 | `cluster/up.sh` and `down.sh` are profile-aware and meet D10 and D11. Registry wiring applies to every node of the profile's cluster. |
+| P1-5 | `components/kfp/` renders the two KFP kustomizations, with today's overlays, into committed manifests. **`./hl -p homelab diff` against the live cluster shows no drift**, which proves the move changed nothing. |
+| P1-6 | `components/trainer/` follows section 5: explicit context, profile-aware, `rbac.yaml` and `dagship-torch.yaml` taken from dagship at the pinned tag, the three smoke tests behind `--smoke`. |
+| P1-7 | `images/dagship-runner/` meets C9 and C10. |
+| P1-8 | `./hl` implements `render`, `lint`, `up`, `down`, `verify`, `e2e`, `diff`, `status`. The Makefile forwards. |
+| P1-9 | A GitHub Actions workflow runs T0 on every PR, and T1 weekly and on demand. |
+| P1-10 | `tests/e2e/` implements T3 with the iris example. |
+| P1-11 | `tests/negative.sh` implements T5 for `kfp` and `trainer`. |
+| P1-12 | The README takes a reader from a clean clone to a verified cluster. |
+
+- **Tests:** T0, T1, T2, T3, T4, T5 on the test cluster. Then T6 on the live
+  cluster.
+- **Done when:** a fresh clone rebuilds the *test* cluster and passes `verify
+  --smoke` and `e2e`, and the live cluster passes `diff`, `verify` and `e2e`
+  untouched. This is also the demo's step 0.
+- **Changed from the roadmap page:** it said `make down && make up` on the
+  cluster. That now happens on the test cluster. Rebuilding the live cluster
+  from scratch is optional and Pedro's call, because it discards the KFP
+  database and artifacts.
+- **Needs Pedro:** merges in both repositories.
+- **Risk:** the live cluster was created with client-side `kubectl apply -k`.
+  The first server-side apply over it can report field-manager conflicts.
+  The adoption run uses `--force-conflicts` once, and the PR shows the diff
+  before and after.
+
+### P2. Survive a reboot unattended (M)
+
+| ID | Requirement |
+|---|---|
+| P2-1 | `cluster/recover.sh` brings a stopped cluster back: wait for Docker, start the nodes, wait for the kubelet, and only if the API server is still not ready after a set time, remove the dead sandboxes of the four static control-plane pods, then wait for `/readyz` and for every deployment. On a healthy cluster it changes nothing. It never removes a sandbox of any other pod. |
+| P2-2 | `scripts/07-kind-autostart.sh` in the host repository installs `homelab-kind.service`: oneshot, after `docker.service`, runs `recover.sh` as the normal user, with a timeout. Like `scripts/04`, it does not enable the unit without asking. |
+| P2-3 | The registry container runs with delete enabled, with its volume kept. `./hl registry-gc` lists every image tag that no pod spec in any profile's cluster and no line of `versions.env` refers to. It deletes only with `--apply`. |
+| P2-4 | The "cluster does not survive a reboot" section of the docs is replaced by what now happens, including what the watchdog's reboot does to the cluster. |
+
+- **Tests, T7 in four stages:**
+  1. Test cluster: `docker stop` both nodes, run `recover`, expect ready.
+  2. Test cluster: `docker kill` both nodes to leave dead sandboxes, run
+     `recover`, expect ready and expect only control-plane sandboxes removed.
+  3. Live cluster: `systemctl start homelab-kind.service` on a healthy
+     cluster, expect no change.
+  4. One real reboot at a time Pedro picks. From the laptop, with no SSH
+     session, `http://homelab:8080/apis/v2beta1/healthz` returns 200. Then
+     `./hl -p homelab verify`.
+- **Needs Pedro:** sudo for `scripts/07`. The reboot. A yes before
+  `registry-gc --apply` removes the 18 old `axl-*` repositories, which cannot
+  be undone.
+- **Risk:** stage 4 takes down megafllex's containers too. They come back on
+  their own only if their restart policy says so.
+
+### P3. Demo components as code (S, on top of the demo's own steps)
+
+Each row is the infrastructure half of a demo step. The step's check becomes
+the component's `verify.sh`.
+
+| ID | Demo step | Requirement | `verify.sh` asserts |
+|---|---|---|---|
+| P3-1 | 2 | `components/spark-operator/`: the chart rendered with pinned `helm template`, operator watching `kubeflow`, a `spark-driver` ServiceAccount, a Role letting `pipeline-runner` manage SparkApplications and read pod logs. | `pipeline-runner` can create SparkApplications and cannot do what C7 lists. With `--smoke`: spark-pi reaches `COMPLETED`. |
+| P3-2 | 3 | `images/spark/`: `apache/spark-py` plus the `hadoop-aws` and AWS bundle versions that match its Hadoop, dagship and `mlflow-skinny`. | With `--smoke`: a SparkApplication reads CSV from `s3a://mlpipeline/raw/` and writes parquet, path-style, microsecond timestamps. |
+| P3-3 | 4 | `components/redis/`: one Deployment and Service, no persistence, since `materialize` rebuilds it. | Ready, and a set then get round trip from a pod in `kubeflow`. The Feast read stays in the demo. |
+| P3-4 | 5 | `images/mlflow/` (MLflow plus boto3) and `components/mlflow/`: namespace `mlflow`, one Deployment with `Recreate`, SQLite on a PVC, artifacts proxied to `s3://mlpipeline/mlflow`, a ClusterIP Service, NodePort 30888. `install.sh` creates the S3 credentials Secret by copying KFP's. | The proposal's four checks: a run, artifact and registered model survive a pod restart; a dataset with an `s3://` source reads back; `boto3` imports in the image; a pod in `kubeflow` logs a run through the Service DNS name. |
+| P3-5 | | `components/ORDER` and both profiles include the new components. `tests/negative.sh` covers them. The idle memory and CPU of the full stack are measured and written into the README. | |
+| P3-6 | | The README states the line between this repository and the demo: platform here, workflow there. | |
+
+- **Tests:** T0 to T5 on the test cluster with every component. Then T6 on the
+  live cluster.
+- **Done when:** `./hl -p homelab up && ./hl -p homelab verify --smoke` gives
+  the demo everything its step 7 needs, and nothing was applied by hand.
+- **Inherited risks,** from the proposal's "still to verify": recent MLflow
+  may reject requests whose `Host` is the Service DNS name or `homelab:8888`;
+  the official MLflow image may lack `boto3`; the s3a jars must match the
+  image's Hadoop exactly. Each is settled inside the row that owns it, and the
+  finding goes into that component's README.
+- **Order:** P3 runs inside the demo's steps 2 to 5, one PR per component, so
+  it can start as soon as P1 is merged.
+
+### P4. Public surface (S)
+
+| ID | Requirement |
+|---|---|
+| P4-1 | The demo's decision D: whether this repository goes public, or stays private and the demo repository carries what a reader needs. The recommendation is that it goes public and the demo pins it by tag. |
+| P4-2 | Public-readiness: a secret scan of the whole history is clean; no LAN address or hostname is hard-coded outside a profile; a LICENSE exists and the notices of rendered upstream manifests are kept; the README works for someone who has never seen the box. |
+| P4-3 | A GitHub Actions job runs `up`, `verify` and `e2e` on a hosted runner with a `ci` profile. This is the stranger's clean clone. If the full stack does not fit a hosted runner, the job runs KFP plus one component at a time, and the README says so. |
+
+- **Tests:** the secret scan, and the P4-3 job green.
+- **Needs Pedro:** the decision in P4-1, and the visibility change itself.
+
+### P5. GitOps (L, optional)
+
+The roadmap marked this as worth it only with a second cluster or real drift.
+It is specified here because the plan runs to P5. It starts only after P4 is
+merged and Pedro says go, and it lands on the test profile first.
+
+| ID | Requirement |
+|---|---|
+| P5-1 | `components/argocd/`: Argo CD pinned and rendered like any other component, installed by `up` only when the profile sets `GITOPS=1`. |
+| P5-2 | One Application per component, pointing at `components/<name>/manifests` at a branch, ordered with sync waves so CRDs come first, using server-side apply, with pruning off at first. |
+| P5-3 | While the repository is private, Argo CD reads it with a read-only deploy key that `install.sh` stores as a Secret. The key never enters git. |
+| P5-4 | `./hl` keeps `up` for bootstrap, and `verify`, `e2e` and `diff`. For a managed component, `install.sh` applies its Application and waits for it to be synced and healthy. |
+| P5-5 | The Argo CD UI is reached by port-forward over SSH. kind cannot add a host port to a running cluster, and the ports already reserved keep their purpose (2746 for argo-server, 80 and 443 for an ingress). |
+
+- **Tests, T8, on the test cluster:** bootstrap from nothing; a commit that
+  changes one ConfigMap reaches the cluster and `verify` still passes; a
+  manual `kubectl edit` is reverted; reverting the commit restores the old
+  value. Only then the live cluster.
+- **Needs Pedro:** the go-ahead, and adding the deploy key on GitHub.
+
+## 9. Order with the demo plan
+
+| Demo step | Waits for | Then |
+|---|---|---|
+| 0 Baseline | P1 | P1's `e2e` is this step |
+| 1 Feast spike | nothing | host-side, runs any time |
+| 2 Spark Operator | P1 | P3-1 |
+| 3 Spark image | P1 | P3-2 |
+| 4 Redis and Feast repo | P1 | P3-3, then the demo's Feast repo |
+| 5 MLflow | P1 | P3-4 |
+| 6 to 8 Workflow, run, lineage check | P3 | demo work, not here |
+| D Public surface | P3 | P4 |
+
+P2 is independent and fits anywhere after P1.
+
+## 10. Risks and open questions
+
+| | Risk or question | Handling |
+|---|---|---|
+| R1 | The laptop-to-box link drops often. | C11: every verb can be re-run. Rendered manifests mean an apply needs no network, though image pulls still do. |
+| R2 | The watchdog reboots the box during a test. | Until P2 lands, the cluster must be restarted by hand afterwards. P2 fixes it. |
+| R3 | First `up` of the test cluster pulls about ten KFP images over weak Wi-Fi. | Slow once. Images stay in Docker's cache for later rebuilds. |
+| R4 | Two clusters share one Docker network and one registry. | Intended. Node names differ by cluster name, and registry wiring is per node. |
+| R5 | A hosted runner for a private repository is small. | P4-3 allows the reduced `ci` profile. |
+| Q1 | Should the default branch be `master` (as in dagship, atlas and the host repository) or `main` (as in model-sandbox)? | Created as `master`. Cheap to change before P0. |
+| Q2 | Should P0-2 keep `~/dev/dagship-io/homelab` as the checkout path on the box? | Assumed yes, since nothing else refers to it. |
+| Q3 | Is P5 wanted before there is a second cluster? | Specified, but gated on a go-ahead after P4. |
+
+## 11. What each phase needs from Pedro
+
+| Phase | Needed |
+|---|---|
+| Spec | Review and merge PR #1. Answer Q1 to Q3. |
+| P0 | Merge host PR #11. Run `scripts/02` and `scripts/03` with sudo. Two read-only sudo commands. |
+| P1 | Merges in both repositories. |
+| P2 | Sudo for `scripts/07`. One reboot. A yes before the registry cleanup. |
+| P3 | Merges. |
+| P4 | The public-or-private decision. The visibility change. |
+| P5 | The go-ahead. A deploy key on GitHub. |
+
+## 12. Changes to this spec
+
+| Date | Change |
+|---|---|
+| 2026-11-14 | First draft. |
