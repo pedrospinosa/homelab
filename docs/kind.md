@@ -375,9 +375,11 @@ This is host configuration, so it lives with the other host scripts, not in
 
 ## After a reboot
 
-kind creates its node containers with `--restart=on-failure:1`, so a reboot
-leaves them **stopped**, while the registry (`restart=always`) comes back on
-its own. That matters here more than on most boxes, because this one reboots
+kind creates its node containers with `--restart=on-failure:1`, and the
+registry with `restart=always`. On this box a shutdown ends the nodes with a
+non-zero exit code, so **Docker starts all of them again at boot**, by itself,
+in whatever order, and before the clock is right (below). Started that way, a
+node can land on another node's address. That matters here more than on most boxes, because this one reboots
 itself: when `t2-wifi-repair` cannot recover the link, the watchdog reboots
 ([08-network-recovery.md](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/docs/08-network-recovery.md)).
 
@@ -443,6 +445,27 @@ The dead-sandbox cleanup is still there, as a last resort: only if the API
 server is not ready after two minutes, and only the NotReady sandboxes of
 etcd, kube-apiserver, kube-controller-manager and kube-scheduler. The kubelet
 removes other dead sandboxes on its own after a restart.
+
+### What the first real reboot did
+
+2026-11-14, `sudo reboot`, nobody logged in. From `journalctl -b -u
+homelab-kind.service`:
+
+1. The clock read 2026-07-27, 110 days behind; recover waited.
+2. chrony stepped it about 45 seconds into the boot, and recover went on.
+3. Docker had already started both nodes. The worker had its own address;
+   the control plane was on .4, because the registry had taken its .2.
+   recover stopped it, moved the registry off .2, pinned the control plane
+   to .2 and started it, and put the registry back (.4).
+4. API server ready 75 seconds later, every deployment Available about two
+   minutes after that: 2 min 40 s from boot. `verify` 39/39, `diff` clean.
+
+**A limit it showed:** the worker, started by Docker while the clock read
+July and on its own address, was left running and is not pinned. Its start
+time is from July, so "Ready since its node started" cannot tell fresh pods
+from stale on that node. This time it made no difference (`verify` passed);
+`recover` pins a node the next time it starts one, or finds it on the wrong
+address.
 
 `tests/reboot.sh` does all of this on purpose on a disposable profile: a
 clean stop, a kill with the cleanup forced, the registry holding the control

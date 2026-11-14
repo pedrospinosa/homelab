@@ -43,7 +43,12 @@ API_WAIT="${HL_RECOVER_API_WAIT:-120}"
 CLOCK_WAIT="${HL_RECOVER_CLOCK_WAIT:-1800}"
 READY_TIMEOUT="${HL_RECOVER_READY_TIMEOUT:-600}"
 STATIC_PODS="etcd kube-apiserver kube-controller-manager kube-scheduler"
-start=$SECONDS
+# Every timer here uses the kernel's uptime, not bash's SECONDS: SECONDS
+# follows the wall clock, which this box steps by months during boot. The
+# first real reboot reported a run of 9512790s, and a deadline set before the
+# step would expire at once.
+mono() { local up; read -r up _ < /proc/uptime; printf '%s\n' "${up%.*}"; }
+start=$(mono)
 changed=0
 
 # The tools were fetched by `up`; at boot the network may be down, so recover
@@ -75,8 +80,8 @@ for node in "${nodes[@]}"; do
 done
 if (( $(now) < floor )); then
   info "recover: the clock reads $(date -u -d "@$(now)" '+%F %T'), before the nodes last stopped ($(date -u -d "@$floor" '+%F %T')); waiting for it to be set"
-  deadline=$((SECONDS + CLOCK_WAIT))
-  while (( $(now) < floor && SECONDS < deadline )); do sleep 10; done
+  deadline=$(( $(mono) + CLOCK_WAIT))
+  while (( $(now) < floor && $(mono) < deadline )); do sleep 10; done
   (( $(now) >= floor )) || die "recover: the clock is still behind after ${CLOCK_WAIT}s; it is set by NTP, so the network is probably down"
   ok "recover: clock set ($(date -u '+%F %T'))"
 fi
@@ -162,8 +167,8 @@ ok "recover: every kubelet active"
 # --- 4. API server, and the one repair -----------------------------------------
 
 api_ready() {  # wait up to $1 seconds for /readyz
-  local deadline=$((SECONDS + $1))
-  while (( SECONDS < deadline )); do
+  local deadline=$(( $(mono) + $1))
+  while (( $(mono) < deadline )); do
     kc get --raw /readyz >/dev/null 2>&1 && return 0
     sleep 3
   done
@@ -222,9 +227,9 @@ not_fresh() {  # pods not yet Ready since their node started; prints them
 
 kc wait --for=condition=Ready node --all --timeout="${READY_TIMEOUT}s" >/dev/null \
   || die "recover: not every node is Ready"
-deadline=$((SECONDS + READY_TIMEOUT))
+deadline=$(( $(mono) + READY_TIMEOUT))
 pending="$(not_fresh)"
-while [[ -n "$pending" ]] && (( SECONDS < deadline )); do
+while [[ -n "$pending" ]] && (( $(mono) < deadline )); do
   sleep 5
   pending="$(not_fresh)"
 done
@@ -237,7 +242,7 @@ fi
 what="every deployment Available"
 (( cluster_only )) && what="kube-system ready"
 if (( changed )); then
-  ok "recover: $CLUSTER_NAME is back, $what ($((SECONDS - start))s)"
+  ok "recover: $CLUSTER_NAME is back, $what ($(( $(mono) - start ))s)"
 else
-  ok "recover: $CLUSTER_NAME was healthy; nothing changed ($((SECONDS - start))s)"
+  ok "recover: $CLUSTER_NAME was healthy; nothing changed ($(( $(mono) - start ))s)"
 fi
