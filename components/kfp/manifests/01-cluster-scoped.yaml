@@ -1,4 +1,4 @@
-# Rendered by components/kfp/render.sh from https://github.com/kubeflow/pipelines/manifests/kustomize @ 2.16.0 + kustomize/cluster-scoped. Do not edit.
+# Rendered by components/kfp/render.sh from https://github.com/kubeflow/pipelines/manifests/kustomize @ 2.16.1 + kustomize/cluster-scoped. Do not edit.
 apiVersion: v1
 kind: Namespace
 metadata:

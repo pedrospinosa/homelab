@@ -1,19 +1,27 @@
 # components/kfp
 
 Kubeflow Pipelines standalone, version `KFP_VERSION` in `versions.env`
-(2.16.0 when written), in namespace `kubeflow`: API server, UI server,
+(2.16.1 when written), in namespace `kubeflow`: API server, UI server,
 persistence agent, scheduled-workflow controller, MLMD, cache server and
 deployer, the bundled Argo workflow controller, MySQL and seaweedfs. How it is
 set up and why: [docs/kubeflow-pipelines.md](../../docs/kubeflow-pipelines.md).
 
 ## Why this version
 
-dagship's nightly CI runs KFP 2.16.0 on kind, and the backend is released in
+dagship's nightly CI runs KFP 2.16.1 on kind, and the backend is released in
 lockstep with the `kfp` SDK that dagship pins. Matching it means a failure
 here is a bug, not an environment difference, with one exception: the
-object store runs seaweedfs 4.51, not 2.16.0's 4.00 (see below), so a
+object store runs seaweedfs 4.51, not KFP's 4.00 (see below), so a
 difference in how S3 behaves can be ours. Bump `KFP_VERSION` when dagship
 does, then `./hl render` and read the diff.
+
+2.16.1 replaced 2.16.0 on 2026-11-15, together with dagship's nightly and SDK
+lock ([dagship#206](https://github.com/dagship-io/dagship/pull/206)), for its
+fix to `metadata-writer`, which on 2.16.0 spins a full core after about three
+days ([kubeflow/pipelines#13300](https://github.com/kubeflow/pipelines/pull/13300)).
+The rendered change was the image tags and two optional API-server settings
+for 2.16.1's new switch to block v1 pipelines, which stays off
+(`BLOCK_V1_PIPELINES: "false"`).
 
 ## Files
 

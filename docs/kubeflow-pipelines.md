@@ -17,25 +17,28 @@ kubectl -n kubeflow wait deploy --all --for=condition=Available --timeout=900s
 Two applies because the second contains an `Application` custom resource
 whose CRD the first creates — the order upstream's own README and axl's
 nightly script use. Both kustomizations reference
-`github.com/kubeflow/pipelines` at `ref=2.16.0`; kubectl's built-in
+`github.com/kubeflow/pipelines` at `ref=2.16.1`; kubectl's built-in
 kustomize fetches that with `git`, which is installed, and the KFP manifests
 themselves reference Argo's manifests the same way, so the apply needs
 network. Nothing upstream is vendored.
 
 ## What is installed
 
-KFP 2.16.0 standalone, `env/platform-agnostic`, namespace `kubeflow`. That
+KFP 2.16.1 standalone, `env/platform-agnostic`, namespace `kubeflow`. That
 brings the API server, the UI server, the persistence agent, the
 scheduled-workflow controller, MLMD, the visualization server,
 `cache-server` and `cache-deployer`, the bundled Argo workflow controller
 (v3.7.3, referenced remotely by the KFP manifests), MySQL 8.4, and seaweedfs
-as the object store: 4.51 here, overlaid on 2.16.0's 4.00 (see below).
+as the object store: 4.51 here, overlaid on KFP 2.16's 4.00 (see below).
 
-**Why 2.16.0.** axl pins `kfp==2.16.0` and the backend is tagged in
-lockstep with the SDK — `scripts/ci/kfp-env.sh` in axl says exactly that,
-and the release page for [2.16.0](https://github.com/kubeflow/pipelines/releases/tag/2.16.0)
-(published 2026-02-25) lists SDK, pipeline-spec and server-api at 2.16.0. If
-axl bumps its SDK, bump `KFP_VERSION` in `versions.env` and run `./hl render`.
+**Why 2.16.1.** dagship locks `kfp==2.16.1` and the backend is tagged in
+lockstep with the SDK — `scripts/ci/kfp-env.sh` in dagship says exactly that.
+It was 2.16.0 ([published](https://github.com/kubeflow/pipelines/releases/tag/2.16.0)
+2026-02-25) until 2026-11-15, when both moved to the
+[2.16.1](https://github.com/kubeflow/pipelines/releases/tag/2.16.1) patch
+release for its `metadata-writer` fix (see `components/kfp/README.md`). If
+dagship bumps its SDK, bump `KFP_VERSION` in `versions.env` and run
+`./hl render`.
 
 **seaweedfs, not MinIO.** 2.16.0 finished removing MinIO
 (`chore: Remove minio`, kubeflow/pipelines#12613). The object store is the

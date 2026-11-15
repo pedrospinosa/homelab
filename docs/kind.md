@@ -26,7 +26,7 @@ after the fact.
 
 **Why kind and not k3s.** axl's nightly cluster CI stands up KFP standalone
 on kind — `scripts/ci/kfp-env.sh` in that repo pins `KIND_VERSION=v0.29.0`
-and `KFP_VERSION=2.16.0`. A cluster here that matches the nightly is a
+and `KFP_VERSION=2.16.1`. A cluster here that matches the nightly is a
 cluster where a failure is a bug and not an environment difference. That
 pins kind's version too, and through it Kubernetes: kind v0.29.0 ships node
 images for 1.30 through 1.33, and this cluster uses the 1.33.1 image from
