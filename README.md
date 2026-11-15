@@ -79,7 +79,7 @@ into your kubeconfig.
 ./hl -p <profile> down --yes                delete the cluster (registry kept)
 ./hl render                                 regenerate every rendered file
 ./hl lint                                   T0, the static checks
-./hl registry-gc [--apply]                  unused registry tags; --apply deletes them
+./hl registry-gc [--apply] [--keep REPO]    unused registry tags; --apply deletes them
 ```
 
 The Makefile forwards to `./hl` (`make up P=test`); `make` itself is not on
