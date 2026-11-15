@@ -91,9 +91,8 @@ nodes:
     hostPort: ${ARGO_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
-  # ml-pipeline API server, HTTP (8888). Not a dagship endpoint — see 8080 — but
-  # a direct route for kfp_server_api debugging without going through the UI
-  # server's proxy. Costs nothing to reserve, expensive to add later.
+  # MLflow's tracking server and UI (components/mlflow, spec P3-4): the
+  # browser and the lineage check reach it here. Pods use the Service name.
   - containerPort: 30888
     hostPort: ${PORT_30888}
     listenAddress: "0.0.0.0"

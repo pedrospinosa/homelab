@@ -1,0 +1,5 @@
+# Rendered by components/mlflow/render.sh from extra/mlflow.yaml.tmpl @ mlflow:3.17.2-boto3-1.43.127. Do not edit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlflow

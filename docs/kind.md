@@ -126,7 +126,7 @@ already proven unreliable for object-store traffic.
 | 8080 | 30080 | now | KFP UI server | axl's default endpoint (`AXL_KFP_ENDPOINT=http://localhost:8080`), and the only endpoint that works — see the next doc |
 | 8333 | 30333 | now | seaweedfs S3 | seaweedfs's native S3 port; 9000 is only a MinIO-compatibility alias upstream |
 | 2746 | 32746 | later | `argo-server` | upstream service port; KFP standalone does not ship the server |
-| 8888 | 30888 | later | KFP API server | direct `kfp_server_api` debugging without the UI proxy |
+| 8888 | 30888 | P3-4 | MLflow (`components/mlflow`) | reserved first for KFP API debugging; given to MLflow, whose UI and API the host reaches here |
 | 80, 443 | 80, 443 | later | ingress controller | ingress-nginx's [kind manifest](https://github.com/kubernetes/ingress-nginx/blob/main/deploy/static/provider/kind/deploy.yaml) binds `hostPort` 80/443 on the node labelled `ingress-ready=true`, which is why the control plane carries that label |
 
 Nothing on the host listens on any of these today; `ss -ltn` shows only
