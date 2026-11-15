@@ -124,6 +124,11 @@ Wi-Fi. On the live cluster:
 4. `./hl -p homelab up`, then compare a listing of every object (key, size,
    SHA-256) with one taken before.
 
+Done on the live cluster on 2026-11-15: with the image pre-pulled, S3
+answered nothing for 26 seconds, and all 3,920 objects read back with the
+same key, size and SHA-256. Compare the listings as sorted sets: 4.51 lists
+keys in a different order from 4.00.
+
 There is no tested way back: a `git revert` would run 4.00 on a data
 directory 4.51 has written. To go back, restore the backup into a 4.00 pod.
 
