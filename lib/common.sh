@@ -353,3 +353,6 @@ hl_refused() { ! "$@"; }
 
 # `kubectl auth can-i` as a service account; succeeds on "yes".
 hl_can() { local sa="$1"; shift; [[ "$(kc auth can-i "$@" --as="$sa" 2>/dev/null)" == yes ]]; }
+# The refusal itself: `no`, not a failed request. `hl_refused hl_can` would
+# also pass on an API error.
+hl_cannot() { local sa="$1"; shift; [[ "$(kc auth can-i "$@" --as="$sa" 2>/dev/null)" == no ]]; }

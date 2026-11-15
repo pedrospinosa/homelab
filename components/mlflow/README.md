@@ -36,9 +36,10 @@ needs it to reach S3. That was one of the demo proposal's open questions.
 | `manifests/01-namespace.yaml`, `02-mlflow.yaml` | The exact YAML applied. |
 | `install.sh` | The namespace, the Secret (copied, kept if present), then the rest, waited for. Needs `kfp` and the image in the registry. |
 | `drift.sh` | `hl diff`'s check of the Secret: present, both keys, equal to KFP's. Never prints a value. |
-| `verify.sh` | Read-only: Available, the image, `Recreate`, the PVC, the Secret, both Services, `/health` and `/version` from the host, the SQL store, the Host allow-list both ways, boto3 and S3 from inside the server, and three refusals for pipeline-runner (C7). `--smoke` adds the proposal's checks a, b and d, then deletes and purges what they made. |
+| `verify.sh` | Read-only: Available, the image, `Recreate`, the PVC, the Secret, both Services, `/health` and `/version` from the host, the SQL store, the Host allow-list and the Origin allow-list both ways, no job runner, boto3 and S3 from inside the server, and three refusals for pipeline-runner (C7). `--smoke` adds the proposal's checks a, b and d, then deletes and purges what they made. |
 | `uninstall.sh` | Removes it, the PVC included: the database is lost; the artifacts stay in S3. |
 | `smoke/client.py`, `smoke/pod.yaml.tmpl` | The smoke client, and the pod that runs it in `kubeflow`. |
+| `smoke/purge.py` | Run inside the server: permanently deletes the smoke's own experiments, runs and artifacts, and nothing else. |
 
 ## The smoke checks
 
@@ -53,12 +54,18 @@ needs it to reach S3. That was one of the demo proposal's open questions.
   reads back from `run.inputs.dataset_inputs` with source type `s3`.
 - **c.** boto3 imports in the running server. This one is in plain `verify.sh`, since
   it changes nothing.
-- **d.** A pod in `kubeflow` does all of a and b through the Service name,
-  with nothing set but the tracking URI.
+- **d.** A pod in `kubeflow` writes and reads back the same run, artifact,
+  dataset and model version through the Service name, with nothing set but
+  the tracking URI (no restart, no look into S3 of its own).
 
-Everything is named `hl-smoke-*`. At the start and at the end, every
-`hl-smoke-*` experiment and model is deleted and `mlflow gc` purges the runs
-and their artifacts in S3, so an interrupted smoke is cleaned by the next one.
+Everything is named `hl-smoke-*`. Before it starts, when it ends, and on exit
+however it ends, every `hl-smoke-*` experiment and model is deleted, then
+`smoke/purge.py` purges exactly those experiments, their runs and their
+artifacts in S3. Not `mlflow gc` on its own: given no run ids it also purges
+every run anyone soft-deleted, given no logged-model ids every deleted logged
+model, and given no experiment ids every deleted experiment. A user's
+soft-deleted work, still restorable from the UI, would go with the smoke's.
+So `purge.py` calls gc's own implementation with explicit lists.
 
 ## What a client needs to know
 
@@ -67,8 +74,16 @@ and their artifacts in S3, so an interrupted smoke is cleaned by the next one.
   *replaces* its default list (localhost and private IPs) rather than adding
   to it. The list here is the Service's three names, `homelab` and
   `homelab.local` at any port, and localhost. So the box's LAN address
-  (`http://192.168.15.15:8888`) is refused: use the name. `/health` is exempt.
-  This was the proposal's open question about the `Host` header.
+  (`http://192.168.15.15:8888`) is refused: use the name. `/health` and
+  `/version` are exempt. This was the proposal's open question about the
+  `Host` header.
+- **So is `Origin`, for writes.** MLflow 3 refuses every POST, PUT, PATCH and
+  DELETE to its API that carries a non-localhost `Origin`, unless
+  `--cors-allowed-origins` lists it, and it does not exempt same-origin
+  requests. A browser sends `Origin` on the UI's own POSTs, so without the
+  list the UI at `homelab:8888` could not even list runs. The list is
+  `http://homelab:*` and `http://homelab.local:*`. Python clients send no
+  `Origin` and are not affected.
 - **A client outside the cluster sets two variables.** The server advertises
   presigned transfers, because its store is S3. So a 3.17 client downloads
   every artifact, and uploads large ones, straight from S3 through a URL the
@@ -85,6 +100,11 @@ and their artifacts in S3, so an interrupted smoke is cleaned by the next one.
 
   Steps need only `MLFLOW_TRACKING_URI`. The browser UI downloads through the
   proxy and needs nothing.
+- **The largest single upload through the server is 8 GiB.** The server
+  spools each proxied upload whole into its `/tmp` (an `emptyDir` with that
+  size limit) before sending it to S3; a larger one gets the pod evicted. A
+  host client has proxy multipart uploads off, so this applies to every file
+  it uploads.
 
 ## Who may connect
 
@@ -96,13 +116,21 @@ pods there (`verify.sh` asserts all three). There is no NetworkPolicy: the
 NodePort already opens it to the host network, and steps must reach it.
 Accounts come with the multi-user platform (P4).
 
+## The image
+
+The pod template carries `images/mlflow`'s source hash as an annotation, and
+pulls with `Always`. A new MLflow or boto3 is a new tag; a Dockerfile change
+alone rebuilds under the same tag but changes the hash; either way `hl up`
+applies a new template and the pod is replaced onto the new build.
+
 ## Resources
 
 About 580 MB of memory at idle with two workers. MLflow 3 also starts a job
 runner, eight more Python processes for its GenAI features (scorers,
 evaluations, trace archival), which took the idle footprint to 1.95 GB. It is
 off (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`); nothing here uses those
-features. The 2 GiB limit leaves room for uploads passing through and for
+features. `verify.sh` checks there is no such process, so a later MLflow that
+renames the variable shows up there. The 2 GiB limit leaves room for uploads passing through and for
 `mlflow gc` run beside the server.
 
 ## Not covered
@@ -110,9 +138,8 @@ features. The 2 GiB limit leaves room for uploads passing through and for
 - **Backups.** The database is one file on one node's disk. Losing the node's
   volume loses every run and the registry; the artifacts in S3 survive but
   nothing points at them. P4 replaces this with Postgres.
-- **A rebuilt image under the same tag** (a Dockerfile change) is pulled at
-  the next pod start (`imagePullPolicy: Always`); `hl up` does not restart
-  the pod for it.
+- **Nothing restarts the pod for a new Secret.** If `mlflow-s3` is replaced,
+  the running server keeps the old keys until it restarts.
 
 ## What has gone wrong before
 
@@ -121,6 +148,9 @@ features. The 2 GiB limit leaves room for uploads passing through and for
   it was OOM-killed along with the server. That was the job runner above.
 - **Host-side downloads hung** on the presigned URLs above, until the client
   turned them off.
-- **`mlflow gc` refuses to run without a tracking URI** when the runs'
-  artifacts are `mlflow-artifacts:/` URIs. `verify.sh` passes
-  `--tracking-uri http://localhost:5000`.
+- **The UI could not write.** The independent review found that MLflow 3's
+  Origin check refuses the UI's own POSTs; `--cors-allowed-origins` and two
+  assertions were added.
+- **The smoke's cleanup was not scoped.** It first ran `mlflow gc` with only
+  `--experiment-ids`, which would also have purged every run users had
+  soft-deleted. Now `smoke/purge.py`.

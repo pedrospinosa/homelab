@@ -1,5 +1,6 @@
 # Rendered by components/mlflow/render.sh from extra/mlflow.yaml.tmpl @ mlflow:3.17.2-boto3-1.43.127. Do not edit.
-# A template: render.sh fills in MLFLOW_IMAGE and KFP_NAMESPACE.
+# A template: render.sh fills in MLFLOW_IMAGE, MLFLOW_IMAGE_SOURCE_HASH and
+# KFP_NAMESPACE.
 #
 # MLflow's tracking server, model registry and artifact proxy for the demo
 # (spec P3-4). Steps reach it at http://mlflow.mlflow.svc.cluster.local:5000,
@@ -41,6 +42,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: mlflow
+      # images/mlflow's source hash: a rebuild under the same tag (a
+      # Dockerfile change) changes this, so `hl up` rolls the pod onto it.
+      annotations:
+        homelab.dagship.io/image-source-hash: "c8885a3af4a2e73ac25b8f54e45a255d3b478069b81a85a0f2380890501aa62a"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -54,13 +59,18 @@ spec:
       containers:
       - name: mlflow
         image: localhost:5001/mlflow:3.17.2-boto3-1.43.127
-        # A Dockerfile change rebuilds under the same tag (images/mlflow).
+        # A Dockerfile change rebuilds under the same tag (images/mlflow); the
+        # annotation above restarts the pod, and this makes it pull.
         imagePullPolicy: Always
         # --allowed-hosts replaces MLflow's default list (localhost and
         # private IPs) instead of adding to it, so every name a client uses is
         # here: the Service's three forms, the host's names at any port (8888
         # live, 18888 test), and localhost for the probes and kubectl exec.
         # Any other Host header gets 403 (DNS-rebinding protection).
+        # --cors-allowed-origins: MLflow 3 refuses every POST, PUT, PATCH and
+        # DELETE to the API that carries a non-localhost Origin unless it is
+        # listed, and the UI's own same-origin requests carry one. Without
+        # it the UI at homelab:8888 cannot even list runs.
         command:
         - mlflow
         - server
@@ -71,6 +81,7 @@ spec:
         - --serve-artifacts
         - --artifacts-destination=s3://mlpipeline/mlflow
         - --allowed-hosts=mlflow.mlflow.svc.cluster.local:5000,mlflow.mlflow.svc:5000,mlflow.mlflow:5000,homelab:*,homelab.local:*,localhost:*,127.0.0.1:*
+        - --cors-allowed-origins=http://homelab:*,http://homelab.local:*
         env:
         # MLflow 3's job runner (GenAI scorers and evaluations, trace
         # archival, periodic tasks) starts eight more Python processes, about
@@ -98,33 +109,25 @@ spec:
         ports:
         - name: http
           containerPort: 5000
-        # The kubelet would send the pod's IP as Host, which the allow-list
-        # refuses; the probes name localhost.
+        # /health is exempt from the Host allow-list, so the kubelet's
+        # pod-IP Host header is fine.
         startupProbe:
           httpGet:
             path: /health
             port: http
-            httpHeaders:
-            - name: Host
-              value: localhost:5000
           periodSeconds: 5
+          timeoutSeconds: 5
           failureThreshold: 60
         readinessProbe:
           httpGet:
             path: /health
             port: http
-            httpHeaders:
-            - name: Host
-              value: localhost:5000
           periodSeconds: 10
           timeoutSeconds: 5
         livenessProbe:
           httpGet:
             path: /health
             port: http
-            httpHeaders:
-            - name: Host
-              value: localhost:5000
           periodSeconds: 20
           timeoutSeconds: 5
           failureThreshold: 6
@@ -144,8 +147,10 @@ spec:
         volumeMounts:
         - name: db
           mountPath: /mlflow
-        # Uploads pass through /tmp on their way to S3, and the workers'
-        # scratch space lives there; the root filesystem is read-only.
+        # Each upload through the proxy is spooled whole into /tmp on its way
+        # to S3, so its size limit is the largest single artifact a client
+        # can upload through the server (see the README); the root
+        # filesystem is read-only.
         - name: tmp
           mountPath: /tmp
         - name: home
@@ -156,7 +161,7 @@ spec:
           claimName: mlflow-db
       - name: tmp
         emptyDir:
-          sizeLimit: 2Gi
+          sizeLimit: 8Gi
       - name: home
         emptyDir:
           sizeLimit: 64Mi

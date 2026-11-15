@@ -7,8 +7,8 @@
     client.py read TAG RUN_ID    reads all of it back; prints HL-SMOKE OK
     client.py both TAG           write then read, in one process
     client.py sweep              soft-deletes every hl-smoke-* experiment and
-                                 registered model; prints their experiment ids
-                                 for `mlflow gc` (HL-SMOKE GC <ids>)
+                                 registered model (smoke/purge.py, run in the
+                                 server, then purges exactly those)
 
 Spec P3-4: the host runs `write`, the server restarts, the host runs `read`
 (checks a and b); a pod in the KFP namespace runs `both` through the Service
@@ -88,17 +88,30 @@ def read(tag, run_id):
     )
 
 
+def paged(search, **kwargs):
+    token = None
+    while True:
+        page = search(page_token=token, **kwargs)
+        yield from page
+        token = page.token
+        if not token:
+            return
+
+
 def sweep():
+    """Soft-delete every hl-smoke-* registered model and experiment, every
+    page of them. smoke/purge.py, in the server, then purges exactly those."""
     client = MlflowClient()
-    for model in client.search_registered_models(filter_string="name LIKE 'hl-smoke-%'"):
-        client.delete_registered_model(model.name)
-    ids = []
-    # Deleted ones too: an interrupted smoke may have deleted without the gc.
-    for experiment in client.search_experiments(view_type=ViewType.ALL, filter_string="name LIKE 'hl-smoke-%'"):
-        if experiment.lifecycle_stage == "active":
-            client.delete_experiment(experiment.experiment_id)
-        ids.append(experiment.experiment_id)
-    print(f"HL-SMOKE GC {','.join(ids)}", flush=True)
+    models = [m.name for m in paged(client.search_registered_models, filter_string="name LIKE 'hl-smoke-%'")]
+    for name in models:
+        client.delete_registered_model(name)
+    experiments = [
+        e.experiment_id
+        for e in paged(client.search_experiments, view_type=ViewType.ACTIVE_ONLY, filter_string="name LIKE 'hl-smoke-%'")
+    ]
+    for experiment_id in experiments:
+        client.delete_experiment(experiment_id)
+    print(f"HL-SMOKE SWEPT {len(models)} models, {len(experiments)} experiments", flush=True)
 
 
 if __name__ == "__main__":

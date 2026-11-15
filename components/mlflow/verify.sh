@@ -47,6 +47,14 @@ status() { curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $1" "http://12
 api='/api/2.0/mlflow/experiments/search?max_results=1'
 host_ok() { [[ "$(status "$1" "$api")" == 200 ]]; }
 host_refused() { [[ "$(status "$1" "$api")" == 403 ]]; }
+# A state-changing request as the browser UI sends it: same-origin, with an
+# Origin header. MLflow 3 refuses it unless the Origin is listed.
+post_status() {
+  curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    -H "Origin: $1" -d '{"max_results":1}' "http://127.0.0.1:${port}/ajax-api/2.0/mlflow/experiments/search"
+}
+origin_ok() { [[ "$(post_status "$1")" == 200 ]]; }
+origin_refused() { [[ "$(post_status "$1")" == 403 ]]; }
 healthy() { [[ "$(curl -s -m 10 "http://127.0.0.1:${port}/health")" == OK ]]; }
 version() { [[ "$(curl -s -m 10 "http://127.0.0.1:${port}/version")" == "$MLFLOW_SKINNY_VERSION" ]]; }
 sql_store() {
@@ -56,6 +64,16 @@ sql_store() {
 }
 in_server() { kc -n mlflow exec deploy/mlflow -c mlflow -- "$@"; }
 boto3_imports() { in_server python -c 'import boto3'; }
+# MLflow's job runner is off: its huey consumers took 1.4 GB at idle and got
+# the server OOM-killed (README). Asked of the processes, not of the setting,
+# so a renamed variable in a later MLflow shows here.
+no_job_runner() {
+  in_server python -c '
+import glob, os, sys
+me = f"/proc/{os.getpid()}/cmdline"
+cmds = [open(f, "rb").read() for f in glob.glob("/proc/[0-9]*/cmdline") if f != me]
+sys.exit(1 if any(b"huey" in c or b"_job_runner" in c for c in cmds) else 0)'
+}
 # The server's own credentials and endpoint reach the bucket (read-only).
 reaches_s3() {
   in_server python -c '
@@ -79,12 +97,16 @@ for h in "homelab:$port" "homelab.local:$port" "127.0.0.1:$port" mlflow.mlflow.s
   hl_check "the API accepts Host $h" host_ok "$h"
 done
 hl_check "the API refuses any other Host (evil.example:$port gets 403)" host_refused "evil.example:$port"
+hl_check "the UI's own POSTs pass (Origin http://homelab:$port)" origin_ok "http://homelab:$port"
+hl_check "a POST from any other Origin is refused (http://evil.example gets 403)" origin_refused http://evil.example
+hl_check "MLflow's job runner is not running (no huey processes)" no_job_runner
 hl_check "boto3 imports in the running server (P3-4 check c)" boto3_imports
 hl_check "the server reaches s3://mlpipeline with its credentials" reaches_s3
 # C7: the S3 write credentials stay in the server's namespace.
-hl_check "pipeline-runner refused: read secrets in mlflow" hl_refused hl_can "$SA" get secrets -n mlflow
-hl_check "pipeline-runner refused: exec into pods in mlflow" hl_refused hl_can "$SA" create pods --subresource=exec -n mlflow
-hl_check "pipeline-runner refused: create pods in mlflow" hl_refused hl_can "$SA" create pods -n mlflow
+# hl_cannot, not `hl_refused hl_can`: an API error is not a refusal.
+hl_check "pipeline-runner refused: read secrets in mlflow" hl_cannot "$SA" get secrets -n mlflow
+hl_check "pipeline-runner refused: exec into pods in mlflow" hl_cannot "$SA" create pods --subresource=exec -n mlflow
+hl_check "pipeline-runner refused: create pods in mlflow" hl_cannot "$SA" create pods -n mlflow
 
 if (( smoke )); then
   TAG="$(date -u +%Y%m%d%H%M%S)-$RANDOM"
@@ -93,27 +115,30 @@ if (( smoke )); then
   # address, and presigned transfers off, since MLflow's presigned URLs name
   # seaweedfs's in-cluster address (see the README).
   host_client() {
-    docker run --rm -i --network host \
+    docker run --rm -i --pull always --network host \
       -e MLFLOW_TRACKING_URI="http://homelab:${port}" \
       -e MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false -e MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD=false \
       -e GIT_PYTHON_REFRESH=quiet -e HOME=/tmp \
       "$image" python - "$@" < "$here/smoke/client.py"
   }
-  # Soft-delete every hl-smoke-* experiment and model, then purge them and
-  # their artifacts in S3 with `mlflow gc` inside the server.
+  # Soft-delete every hl-smoke-* experiment and model (client.py sweep), then
+  # purge exactly those, their runs and their artifacts in S3, inside the
+  # server (smoke/purge.py: never `mlflow gc` alone, which would also purge
+  # what users soft-deleted).
   sweep() {
-    local out ids
-    out="$(host_client sweep 2>&1)" || return 1
-    ids="$(sed -n 's/^HL-SMOKE GC //p' <<<"$out")"
-    [[ -z "$ids" ]] && return 0
-    # --tracking-uri: gc deletes the runs' artifacts through the server's
-    # proxy (their URIs are mlflow-artifacts:/), and refuses to start without.
-    in_server mlflow gc --backend-store-uri sqlite:////mlflow/mlflow.db \
-      --artifacts-destination s3://mlpipeline/mlflow --tracking-uri http://localhost:5000 --experiment-ids "$ids"
+    local out
+    out="$(host_client sweep 2>&1)" && grep -q '^HL-SMOKE SWEPT' <<<"$out" || return 1
+    out="$(kc -n mlflow exec -i deploy/mlflow -c mlflow -- python - < "$here/smoke/purge.py" 2>&1)" || return 1
+    grep -q '^HL-SMOKE PURGED' <<<"$out"
   }
+  # On exit, whatever happened: the pod and ConfigMap, and once the smoke has
+  # begun writing, everything named hl-smoke-* in MLflow (best effort; the
+  # next smoke sweeps first anyway).
+  swept=0 writing=0
   cleanup() {
     kc -n "$KFP_NAMESPACE" delete pod hl-smoke-mlflow-client --ignore-not-found --wait=false >/dev/null 2>&1 || true
     kc -n "$KFP_NAMESPACE" delete configmap hl-smoke-mlflow-client --ignore-not-found >/dev/null 2>&1 || true
+    if (( writing && ! swept )); then sweep >/dev/null 2>&1 || true; fi
   }
   trap cleanup EXIT
   cleanup
@@ -123,13 +148,18 @@ if (( smoke )); then
   # worth printing in `detail` (they run in this shell, so it survives) and
   # show() prints it after the ok or FAIL line.
   run_id="" detail=""
+  # A failed presigned transfer's error carries the URL, and with it the
+  # access key id in X-Amz-Credential: never printed.
   show() {
     local line
-    [[ -n "$detail" ]] && while IFS= read -r line; do printf '      %s\n' "$line"; done <<<"$detail"
+    [[ -n "$detail" ]] && while IFS= read -r line; do
+      printf '      %s\n' "$(sed -E 's/(X-Amz-[A-Za-z]+=)[^&[:space:]]*/\1<redacted>/g' <<<"$line")"
+    done <<<"$detail"
     detail=""
   }
   write() {
     local out rc=0
+    writing=1
     out="$(host_client write "$TAG" 2>&1)" || rc=$?
     run_id="$(sed -n 's/^HL-SMOKE RUN //p' <<<"$out")"
     (( rc == 0 )) && [[ -n "$run_id" ]] && return 0
@@ -156,13 +186,16 @@ from botocore.config import Config
 s3 = boto3.client("s3", endpoint_url=os.environ["MLFLOW_S3_ENDPOINT_URL"], config=Config(s3={"addressing_style": "path"}))
 keys = [o["Key"] for p in s3.get_paginator("list_objects_v2").paginate(Bucket="mlpipeline", Prefix="mlflow/") for o in p.get("Contents", [])]
 want = f"/{sys.argv[1]}/artifacts/hl/hello.txt"
-sys.exit(0 if any(k.startswith("mlflow/") and k.endswith(want) for k in keys) else 1)
+# 0 found, 3 not found; anything else (no pod, no S3) is neither.
+sys.exit(0 if any(k.startswith("mlflow/") and k.endswith(want) for k in keys) else 3)
 PY
   }
-  artifact_gone() { ! artifact_in_s3; }
+  artifact_gone() { local rc=0; artifact_in_s3 || rc=$?; (( rc == 3 )); }
   pod_run() {
-    kc -n "$KFP_NAMESPACE" create configmap hl-smoke-mlflow-client --from-file=client.py="$here/smoke/client.py" >/dev/null \
-      && kc -n "$KFP_NAMESPACE" label configmap hl-smoke-mlflow-client homelab.dagship.io/smoke=true >/dev/null || return 1
+    writing=1
+    # Labelled as it is created, never without the smoke label.
+    kc -n "$KFP_NAMESPACE" create configmap hl-smoke-mlflow-client --from-file=client.py="$here/smoke/client.py" \
+      --dry-run=client -o json | jq '.metadata.labels["homelab.dagship.io/smoke"] = "true"' | kc create -f - >/dev/null || return 1
     # shellcheck disable=SC2016   # the literal variable names envsubst replaces
     envsubst '${KFP_NAMESPACE} ${MLFLOW_IMAGE} ${TAG}' < "$here/smoke/pod.yaml.tmpl" | kc create -f - >/dev/null || return 1
     local phase="" i log
@@ -187,7 +220,8 @@ PY
   fi
   hl_check "smoke: a pod in $KFP_NAMESPACE does the same through the Service name (P3-4 check d)" pod_run
   show
-  hl_check "smoke: its runs and models deleted, and mlflow gc purged them" sweep
+  hl_check "smoke: its experiments, runs and models deleted and purged (smoke/purge.py)" sweep
+  (( HL_LAST_OK )) && swept=1
   if [[ -n "$run_id" ]]; then
     hl_check "smoke: the host run's artifact is gone from S3" artifact_gone
   fi

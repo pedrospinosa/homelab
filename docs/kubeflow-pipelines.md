@@ -73,8 +73,8 @@ adapter reads step logs through two bridges that only the UI server has,
 them). The UI server proxies the v2beta1 run API through to `ml-pipeline`,
 so submit and status work either way — which is exactly why pointing at the
 API server is a trap: everything appears to work and `axl logs` silently
-degrades. The API server's own port (8888) is reserved for debugging with
-`kfp_server_api` directly, nothing else.
+degrades. Host port 8888 (NodePort 30888) was once reserved for reaching the
+API server directly; it is MLflow's since P3-4 (`components/mlflow`).
 
 ### The seaweedfs NetworkPolicy
 
@@ -229,10 +229,9 @@ Two of those commands look like failures and are not:
   readiness and liveness probes hit. To see the S3 API actually answer, do an
   unsigned `curl http://homelab:8333/` and expect a proper `AccessDenied` XML
   document with HTTP 403.
-- **`curl http://homelab:8888/...` refuses the connection.** Correct: 8888 is
-  a reserved host mapping (`cluster.yaml`) with no NodePort service behind
-  it. Reserving the port and wiring a service to it are separate steps, and
-  only the first has been done.
+- **`curl http://homelab:8888/...` answers with MLflow, not KFP.** Correct:
+  since P3-4 host port 8888 (NodePort 30888) is MLflow's
+  (`components/mlflow`). KFP's API is reached through the UI server on 8080.
 
 ## What a first run actually looks like
 

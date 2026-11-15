@@ -8,7 +8,8 @@
 #                                 NodePort Service
 #
 # The image is images/mlflow's, named the way its build.sh names it, so the
-# two cannot disagree. The S3 Secret is not here: install.sh copies it from
+# two cannot disagree, and its source hash is stamped on the pod template so
+# a rebuild under the same tag rolls the pod. The S3 Secret is not here: install.sh copies it from
 # KFP's (D5). Never touches a cluster; byte-identical when re-run.
 
 set -euo pipefail
@@ -19,7 +20,8 @@ hl_require envsubst
 
 here="$HL_ROOT/components/mlflow"
 MLFLOW_IMAGE="$("$HL_ROOT/images/mlflow/build.sh" --print-image)"
-export MLFLOW_IMAGE
+MLFLOW_IMAGE_SOURCE_HASH="$("$HL_ROOT/images/mlflow/build.sh" --print-hash)"
+export MLFLOW_IMAGE MLFLOW_IMAGE_SOURCE_HASH
 [[ -n "$MLFLOW_IMAGE" && -n "${KFP_NAMESPACE:-}" ]] || die "mlflow: no image reference, or KFP_NAMESPACE unset"
 src="extra/mlflow.yaml.tmpl @ ${MLFLOW_IMAGE#*/}"
 
@@ -35,7 +37,7 @@ NS
 } > "$tmp/01-namespace.yaml"
 # shellcheck disable=SC2016   # the literal variable names envsubst replaces
 { hl_rendered_header components/mlflow/render.sh "$src"
-  envsubst '${MLFLOW_IMAGE} ${KFP_NAMESPACE}' < "$here/extra/mlflow.yaml.tmpl"; } > "$tmp/02-mlflow.yaml"
+  envsubst '${MLFLOW_IMAGE} ${MLFLOW_IMAGE_SOURCE_HASH} ${KFP_NAMESPACE}' < "$here/extra/mlflow.yaml.tmpl"; } > "$tmp/02-mlflow.yaml"
 
 mkdir -p "$here/manifests"
 for f in 01-namespace.yaml 02-mlflow.yaml; do
