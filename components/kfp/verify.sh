@@ -22,13 +22,16 @@ smoke=0
 ns="$KFP_NAMESPACE"
 SA="system:serviceaccount:${ns}:workflow-runner"
 
-# Every deployment has all its replicas available AND updated to its current
-# spec, which the controller has seen: on an upgrade an old pod stays
-# Available while the new one cannot start, and Available alone would pass.
+# Every deployment rolled out, as `kubectl rollout status` judges it: as many
+# pods as it asks for, all of them updated to its current spec (which the
+# controller has seen) and available. On an upgrade an old pod stays
+# Available while the new one cannot start; then there are more pods than
+# replicas, and Available, or even "updated", alone would pass (seen on test:
+# 2 pods, 1 updated and stuck pulling, 1 old and available).
 all_available() {
   local bad
-  bad="$(kc -n "$ns" get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.replicas}{" "}{.status.availableReplicas}{" "}{.status.updatedReplicas}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{"\n"}{end}' \
-    | awk '$2 != $3 || $2 != $4 || $5 != $6 { print $1 }')"
+  bad="$(kc -n "$ns" get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.replicas}{" "}{.status.replicas}{" "}{.status.updatedReplicas}{" "}{.status.availableReplicas}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{"\n"}{end}' \
+    | awk '$2 != $3 || $2 != $4 || $2 != $5 || $6 != $7 { print $1 }')"
   [[ -z "$bad" ]] || { printf 'not rolled out: %s\n' "$bad" >&2; return 1; }
 }
 # The UI server reports its own version and the API server's.
