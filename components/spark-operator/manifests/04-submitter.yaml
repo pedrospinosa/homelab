@@ -1,0 +1,39 @@
+# Rendered by components/spark-operator/render.sh from extra/pipeline-runner-rbac.yaml.tmpl. Do not edit.
+# A template: render.sh fills in KFP_NAMESPACE.
+#
+# What a KFP step needs to run Spark: create a SparkApplication in the KFP
+# namespace (or apply one: server-side apply is a patch), follow it, read its
+# driver's logs, and delete it when done. Granted to pipeline-runner, the
+# ServiceAccount KFP steps run as, beside dagship's own Trainer grant
+# (components/trainer). Nothing cluster-wide, no status writes, no
+# ScheduledSparkApplications or SparkConnects. This Role adds no pod rights;
+# KFP's own pipeline-runner Role already has them (see the README).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spark-application-submitter
+  namespace: kubeflow
+rules:
+- apiGroups: ["sparkoperator.k8s.io"]
+  resources: ["sparkapplications"]
+  verbs: ["create", "get", "list", "watch", "patch", "delete"]
+- apiGroups: ["sparkoperator.k8s.io"]
+  resources: ["sparkapplications/status"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spark-application-submitter
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: spark-application-submitter
+subjects:
+- kind: ServiceAccount
+  name: pipeline-runner
+  namespace: kubeflow

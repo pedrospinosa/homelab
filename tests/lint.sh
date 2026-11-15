@@ -157,6 +157,30 @@ no_secrets() { [[ ! -s "$tmp/secrets.out" ]]; }
 hl_check "no Secret in git outside the C8 allowlist" no_secrets
 (( HL_LAST_OK )) || sed 's/^/      /' "$tmp/secrets.out"
 
+# --- 4b. every namespaced object names its namespace --------------------------
+#
+# An object applied without one lands in whatever namespace is the default,
+# not where it belongs: `helm template` leaves it off, and the Spark Operator's
+# controller once landed in `default` that way.
+
+python3 -I - "$tmp/manifests" > "$tmp/nons.out" <<'PY'
+import sys, yaml
+CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "ClusterRoleBinding",
+                  "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
+                  "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
+                  "ClusterWorkflowTemplate"}
+bad = []
+for path in open(sys.argv[1]).read().split():
+    for d in yaml.safe_load_all(open(path)):
+        if isinstance(d, dict) and d.get("kind") not in CLUSTER_SCOPED and not (d.get("metadata") or {}).get("namespace"):
+            bad.append(f"{path}: {d.get('kind')} {(d.get('metadata') or {}).get('name')}")
+if bad:
+    print("\n".join(bad))
+PY
+namespaced() { [[ ! -s "$tmp/nons.out" ]]; }
+hl_check "every namespaced object in the rendered manifests names its namespace" namespaced
+(( HL_LAST_OK )) || sed 's/^/      /' "$tmp/nons.out" | head -20
+
 # --- 5. C5 -------------------------------------------------------------------
 
 c5() {
