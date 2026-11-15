@@ -8,6 +8,8 @@
 #   HL_PROFILE=test tests/negative.sh            every case
 #   HL_PROFILE=test tests/negative.sh kfp-ui     one case, by name
 #
+# Cases for a component the profile does not install are skipped.
+#
 # Disposable profiles only: it refuses a long-lived one, whatever flags it is
 # given, because breaking things is the point.
 
@@ -28,6 +30,9 @@ CASES=(
   "trainer-rolebinding|trainer|pipeline-runner can create trainjobs|kc -n $ns delete rolebinding dagship-trainjob-dispatcher"
   "trainer-runtime|trainer|runtime dagship-torch exists|kc delete clustertrainingruntime dagship-torch"
   "trainer-controller|trainer|Trainer controller Available|kc -n kubeflow-system scale deploy kubeflow-trainer-controller-manager --replicas=0"
+  "spark-rolebinding|spark-operator|pipeline-runner can create sparkapplications|kc -n $ns delete rolebinding spark-application-submitter"
+  "spark-controller|spark-operator|controller Available|kc -n spark-operator scale deploy spark-operator-controller --replicas=0"
+  "spark-driver-sa|spark-operator|ServiceAccount spark-driver in $ns|kc -n $ns delete sa spark-driver"
 )
 
 only="${1:-}"
@@ -35,6 +40,7 @@ passed=0 failed=0
 for case in "${CASES[@]}"; do
   IFS='|' read -r name comp expect breaker <<<"$case"
   [[ -n "$only" && "$only" != "$name" ]] && continue
+  [[ " $COMPONENTS " == *" $comp "* ]] || { info "case $name: $comp not in profile $HL_PROFILE, skipped"; continue; }
   info "case $name: $breaker"
   start=$SECONDS
   verify="$HL_ROOT/components/$comp/verify.sh"

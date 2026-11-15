@@ -1,0 +1,35 @@
+# Rendered by components/spark-operator/render.sh from extra/pipeline-runner-rbac.yaml. Do not edit.
+# What a KFP step needs to run Spark: create a SparkApplication in the KFP
+# namespace, follow it, read its driver's logs, and delete it when done.
+# Granted to pipeline-runner, the ServiceAccount KFP steps run as, beside
+# dagship's own Trainer grant (components/trainer). Nothing cluster-wide, and
+# no write access to pods: the operator, not the step, creates the driver.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spark-application-submitter
+  namespace: kubeflow
+rules:
+- apiGroups: ["sparkoperator.k8s.io"]
+  resources: ["sparkapplications"]
+  verbs: ["create", "get", "list", "watch", "delete"]
+- apiGroups: ["sparkoperator.k8s.io"]
+  resources: ["sparkapplications/status"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spark-application-submitter
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: spark-application-submitter
+subjects:
+- kind: ServiceAccount
+  name: pipeline-runner
+  namespace: kubeflow

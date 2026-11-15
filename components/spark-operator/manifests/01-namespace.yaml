@@ -1,0 +1,5 @@
+# Rendered by components/spark-operator/render.sh from kubeflow/spark-operator chart @ 2.5.2. Do not edit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spark-operator

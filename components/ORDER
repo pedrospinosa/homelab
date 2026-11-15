@@ -3,3 +3,4 @@
 # that removes them all.
 kfp
 trainer
+spark-operator
