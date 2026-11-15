@@ -22,11 +22,20 @@ smoke=0
 ns="$KFP_NAMESPACE"
 SA="system:serviceaccount:${ns}:workflow-runner"
 
-all_available() {  # every deployment in the namespace has all its replicas available
+# Every deployment has all its replicas available AND updated to its current
+# spec, which the controller has seen: on an upgrade an old pod stays
+# Available while the new one cannot start, and Available alone would pass.
+all_available() {
   local bad
-  bad="$(kc -n "$ns" get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.replicas}{" "}{.status.availableReplicas}{"\n"}{end}' \
-    | awk '$2 != $3 { print $1 }')"
-  [[ -z "$bad" ]] || { printf 'unavailable: %s\n' "$bad" >&2; return 1; }
+  bad="$(kc -n "$ns" get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.replicas}{" "}{.status.availableReplicas}{" "}{.status.updatedReplicas}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{"\n"}{end}' \
+    | awk '$2 != $3 || $2 != $4 || $5 != $6 { print $1 }')"
+  [[ -z "$bad" ]] || { printf 'not rolled out: %s\n' "$bad" >&2; return 1; }
+}
+# The UI server reports its own version and the API server's.
+runs_pinned_version() {
+  local h
+  h="$(curl -fsS --max-time 5 "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz")" || return 1
+  [[ "$(jq -r '[.frontendTagName, .apiServerTagName, (.apiServerReady|tostring)] | join(" ")' <<<"$h")" == "$KFP_VERSION $KFP_VERSION true" ]]
 }
 http_ok() { curl -fsS --max-time 5 -o /dev/null "$1"; }
 nodeport_is() { [[ "$(kc -n "$ns" get svc "$1" -o jsonpath='{.spec.ports[0].nodePort}')" == "$2" ]]; }
@@ -38,6 +47,7 @@ secret_has_keys() {
 
 hl_check "every deployment in $ns Available" all_available
 hl_check "KFP UI server healthz on host port $KFP_UI_PORT" http_ok "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz"
+hl_check "the UI and API servers both run KFP $KFP_VERSION" runs_pinned_version
 hl_check "seaweedfs S3 on host port $S3_PORT" http_ok "http://localhost:${S3_PORT}/status"
 hl_check "NodePort ml-pipeline-ui-nodeport is 30080" nodeport_is ml-pipeline-ui-nodeport 30080
 hl_check "NodePort seaweedfs-s3-nodeport is 30333" nodeport_is seaweedfs-s3-nodeport 30333

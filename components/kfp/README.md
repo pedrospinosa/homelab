@@ -15,7 +15,8 @@ object store runs seaweedfs 4.51, not KFP's 4.00 (see below), so a
 difference in how S3 behaves can be ours. Bump `KFP_VERSION` when dagship
 does, then `./hl render` and read the diff.
 
-2.16.1 replaced 2.16.0 on 2026-11-15, together with dagship's nightly and SDK
+Here, 2.16.1 replaced 2.16.0 on 2026-11-15 (upstream released it on
+2026-05-05), together with dagship's nightly and SDK
 lock ([dagship#206](https://github.com/dagship-io/dagship/pull/206)), for its
 fix to `metadata-writer`, which on 2.16.0 spins a full core after about three
 days ([kubeflow/pipelines#13300](https://github.com/kubeflow/pipelines/pull/13300)).

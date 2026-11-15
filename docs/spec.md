@@ -512,7 +512,7 @@ independent.
   way back is rebuilding a standalone cluster with the `test` profile's
   settings and restoring the backup, which P6-3 has already rehearsed.
 - **Risks:**
-  - The long-lived cluster no longer matches dagship's nightly (KFP 2.16.0
+  - The long-lived cluster no longer matches dagship's nightly (KFP 2.16
     standalone). A failure on it can now be an environment difference and not
     a bug. P6-8 keeps the matching setup one command away.
   - The demo is built on the standalone cluster first. It has to run on the

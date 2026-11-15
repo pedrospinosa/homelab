@@ -65,6 +65,13 @@ SECRET
   ok "kfp: Secret axl-object-store created from mlpipeline-minio-artifact"
 fi
 
-info "kfp: waiting up to $READY_TIMEOUT for every deployment (a first install pulls about ten images)"
-kc -n "$KFP_NAMESPACE" wait deploy --all --for=condition=Available --timeout="$READY_TIMEOUT" >/dev/null
-ok "kfp: every deployment Available"
+# Each rollout, not just Available: a one-replica RollingUpdate keeps its old
+# pod Available until the new one is Ready, so on an upgrade `wait
+# --for=Available` returns at once, even while the new image cannot be
+# pulled. `rollout status` waits for the new pods, or fails.
+info "kfp: waiting up to $READY_TIMEOUT for each deployment to roll out (a first install pulls about ten images)"
+for d in $(kc -n "$KFP_NAMESPACE" get deploy -o name); do
+  kc -n "$KFP_NAMESPACE" rollout status "$d" --timeout="$READY_TIMEOUT" >/dev/null \
+    || die "kfp: $d did not finish rolling out; see kubectl -n $KFP_NAMESPACE describe $d"
+done
+ok "kfp: every deployment rolled out and Available"
