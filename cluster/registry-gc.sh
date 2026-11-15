@@ -3,8 +3,11 @@
 # registry-gc.sh — list, and with --apply delete, the image tags in the local
 # registry that nothing uses (spec P2-3).
 #
-#   ./hl registry-gc            list only; changes nothing
-#   ./hl registry-gc --apply    delete what the list shows, then reclaim space
+#   ./hl registry-gc                     list only; changes nothing
+#   ./hl registry-gc --apply             delete what the list shows, then reclaim space
+#   ./hl registry-gc --keep REPO ...     also keep every tag of REPO (repeatable),
+#                                        for images used outside any cluster, such
+#                                        as a project's builds between its runs
 #
 # A tag is kept when anything refers to it:
 #   - an image in a pod, a workload template or a Trainer runtime in ANY kind
@@ -31,8 +34,13 @@ hl_require docker curl jq
 hl_tool kubectl
 
 apply=0
-for a in "$@"; do
-  case "$a" in --apply) apply=1 ;; *) die "Unknown argument: $a" ;; esac
+keep=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --apply) apply=1; shift ;;
+    --keep)  [[ -n "${2:-}" ]] || die "--keep needs a repository name"; keep+=("$2"); shift 2 ;;
+    *)       die "Unknown argument: $1" ;;
+  esac
 done
 
 reg="http://localhost:${REGISTRY_PORT}"
@@ -100,7 +108,8 @@ done < "$work/repos"
 
 : > "$work/keep-digests"
 while read -r repo tag digest; do
-  if grep -qxF "$repo:$tag" "$work/used-local" || grep -qxF "$repo@$digest" "$work/used-local" || grep -qxF "$tag" "$work/pins"; then
+  if grep -qxF "$repo:$tag" "$work/used-local" || grep -qxF "$repo@$digest" "$work/used-local" || grep -qxF "$tag" "$work/pins" \
+     || printf '%s\n' "${keep[@]}" | grep -qxF "$repo"; then
     printf '%s %s\n' "$repo" "$digest" >> "$work/keep-digests"
   fi
 done < "$work/tags"
@@ -109,14 +118,38 @@ while read -r repo tag digest; do
   grep -qxF "$repo $digest" "$work/keep-digests" || printf '%s %s %s\n' "$repo" "$tag" "$digest" >> "$work/delete"
 done < "$work/tags"
 
+# Untagged manifests (left behind each time a tag is pushed again) hold
+# their layers, so deleting tags alone frees almost nothing. They are
+# deleted too, but only in a repository left with no tag at all, and never
+# one something refers to by digest: in a repository that keeps a tag, an
+# old manifest may still be what someone pulls by digest outside a cluster.
+# Revisions are read from the registry's storage, since the API lists tags
+# only.
+: > "$work/untagged"
+repo_root=/var/lib/registry/docker/registry/v2/repositories
+while read -r repo; do
+  kept_tags="$(awk -v r="$repo" '$1 == r' "$work/tags" | while read -r rr tt dd; do grep -qxF "$rr $tt $dd" "$work/delete" || echo "$tt"; done)"
+  [[ -z "$kept_tags" ]] || continue
+  tagged="$(awk -v r="$repo" '$1 == r { print $3 }' "$work/tags")"
+  for d in $(docker exec "$REGISTRY_NAME" sh -c "ls $repo_root/$repo/_manifests/revisions/sha256 2>/dev/null" || true); do
+    digest="sha256:$d"
+    grep -qxF "$digest" <<<"$tagged" && continue          # deleted with its tag above
+    grep -qxF "$repo@$digest" "$work/used-local" && continue
+    printf '%s %s\n' "$repo" "$digest" >> "$work/untagged"
+  done
+done < "$work/repos"
+
 total="$(wc -l < "$work/tags")"
 n="$(wc -l < "$work/delete")"
-if (( n == 0 )); then
-  ok "registry-gc: all $total tags are in use or pinned; nothing to delete"
+u="$(wc -l < "$work/untagged")"
+if (( n == 0 && u == 0 )); then
+  ok "registry-gc: all $total tags are in use or pinned, and no tagless repository holds old manifests; nothing to delete"
   exit 0
 fi
 info "registry-gc: $n of $total tags are unused:"
 awk '{ printf "    %s:%s\n", $1, $2 }' "$work/delete"
+(( u )) && info "registry-gc: and $u untagged manifests in repositories left with no tag: $(awk '{print $1}' "$work/untagged" | sort -u | tr '\n' ' ')"
+(( ${#keep[@]} )) && info "registry-gc: kept by --keep: ${keep[*]}"
 if (( ${#incomplete[@]} )); then
   err "registry-gc: could not read ${incomplete[*]}; an image only it uses may be listed above."
 fi
@@ -133,7 +166,12 @@ awk '{ print $1, $3 }' "$work/delete" | sort -u | while read -r repo digest; do
   code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$reg/v2/$repo/manifests/$digest")"
   [[ "$code" == 202 ]] || die "registry-gc: DELETE $repo@$digest returned $code"
 done
-ok "registry-gc: $n tags deleted"
+while read -r repo digest; do
+  code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$reg/v2/$repo/manifests/$digest")"
+  # 404: already gone, with the index it belonged to.
+  [[ "$code" == 202 || "$code" == 404 ]] || die "registry-gc: DELETE $repo@$digest returned $code"
+done < "$work/untagged"
+ok "registry-gc: $n tags and $u untagged manifests deleted"
 
 # Garbage collection must not run while something pushes, so the registry is
 # stopped and the collector runs in a throwaway container on the same volume.
