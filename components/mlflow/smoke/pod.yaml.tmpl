@@ -1,0 +1,58 @@
+# verify.sh --smoke renders this with KFP_NAMESPACE, MLFLOW_IMAGE and TAG and
+# deletes it, and the ConfigMap holding client.py, on exit.
+#
+# Spec P3-4 check (d): a pod in the KFP namespace, as a step would be, logs a
+# run, an artifact, a dataset and a model version through the Service name,
+# and reads them back. It sets nothing but the tracking URI, as a step would:
+# in the cluster the artifact downloads take MLflow's presigned S3 URLs, which
+# a pod can reach (see the README).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-mlflow-client
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 300
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: client
+    image: ${MLFLOW_IMAGE}
+    imagePullPolicy: Always
+    command: [python, /smoke/client.py, both, "${TAG}-pod"]
+    env:
+    - name: MLFLOW_TRACKING_URI
+      value: http://mlflow.mlflow.svc.cluster.local:5000
+    - name: HOME
+      value: /tmp
+    - name: GIT_PYTHON_REFRESH
+      value: quiet
+    resources:
+      requests: {cpu: 50m, memory: 256Mi}
+      limits: {memory: 1Gi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+    volumeMounts:
+    - name: client
+      mountPath: /smoke
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+  volumes:
+  - name: client
+    configMap:
+      name: hl-smoke-mlflow-client
+  - name: tmp
+    emptyDir: {}

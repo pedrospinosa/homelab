@@ -36,6 +36,9 @@ CASES=(
   "spark-webhook|spark-operator|webhook Available|kc -n spark-operator scale deploy spark-operator-webhook --replicas=0"
   "redis-down|redis|Deployment redis Available|kc -n redis scale deploy redis --replicas=0"
   "redis-policy|redis|NetworkPolicy redis admits only namespace $ns|kc -n redis delete networkpolicy redis"
+  "mlflow-down|mlflow|Deployment mlflow Available|kc -n mlflow scale deploy mlflow --replicas=0"
+  "mlflow-secret|mlflow|Secret mlflow-s3 holds KFP's S3 credentials|kc -n mlflow delete secret mlflow-s3"
+  "mlflow-nodeport|mlflow|NodePort mlflow-nodeport is 30888|kc -n mlflow delete svc mlflow-nodeport"
 )
 
 only="${1:-}"

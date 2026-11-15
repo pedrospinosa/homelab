@@ -1,0 +1,197 @@
+# Rendered by components/mlflow/render.sh from extra/mlflow.yaml.tmpl @ mlflow:3.17.2-boto3-1.43.127. Do not edit.
+# A template: render.sh fills in MLFLOW_IMAGE and KFP_NAMESPACE.
+#
+# MLflow's tracking server, model registry and artifact proxy for the demo
+# (spec P3-4). Steps reach it at http://mlflow.mlflow.svc.cluster.local:5000,
+# the host at http://homelab:8888 (NodePort 30888). Runs and the registry
+# live in SQLite on a PVC; artifacts go through the server to
+# s3://mlpipeline/mlflow on KFP's seaweedfs, so only this pod holds S3
+# credentials (the mlflow-s3 Secret, which install.sh copies from KFP's).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlflow-db
+  namespace: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  replicas: 1
+  # One SQLite file on a node-local volume: the old pod lets go before the
+  # new one opens it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlflow
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlflow
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: mlflow
+        image: localhost:5001/mlflow:3.17.2-boto3-1.43.127
+        # A Dockerfile change rebuilds under the same tag (images/mlflow).
+        imagePullPolicy: Always
+        # --allowed-hosts replaces MLflow's default list (localhost and
+        # private IPs) instead of adding to it, so every name a client uses is
+        # here: the Service's three forms, the host's names at any port (8888
+        # live, 18888 test), and localhost for the probes and kubectl exec.
+        # Any other Host header gets 403 (DNS-rebinding protection).
+        command:
+        - mlflow
+        - server
+        - --host=0.0.0.0
+        - --port=5000
+        - --workers=2
+        - --backend-store-uri=sqlite:////mlflow/mlflow.db
+        - --serve-artifacts
+        - --artifacts-destination=s3://mlpipeline/mlflow
+        - --allowed-hosts=mlflow.mlflow.svc.cluster.local:5000,mlflow.mlflow.svc:5000,mlflow.mlflow:5000,homelab:*,homelab.local:*,localhost:*,127.0.0.1:*
+        env:
+        # MLflow 3's job runner (GenAI scorers and evaluations, trace
+        # archival, periodic tasks) starts eight more Python processes, about
+        # 1.5 GB at idle, for features the platform does not use. Off.
+        - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+          value: "false"
+        - name: MLFLOW_S3_ENDPOINT_URL
+          value: http://seaweedfs.kubeflow.svc.cluster.local:8333
+        # seaweedfs serves buckets by path; boto3's "auto" would put the
+        # bucket in the host name.
+        - name: MLFLOW_BOTO_CLIENT_ADDRESSING_STYLE
+          value: path
+        - name: AWS_DEFAULT_REGION
+          value: us-east-1
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: mlflow-s3
+              key: AWS_ACCESS_KEY_ID
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: mlflow-s3
+              key: AWS_SECRET_ACCESS_KEY
+        ports:
+        - name: http
+          containerPort: 5000
+        # The kubelet would send the pod's IP as Host, which the allow-list
+        # refuses; the probes name localhost.
+        startupProbe:
+          httpGet:
+            path: /health
+            port: http
+            httpHeaders:
+            - name: Host
+              value: localhost:5000
+          periodSeconds: 5
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+            httpHeaders:
+            - name: Host
+              value: localhost:5000
+          periodSeconds: 10
+          timeoutSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+            httpHeaders:
+            - name: Host
+              value: localhost:5000
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 6
+        resources:
+          # About 580 MB at idle with two workers; the limit leaves room for
+          # uploads passing through and for `mlflow gc` run beside it.
+          requests:
+            cpu: 100m
+            memory: 640Mi
+          limits:
+            memory: 2Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: db
+          mountPath: /mlflow
+        # Uploads pass through /tmp on their way to S3, and the workers'
+        # scratch space lives there; the root filesystem is read-only.
+        - name: tmp
+          mountPath: /tmp
+        - name: home
+          mountPath: /home/mlflow
+      volumes:
+      - name: db
+        persistentVolumeClaim:
+          claimName: mlflow-db
+      - name: tmp
+        emptyDir:
+          sizeLimit: 2Gi
+      - name: home
+        emptyDir:
+          sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mlflow
+  ports:
+  - name: http
+    port: 5000
+    targetPort: http
+---
+# The host's door (kind maps host port 8888, 18888 on test, to it): the
+# browser and the lineage check. Pods use the ClusterIP Service above.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow-nodeport
+  namespace: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: mlflow
+  ports:
+  - name: http
+    port: 5000
+    targetPort: http
+    nodePort: 30888
