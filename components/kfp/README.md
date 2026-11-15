@@ -66,7 +66,8 @@ predates the rename to dagship and is kept for the clients that use it.
   thousand lines a minute. On the live cluster this was found in P3-5, after
   71 days. Restarting the Deployment clears it for another three days;
   `DEBUG_FILES_SIZE` cannot be raised instead, since 2.16.0 compares it as a
-  string and would fail on every event. The fix is `KFP_VERSION` 2.16.1. The
+  string and would fail on every event. Fixed by moving `KFP_VERSION` to
+  2.16.1 on 2026-11-15 (see Why this version). The
   writer only serves KFP v1 pipelines (it skips v2 pods, which is all dagship
   makes), so nothing is lost while it spins.
 
