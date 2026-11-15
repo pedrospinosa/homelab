@@ -34,6 +34,8 @@ CASES=(
   "spark-controller|spark-operator|controller Available|kc -n spark-operator scale deploy spark-operator-controller --replicas=0"
   "spark-driver-sa|spark-operator|ServiceAccount spark-driver in $ns|kc -n $ns delete sa spark-driver"
   "spark-webhook|spark-operator|webhook Available|kc -n spark-operator scale deploy spark-operator-webhook --replicas=0"
+  "redis-down|redis|Deployment redis Available|kc -n redis scale deploy redis --replicas=0"
+  "redis-policy|redis|NetworkPolicy redis admits only namespace $ns|kc -n redis delete networkpolicy redis"
 )
 
 only="${1:-}"

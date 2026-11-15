@@ -1,0 +1,99 @@
+# verify.sh --smoke renders these with KFP_NAMESPACE, REDIS_IMAGE and RUN, and
+# deletes them on exit. Both run the Redis image for its redis-cli.
+#
+# hl-smoke-redis-client, in the KFP namespace like a Feast step: SET, GET and
+# DEL one key through the Service. It succeeds only if all three answer as
+# they should.
+#
+# hl-smoke-redis-outsider, in `default`: the NetworkPolicy must stop it. It
+# first resolves the Service, so a refusal cannot be a DNS failure, and it
+# succeeds only if the connection times out: kindnet drops what a policy
+# refuses, while a Redis that is down or has no endpoint answers at once.
+# busybox's timeout exits 143 (TERM); GNU's would exit 124.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-redis-client
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 180
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: client
+    image: ${REDIS_IMAGE}
+    imagePullPolicy: IfNotPresent
+    env:
+    - name: RUN
+      value: "${RUN}"
+    command: [sh, -c]
+    args:
+    - |
+      set -u
+      cli() { redis-cli -h redis.redis.svc.cluster.local -p 6379 "$@"; }
+      k="hl-smoke:$RUN" v="value-$RUN"
+      set_=$(cli SET "$k" "$v" EX 300); get=$(cli GET "$k"); del=$(cli DEL "$k")
+      if [ "$set_" = OK ] && [ "$get" = "$v" ] && [ "$del" = 1 ]; then
+        echo "HL-SMOKE OK: SET, GET and DEL of $k through redis.redis:6379"
+      else
+        echo "HL-SMOKE FAILED: SET=$set_ GET=$get DEL=$del"; exit 1
+      fi
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {memory: 64Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-redis-outsider
+  namespace: default
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 180
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: outsider
+    image: ${REDIS_IMAGE}
+    imagePullPolicy: IfNotPresent
+    command: [sh, -c]
+    args:
+    - |
+      svc=redis.redis.svc.cluster.local
+      nslookup "$svc" >/dev/null 2>&1 || { echo "HL-SMOKE FAILED: $svc does not resolve"; exit 1; }
+      timeout 5 redis-cli -h "$svc" -p 6379 PING; rc=$?
+      case "$rc" in
+        124|143) echo "HL-SMOKE REFUSED: no answer from $svc in 5s from namespace default" ;;
+        0) echo "HL-SMOKE FAILED: reached $svc from namespace default"; exit 1 ;;
+        *) echo "HL-SMOKE FAILED: redis-cli exited $rc at once, so not dropped by a policy"; exit 1 ;;
+      esac
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {memory: 64Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]

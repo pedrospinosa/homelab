@@ -1,0 +1,5 @@
+# Rendered by components/redis/render.sh from the redis namespace @ redis:8.10.3-alpine. Do not edit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: redis

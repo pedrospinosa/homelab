@@ -4,3 +4,4 @@
 kfp
 trainer
 spark-operator
+redis
