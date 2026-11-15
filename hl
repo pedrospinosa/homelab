@@ -110,13 +110,24 @@ case "$verb" in
     # its install.sh creates (drift.sh). Exit: 0 no drift, 1 drift, 2 error.
     hl_load_profile
     rc=0
+    diff_err="$(mktemp)"
+    trap 'rm -f "$diff_err"' EXIT
     while read -r c; do
       for f in "$HL_ROOT"/components/"$c"/manifests/*.yaml; do
         set +e
         KUBECTL_EXTERNAL_DIFF="$HL_ROOT/lib/diff-normalized" \
-          kc diff --server-side --force-conflicts --field-manager="$HL_FIELD_MANAGER" -f "$f"
+          kc diff --server-side --force-conflicts --field-manager="$HL_FIELD_MANAGER" -f "$f" 2>"$diff_err"
         r=$?
         set -e
+        # A namespace that does not exist yet stops a server-side dry run, but
+        # it is not trouble: `up` would create the namespace and everything in
+        # it, which is drift. Anything else on stderr is a real error.
+        if (( r > 1 )) && grep -q 'namespaces ".*" not found' "$diff_err" && ! grep -v 'namespaces ".*" not found' "$diff_err" | grep -q .; then
+          r=1
+          info "$c: ${f##*/}: its namespace does not exist yet; everything in it is new"
+        elif (( r > 1 )); then
+          cat "$diff_err" >&2
+        fi
         case "$r" in
           0) ok "$c: ${f##*/} no drift" ;;
           1) err "$c: ${f##*/} drift"; (( rc < 1 )) && rc=1 ;;
