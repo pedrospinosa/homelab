@@ -16,12 +16,12 @@ COPY jars/ /opt/spark/jars/
 # The base image's Python (Ubuntu's 3.10) and pip. dagship's s3 extra is
 # boto3, for a step's Artifact Address; columnar is pyarrow, for parquet.
 # Their dependencies are resolved by pip at build time, as in dagship-runner.
+# The wheels are bind-mounted, so they leave no layer behind.
 ARG DAGSHIP_WHEEL
 ARG MLFLOW_SKINNY_WHEEL
-COPY wheels/ /tmp/wheels/
-RUN pip3 install --no-cache-dir \
-      "/tmp/wheels/${DAGSHIP_WHEEL}[s3,columnar]" "/tmp/wheels/${MLFLOW_SKINNY_WHEEL}" \
- && rm -rf /tmp/wheels
+RUN --mount=type=bind,source=wheels,target=/tmp/wheels \
+    pip3 install --no-cache-dir \
+      "/tmp/wheels/${DAGSHIP_WHEEL}[s3,columnar]" "/tmp/wheels/${MLFLOW_SKINNY_WHEEL}"
 
 # The job verify.sh --smoke submits: the image tests itself, with nothing
 # mounted into the driver.

@@ -37,6 +37,9 @@ patches:
     - op: test
       path: /spec/template/spec/containers/0/name
       value: seaweedfs
+    - op: test
+      path: /spec/template/spec/containers/0/image
+      value: ${SEAWEEDFS_REPLACED_IMAGE}
     - op: replace
       path: /spec/template/spec/containers/0/image
       value: ${SEAWEEDFS_IMAGE}

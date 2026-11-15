@@ -1,6 +1,7 @@
 # images/spark
 
-`localhost:5001/spark:<Spark version>`: the image the platform's Spark jobs
+`localhost:5001/spark:<Spark>-dagship<version>-mlflow<version>` (today
+`4.0.4-dagship0.1.2-mlflow3.17.2`; `build.sh --print-image` prints it): the image the platform's Spark jobs
 run on (spec P3-2). It is `SPARK_IMAGE` (`apache/spark` 4.0.4 when written,
 the Spark the operator's controller submits with) plus:
 
@@ -39,7 +40,12 @@ writes them as parquet to `s3a://mlpipeline/hl-smoke/<run>/`, and reads that
 back. It passes when every row survives, microseconds included, and the
 parquet footer stores the timestamps as microseconds. With Spark's default
 (INT96) the footer reads as nanoseconds and the job fails; that was tried.
-Both prefixes are deleted at the end, pass or fail.
+
+Both prefixes are deleted at the end, pass or fail. A job killed before
+then (verify gave up, or was interrupted) cannot clean up, so each job first
+deletes every `raw/hl-smoke-*` and all of `hl-smoke/`. The job's name is
+fixed, so two `verify --smoke` runs on one cluster at once would delete each
+other's job; run one at a time.
 
 What a job needs to reach the platform's S3 (seaweedfs, KFP's store):
 
@@ -48,20 +54,34 @@ sparkConf:
   spark.hadoop.fs.s3a.endpoint: http://seaweedfs.kubeflow:8333
   spark.hadoop.fs.s3a.endpoint.region: us-east-1
   spark.hadoop.fs.s3a.path.style.access: "true"
+  spark.hadoop.fs.s3a.connection.ssl.enabled: "false"
   spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
   spark.sql.parquet.outputTimestampType: TIMESTAMP_MICROS
+  spark.sql.session.timeZone: UTC
 ```
 
 with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from KFP's
 `mlpipeline-minio-artifact` Secret on the driver and the executors.
 
-## The tag does not change with every input
+## The tag
 
-The tag is the Spark version (C9: a version from `versions.env`), so a
-rebuild for a new dagship or MLflow pin keeps it, and a node that already
-has the old image keeps running it under `IfNotPresent`. Pull it with
-`imagePullPolicy: Always`, as the smoke job does, or by digest.
-`registry-gc` keeps the tag because it is `SPARK_IMAGE`'s.
+Every part of the tag is a version from `versions.env` (C9), and together
+they name what a job depends on: a new dagship or MLflow is a new tag, so a
+node never keeps running an old image under the same name, and
+`registry-gc`, which keeps the tag each `images/*/build.sh --print-image`
+prints today, can delete the old one. The jar versions follow the Spark
+version, so they need no place in it. A change to the Dockerfile alone
+rebuilds under the same tag (the source-hash label differs); the smoke job
+pulls with `imagePullPolicy: Always` for that reason. The build context's
+files all get one mtime, so re-downloading a jar does not make a new
+530 MB layer.
+
+## Python dependencies are not hashed
+
+The two wheels are checked against `versions.env`; what pip resolves for
+them (boto3, pyarrow, MLflow's dependencies) is not, as in `dagship-runner`.
+Neither project publishes a lock to pin them with. Section 12 of the spec
+records this exception to C2.
 
 ## What has gone wrong before
 

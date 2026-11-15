@@ -28,8 +28,10 @@ source_hash="$(
   { cat "$here/Dockerfile"
     printf '%s\n' "$DAGSHIP_WHEEL_SHA256" "$PYTHON_BASE_IMAGE" "$UV_VERSION"; } | sha256sum | cut -d' ' -f1
 )"
-# verify.sh compares the pushed image's label with this.
+# verify.sh compares the pushed image's label with this; registry-gc keeps
+# the image this would push.
 [[ "${1:-}" == --print-hash ]] && { printf '%s\n' "$source_hash"; exit 0; }
+[[ "${1:-}" == --print-image ]] && { printf '%s\n' "$image"; exit 0; }
 
 current="$(docker buildx imagetools inspect "$image" --format "{{ index .Image.Config.Labels \"$label\" }}" 2>/dev/null || true)"
 if [[ "$current" == "$source_hash" ]]; then

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# build.sh — build and push localhost:5001/spark:<the Spark version of
-# SPARK_IMAGE> (spec C9, C10, P3-2).
+# build.sh — build and push localhost:5001/spark:<Spark>-dagship<v>-mlflow<v>
+# (spec C9, C10, P3-2), every part a version from versions.env.
 #
 # Every download (the two s3a jars from Maven Central, the dagship and
 # mlflow-skinny wheels from PyPI) must match its SHA-256 in versions.env
@@ -14,7 +14,11 @@
 #
 #   build.sh                  build and push, unless current
 #   build.sh --print-hash     the source hash only (verify.sh compares it)
-#   build.sh --print-image    the image reference only
+#   build.sh --print-image    the image reference only (registry-gc keeps it)
+#
+# The tag names the pins a job depends on, so a new dagship or MLflow is a new
+# tag: a node never runs a stale image under the same name, and registry-gc
+# can delete the old one. The label hash still catches a Dockerfile change.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -24,7 +28,7 @@ hl_require docker curl jq
 
 here="$HL_ROOT/images/spark"
 spark_version="${SPARK_IMAGE%@*}"; spark_version="${spark_version##*:}"
-image="localhost:${REGISTRY_PORT}/spark:${spark_version}"
+image="localhost:${REGISTRY_PORT}/spark:${spark_version}-dagship${DAGSHIP_VERSION}-mlflow${MLFLOW_SKINNY_VERSION}"
 label="org.dagship.homelab.source-hash"
 dagship_wheel="dagship-${DAGSHIP_VERSION}-py3-none-any.whl"
 mlflow_wheel="mlflow_skinny-${MLFLOW_SKINNY_VERSION}-py3-none-any.whl"
@@ -32,8 +36,9 @@ maven="https://repo1.maven.org/maven2"
 
 source_hash="$(
   { cat "$here/Dockerfile" "$here/smoke/s3a_parquet.py"
-    printf '%s\n' "$SPARK_IMAGE" "$HADOOP_AWS_JAR_SHA256" "$AWS_SDK_BUNDLE_JAR_SHA256" \
-      "$DAGSHIP_WHEEL_SHA256" "$MLFLOW_SKINNY_WHEEL_SHA256"; } | sha256sum | cut -d' ' -f1
+    printf '%s\n' "$SPARK_IMAGE" "$HADOOP_AWS_VERSION" "$HADOOP_AWS_JAR_SHA256" \
+      "$AWS_SDK_BUNDLE_VERSION" "$AWS_SDK_BUNDLE_JAR_SHA256" "$DAGSHIP_VERSION" "$DAGSHIP_WHEEL_SHA256" \
+      "$MLFLOW_SKINNY_VERSION" "$MLFLOW_SKINNY_WHEEL_SHA256"; } | sha256sum | cut -d' ' -f1
 )"
 case "${1:-}" in
   --print-hash)  printf '%s\n' "$source_hash"; exit 0 ;;
@@ -74,6 +79,11 @@ hl_fetch "$url" "$DAGSHIP_WHEEL_SHA256" "$ctx/wheels/$dagship_wheel"
 url="$(pypi_url mlflow-skinny "$MLFLOW_SKINNY_VERSION" "$mlflow_wheel")"
 [[ -n "$url" ]] || die "spark: no $mlflow_wheel on PyPI"
 hl_fetch "$url" "$MLFLOW_SKINNY_WHEEL_SHA256" "$ctx/wheels/$mlflow_wheel"
+
+# One mtime for everything in the context, so a re-downloaded jar gives the
+# same layer instead of another 530 MB one. (Through the hard links this also
+# sets the cached copies' mtime, which nothing reads.)
+find "$ctx" -exec touch -h -d @0 {} +
 
 info "spark: building $image (linux/amd64)"
 docker buildx build --platform linux/amd64 \

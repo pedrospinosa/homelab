@@ -100,12 +100,32 @@ rename into `_temporary/0/` returns false; deleting such a tree also gets
 
 The overlay replaces the image with `SEAWEEDFS_IMAGE`, the one KFP 2.18.0
 pins (`ghcr.io/chrislusf/seaweedfs:4.51@sha256:f7a4…`), and takes 2.18's
-larger requests with it (64m CPU, 256Mi). 2.18's seaweedfs Deployment
-differs from 2.16's in nothing else: the same args and the same postStart
-that creates the S3 identity from `mlpipeline-minio-artifact`. Upgrading in
-place keeps the data: on the test cluster every object read back with the
-same SHA-256 afterwards. Drop the overlay when `KFP_VERSION` reaches a
-release that ships 4.51 or later.
+larger requests with it (64m CPU, 256Mi). That is all of the difference: a
+`diff -u` of `third-party/seaweedfs/base/seaweedfs/` at tags 2.16.0 and 2.18.0
+shows only the image and the requests in the Deployment (the same args, and
+the same postStart that creates the S3 identity from
+`mlpipeline-minio-artifact`), plus a NetworkPolicy rule for the multi-user
+profile controller that standalone has no use for. The patch first tests that
+upstream's image is `SEAWEEDFS_REPLACED_IMAGE`, so when a KFP bump brings a
+different seaweedfs, render fails and someone decides: drop the overlay if
+upstream is at 4.51 or later, or update the expected image.
+
+**Upgrading a store in place.** It keeps the data: on the test cluster every
+object read back with the same SHA-256 afterwards. But the Deployment is
+`Recreate`, so the store is down from the moment the old pod stops until the
+new one is ready, and longer if the node first has to pull 4.51 over the
+Wi-Fi. On the live cluster:
+
+1. Wait until no pipeline run is active; one that is gets S3 errors.
+2. Back up the data directory (185 MB on 2026-11-15):
+   `kubectl -n kubeflow exec deploy/seaweedfs -- tar -C /data -czf - . > seaweedfs-data.tgz`
+3. Pull the image onto each node first, so the gap is only the restart:
+   `docker exec <node> crictl pull <SEAWEEDFS_IMAGE>`.
+4. `./hl -p homelab up`, then compare a listing of every object (key, size,
+   SHA-256) with one taken before.
+
+There is no tested way back: a `git revert` would run 4.00 on a data
+directory 4.51 has written. To go back, restore the backup into a 4.00 pod.
 
 ### The artifact PVC
 

@@ -5,9 +5,9 @@
 # failed.
 #
 #   verify.sh           the image alone: runs it locally with no network and
-#                       nothing mounted. Its Python packages, and that the
-#                       s3a classes load in a local Spark, which also proves
-#                       hadoop-aws matches the Hadoop the image ships.
+#                       nothing mounted. Its Python packages, that hadoop-aws
+#                       is the version of the Hadoop the image ships, and that
+#                       the s3a classes load in a local Spark.
 #   verify.sh --smoke   also, on the profile's cluster, the job a KFP step
 #                       would run, submitted AS pipeline-runner: CSV written
 #                       to and read from s3a://mlpipeline/raw/, parquet
@@ -94,7 +94,8 @@ if (( smoke )); then
     trap cleanup EXIT
     cleanup
     kc -n "$ns" wait --for=delete "sparkapplication/$name" --timeout=60s >/dev/null 2>&1 || true
-    IMAGE="$image" SPARK_VERSION="${image##*:}" RUN="$(date -u +%Y%m%d%H%M%S)-$RANDOM"
+    SPARK_VERSION="${SPARK_IMAGE%@*}"; SPARK_VERSION="${SPARK_VERSION##*:}"
+    IMAGE="$image" RUN="$(date -u +%Y%m%d%H%M%S)-$RANDOM"
     export IMAGE SPARK_VERSION RUN
     submit() {
       # shellcheck disable=SC2016   # the literal variable names envsubst replaces
@@ -127,7 +128,7 @@ if (( smoke )); then
       if (( HL_LAST_OK )); then
         printf '      %s\n' "$(driver_log 2>/dev/null | grep '^HL-SMOKE OK:')"
       else
-        driver_log 2>/dev/null | grep -E 'Error|Exception|HL-SMOKE' | head -5 | sed 's/^/      /'
+        { driver_log 2>/dev/null | grep -E 'Error|Exception|HL-SMOKE' | head -5 | sed 's/^/      /'; } || true
       fi
       hl_check "smoke: pipeline-runner deletes it" delete_as_step
     fi
