@@ -65,6 +65,8 @@ jobs:
           else
             echo "::warning::DAGSHIP_READ_TOKEN is not set: components/trainer was not rendered, so T1 does not cover it."
             components/kfp/render.sh
+            components/spark-operator/render.sh
+            components/redis/render.sh
             tests/e2e/render.sh
           fi
       - name: committed == rendered

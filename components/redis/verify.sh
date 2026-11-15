@@ -9,7 +9,7 @@
 #   verify.sh --smoke   also two pods (smoke/pods.yaml.tmpl), labelled
 #                       homelab.dagship.io/smoke=true and deleted on exit: one
 #                       in the KFP namespace SETs, GETs and DELs a key through
-#                       the Service, and one in `default` must be refused
+#                       the Service, and then one in `default` must time out
 #                       (C7: the NetworkPolicy is the only access control).
 
 set -euo pipefail
@@ -28,8 +28,13 @@ endpoint_ready() {
 }
 cli() { kc -n redis exec deploy/redis -c redis -- redis-cli "$@"; }
 pong() { [[ "$(cli PING)" == PONG ]]; }
-# CONFIG GET answers the name, then the value, one per line.
-config_is() { local out; out="$(cli CONFIG GET "$1")"; [[ "$(sed -n 2p <<<"$out")" == "$2" ]]; }
+# CONFIG GET answers the name, then the value, one per line. A failed exec
+# fails the check: an empty answer must not pass for `save ""`.
+config_is() {
+  local out
+  out="$(cli CONFIG GET "$1")" || return 1
+  [[ "$(sed -n 1p <<<"$out")" == "$1" && "$(sed -n 2p <<<"$out")" == "$2" ]]
+}
 policy_admits_only_kfp() {
   local from
   from="$(kc -n redis get networkpolicy redis -o json | python3 -I -c '
@@ -41,14 +46,20 @@ print(json.dumps(p["ingress"], sort_keys=True))')"
   [[ "$from" == "[{\"from\": [{\"namespaceSelector\": {\"matchLabels\": {\"kubernetes.io/metadata.name\": \"$KFP_NAMESPACE\"}}}], \"ports\": [{\"port\": 6379, \"protocol\": \"TCP\"}]}]" ]]
 }
 
+# Policies add up, so the one above proves nothing if another admits more.
+only_policy() { [[ "$(kc -n redis get networkpolicy -o name)" == networkpolicy.networking.k8s.io/redis ]]; }
+
 hl_check "Deployment redis Available" available
 hl_check "it runs REDIS_IMAGE ($REDIS_IMAGE)" pinned_image
 hl_check "Service redis has a ready endpoint" endpoint_ready
 hl_check "Redis answers PING" pong
 hl_check "no RDB snapshots (save is empty)" config_is save ""
 hl_check "no append-only file (appendonly no)" config_is appendonly no
+hl_check "maxmemory 256mb, under the container's limit" config_is maxmemory 268435456
 hl_check "a full store refuses writes (maxmemory-policy noeviction)" config_is maxmemory-policy noeviction
+hl_check "protected-mode off, so the NetworkPolicy decides who connects" config_is protected-mode no
 hl_check "NetworkPolicy redis admits only namespace $KFP_NAMESPACE, on 6379" policy_admits_only_kfp
+hl_check "it is the only NetworkPolicy in namespace redis" only_policy
 
 if (( smoke )); then
   pods=(hl-smoke-redis-client:"$KFP_NAMESPACE" hl-smoke-redis-outsider:default)
@@ -85,8 +96,12 @@ if (( smoke )); then
   if (( HL_LAST_OK )); then
     hl_check "smoke: a pod in $KFP_NAMESPACE SETs, GETs and DELs a key through redis.redis:6379" client
     report "$KFP_NAMESPACE" hl-smoke-redis-client
-    hl_check "smoke: a pod in default is refused by the NetworkPolicy (C7)" outsider
-    report default hl-smoke-redis-outsider
+    # Only once the client got through: a refusal means nothing while Redis
+    # is not answering anyone.
+    if (( HL_LAST_OK )); then
+      hl_check "smoke: a pod in default is refused by the NetworkPolicy (C7)" outsider
+      report default hl-smoke-redis-outsider
+    fi
   fi
 fi
 

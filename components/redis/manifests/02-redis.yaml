@@ -1,4 +1,4 @@
-# Rendered by components/redis/render.sh from extra/redis.yaml.tmpl. Do not edit.
+# Rendered by components/redis/render.sh from extra/redis.yaml.tmpl @ redis:8.10.3-alpine. Do not edit.
 # A template: render.sh fills in REDIS_IMAGE and KFP_NAMESPACE.
 #
 # Feast's online store for the demo (spec P3-3): one Redis, no persistence,
@@ -64,11 +64,16 @@ spec:
           exec:
             command: [redis-cli, ping]
           periodSeconds: 5
+          timeoutSeconds: 5
         livenessProbe:
           exec:
             command: [redis-cli, ping]
           initialDelaySeconds: 10
           periodSeconds: 10
+          timeoutSeconds: 5
+          # A restart empties the store until the next materialize, so a
+          # slow box gets a minute before the kubelet gives up on it.
+          failureThreshold: 6
         resources:
           requests:
             cpu: 50m

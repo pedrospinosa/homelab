@@ -7,7 +7,9 @@
 #
 # hl-smoke-redis-outsider, in `default`: the NetworkPolicy must stop it. It
 # first resolves the Service, so a refusal cannot be a DNS failure, and it
-# succeeds only if the connection is refused or times out.
+# succeeds only if the connection times out: kindnet drops what a policy
+# refuses, while a Redis that is down or has no endpoint answers at once.
+# busybox's timeout exits 143 (TERM); GNU's would exit 124.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -81,10 +83,12 @@ spec:
     - |
       svc=redis.redis.svc.cluster.local
       nslookup "$svc" >/dev/null 2>&1 || { echo "HL-SMOKE FAILED: $svc does not resolve"; exit 1; }
-      if timeout 5 redis-cli -h "$svc" -p 6379 PING; then
-        echo "HL-SMOKE FAILED: reached $svc from namespace default"; exit 1
-      fi
-      echo "HL-SMOKE REFUSED: no connection to $svc from namespace default"
+      timeout 5 redis-cli -h "$svc" -p 6379 PING; rc=$?
+      case "$rc" in
+        124|143) echo "HL-SMOKE REFUSED: no answer from $svc in 5s from namespace default" ;;
+        0) echo "HL-SMOKE FAILED: reached $svc from namespace default"; exit 1 ;;
+        *) echo "HL-SMOKE FAILED: redis-cli exited $rc at once, so not dropped by a policy"; exit 1 ;;
+      esac
     resources:
       requests: {cpu: 10m, memory: 16Mi}
       limits: {memory: 64Mi}

@@ -21,7 +21,7 @@ here="$HL_ROOT/components/redis"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-{ hl_rendered_header components/redis/render.sh "the redis namespace"
+{ hl_rendered_header components/redis/render.sh "the redis namespace @ ${REDIS_IMAGE%@*}"
   cat <<'NS'
 apiVersion: v1
 kind: Namespace
@@ -30,7 +30,7 @@ metadata:
 NS
 } > "$tmp/01-namespace.yaml"
 # shellcheck disable=SC2016   # the literal variable names envsubst replaces
-{ hl_rendered_header components/redis/render.sh "extra/redis.yaml.tmpl with ${REDIS_IMAGE%@*}"
+{ hl_rendered_header components/redis/render.sh "extra/redis.yaml.tmpl @ ${REDIS_IMAGE%@*}"
   envsubst '${REDIS_IMAGE} ${KFP_NAMESPACE}' < "$here/extra/redis.yaml.tmpl"; } > "$tmp/02-redis.yaml"
 
 mkdir -p "$here/manifests"

@@ -37,18 +37,21 @@ BSD-licensed fork, would drop in if that ever mattered.
 | `extra/redis.yaml.tmpl` | The Deployment, the Service and the NetworkPolicy. |
 | `manifests/01-namespace.yaml`, `02-redis.yaml` | The exact YAML applied. |
 | `install.sh` | Applies them and waits for the rollout. No Secret: Redis has no password here. |
-| `verify.sh` | Read-only: Available, the pinned image, a ready endpoint, `PING`, the three settings below (asked inside the pod), and the NetworkPolicy's exact rule. `--smoke` adds a `SET`/`GET`/`DEL` round trip from a pod in `kubeflow`, and a pod in `default` that must be refused. |
+| `verify.sh` | Read-only: Available, the pinned image, a ready endpoint, `PING`, every setting below (asked inside the pod), the NetworkPolicy's exact rule, and that no other policy in `redis` admits more. `--smoke` adds a `SET`/`GET`/`DEL` round trip from a pod in `kubeflow`, and a pod in `default` that must be refused. |
 | `uninstall.sh` | Removes it; what is lost is what `materialize` can write again. |
 | `smoke/pods.yaml.tmpl` | The two smoke pods. |
 
 ## Who may connect
 
 Redis has no password, so the NetworkPolicy is the access control: only pods
-in the KFP namespace may open 6379. `verify.sh --smoke` proves both halves,
-and the refusal pod resolves the Service first, so a refusal cannot be a DNS
-failure. kind's CNI (kindnet) enforces NetworkPolicy, as KFP's own seaweedfs
-policy already relies on. The probes run `redis-cli` inside the pod, so the
-policy never fails them.
+in the KFP namespace may open 6379. `verify.sh --smoke` proves both halves:
+the pod in `kubeflow` gets through first, and only then must a pod in
+`default` time out. That pod resolves the Service first, so its failure
+cannot be DNS, and it passes only on a timeout, because kind's CNI (kindnet)
+drops what a policy refuses, while a Redis that is down or has no endpoint
+answers at once. Deleting the policy on the test cluster made that check
+fail, so it is the policy that stops it. The probes run `redis-cli` inside
+the pod, so the policy never fails them.
 
 P4's multi-user Kubeflow runs steps in each user's namespace, not in
 `kubeflow`; the policy will have to name those (by the
