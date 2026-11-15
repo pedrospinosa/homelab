@@ -33,6 +33,7 @@ CASES=(
   "spark-rolebinding|spark-operator|pipeline-runner can create sparkapplications|kc -n $ns delete rolebinding spark-application-submitter"
   "spark-controller|spark-operator|controller Available|kc -n spark-operator scale deploy spark-operator-controller --replicas=0"
   "spark-driver-sa|spark-operator|ServiceAccount spark-driver in $ns|kc -n $ns delete sa spark-driver"
+  "spark-webhook|spark-operator|webhook Available|kc -n spark-operator scale deploy spark-operator-webhook --replicas=0"
 )
 
 only="${1:-}"

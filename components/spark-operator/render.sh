@@ -6,7 +6,7 @@
 #   manifests/02-crds.yaml        SparkApplication and ScheduledSparkApplication
 #   manifests/03-operator.yaml    the chart: controller, webhook, their RBAC, and
 #                                 the spark-driver ServiceAccount in kubeflow
-#   manifests/04-submitter.yaml   extra/pipeline-runner-rbac.yaml: what a KFP
+#   manifests/04-submitter.yaml   extra/pipeline-runner-rbac.yaml.tmpl: what a KFP
 #                                 step may do with SparkApplications
 #
 # The chart is fetched from the release and must match
@@ -17,7 +17,7 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_versions
-hl_require curl tar
+hl_require curl tar envsubst python3-yaml
 hl_tool helm
 
 here="$HL_ROOT/components/spark-operator"
@@ -43,10 +43,11 @@ values=(
 helm template spark-operator "$tmp/spark-operator" --namespace "$ns" --no-hooks --include-crds "${values[@]}" > "$tmp/all.yaml"
 
 # CRDs first (they must be established before anything uses them), then the
-# rest. `helm template` leaves metadata.namespace off most of the chart's
-# objects, since `helm install` fills it in; applied by kubectl they would land
-# in whatever namespace is the default, so every object of a namespaced kind
-# without one gets the operator's.
+# rest. `helm template` leaves metadata.namespace off some of the chart's
+# objects (at the pinned version: the webhook Service and both Deployments), since
+# `helm install` fills it in; applied by kubectl they would land in whatever
+# namespace is the default, so every object of a namespaced kind without one
+# gets the operator's.
 python3 -I - "$tmp/all.yaml" "$tmp" "$ns" <<'PY'
 import sys, yaml
 src, out, ns = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -75,7 +76,9 @@ NS
 } > "$tmp/01-namespace.yaml"
 { hl_rendered_header components/spark-operator/render.sh "$src (CRDs)"; cat "$tmp/crds.yaml"; } > "$tmp/02-crds.yaml"
 { hl_rendered_header components/spark-operator/render.sh "$src"; cat "$tmp/operator.yaml"; } > "$tmp/03-operator.yaml"
-{ hl_rendered_header components/spark-operator/render.sh "extra/pipeline-runner-rbac.yaml"; cat "$here/extra/pipeline-runner-rbac.yaml"; } > "$tmp/04-submitter.yaml"
+# shellcheck disable=SC2016   # the literal variable name envsubst replaces
+{ hl_rendered_header components/spark-operator/render.sh "extra/pipeline-runner-rbac.yaml.tmpl"
+  envsubst '${KFP_NAMESPACE}' < "$here/extra/pipeline-runner-rbac.yaml.tmpl"; } > "$tmp/04-submitter.yaml"
 for f in 01-namespace.yaml 02-crds.yaml 03-operator.yaml 04-submitter.yaml; do
   mv "$tmp/$f" "$here/manifests/$f"
   ok "rendered manifests/$f ($(grep -c '^kind:' "$here/manifests/$f") objects)"

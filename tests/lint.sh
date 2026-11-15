@@ -168,7 +168,7 @@ import sys, yaml
 CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "ClusterRoleBinding",
                   "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
                   "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
-                  "ClusterWorkflowTemplate", "Application"}
+                  "ClusterWorkflowTemplate"}
 bad = []
 for path in open(sys.argv[1]).read().split():
     for d in yaml.safe_load_all(open(path)):
