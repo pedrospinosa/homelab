@@ -14,8 +14,9 @@
 #     cluster on the box (with a profile or not), by any of the names nodes
 #     pull it under (localhost:5001/..., homelab:5001/..., homelab.local:5001/...;
 #     a reference without a tag means :latest), or
-#   - its tag equals a value in versions.env (the runner and e2e images are
-#     tagged with DAGSHIP_VERSION).
+#   - its tag equals a value in versions.env, or the tag of an image reference
+#     there (the runner and e2e images are tagged with DAGSHIP_VERSION, the
+#     Spark image with SPARK_IMAGE's tag).
 # Several tags can point at one manifest, and deleting a manifest removes all
 # of them, so a manifest is deleted only when none of its tags is kept.
 #
@@ -79,7 +80,10 @@ done
 # neither tag nor digest is :latest.
 sed -E "s#^(localhost|${host}|${host}\.local|${REGISTRY_NAME}):(${REGISTRY_PORT}|5000)/##; t; d" "$work/used" \
   | awk '/@/ || /:[^\/]*$/ { print; next } { print $0 ":latest" }' | sort -u > "$work/used-local"
-grep -oE '"[^"]*[0-9][^"]*"' "$HL_ROOT/versions.env" | tr -d '"' | sort -u > "$work/pins"
+# Each pinned value, and the tag of each pinned image reference: images/spark
+# is tagged with the Spark version of SPARK_IMAGE (apache/spark:<tag>@sha256:...).
+grep -oE '"[^"]*[0-9][^"]*"' "$HL_ROOT/versions.env" | tr -d '"' \
+  | awk '{ print } { sub(/@sha256:.*/, "") } /:/ { n = split($0, p, ":"); print p[n] }' | sort -u > "$work/pins"
 
 # --- what is in the registry ------------------------------------------------------
 

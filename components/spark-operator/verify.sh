@@ -65,9 +65,12 @@ if (( smoke )); then
     kc "${as[@]}" -n "$ns" wait "sparkapplication/$name" --for=jsonpath='{.status.applicationState.state}'=COMPLETED --timeout=600s
   }
   driver_log_has_pi() {
-    local pod
+    local pod log
     pod="$(kc "${as[@]}" -n "$ns" get sparkapplication "$name" -o jsonpath='{.status.driverInfo.podName}')"
-    [[ -n "$pod" ]] && kc "${as[@]}" -n "$ns" logs "$pod" | grep -q 'Pi is roughly'
+    [[ -n "$pod" ]] || return 1
+    # Read whole, then searched: grep -q stopping early fails the pipe.
+    log="$(kc "${as[@]}" -n "$ns" logs "$pod")"
+    grep -q 'Pi is roughly' <<<"$log"
   }
   delete_as_step() { kc "${as[@]}" -n "$ns" delete sparkapplication "$name" --wait=true --timeout=120s; }
 

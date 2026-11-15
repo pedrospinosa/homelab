@@ -1,0 +1,53 @@
+# verify.sh --smoke submits this as pipeline-runner, the account a KFP step
+# has. The sparkConf block is what any job on this image needs to reach the
+# platform's S3 (seaweedfs, KFP's artifact store): its in-cluster endpoint,
+# path-style addressing, and KFP's own credentials Secret, read from the
+# environment. Writing parquet timestamps as microseconds is the image's
+# convention for anything Feast or pandas reads later.
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: hl-smoke-spark-s3a
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  type: Python
+  pythonVersion: "3"
+  mode: cluster
+  image: ${IMAGE}
+  imagePullPolicy: Always
+  mainApplicationFile: local:///opt/homelab/smoke/s3a_parquet.py
+  arguments: ["mlpipeline", "${RUN}"]
+  sparkVersion: ${SPARK_VERSION}
+  timeToLiveSeconds: 600
+  restartPolicy:
+    type: Never
+  sparkConf:
+    spark.hadoop.fs.s3a.endpoint: http://seaweedfs.${KFP_NAMESPACE}:8333
+    spark.hadoop.fs.s3a.endpoint.region: us-east-1
+    spark.hadoop.fs.s3a.path.style.access: "true"
+    spark.hadoop.fs.s3a.connection.ssl.enabled: "false"
+    spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+    spark.sql.parquet.outputTimestampType: TIMESTAMP_MICROS
+    spark.sql.session.timeZone: UTC
+  driver:
+    cores: 1
+    memory: 768m
+    serviceAccount: spark-driver
+    labels:
+      homelab.dagship.io/smoke: "true"
+    env: &s3-credentials
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: {name: mlpipeline-minio-artifact, key: accesskey}
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: {name: mlpipeline-minio-artifact, key: secretkey}
+  executor:
+    instances: 1
+    cores: 1
+    memory: 768m
+    labels:
+      homelab.dagship.io/smoke: "true"
+    env: *s3-credentials
