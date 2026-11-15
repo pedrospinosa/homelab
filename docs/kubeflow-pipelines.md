@@ -29,7 +29,7 @@ brings the API server, the UI server, the persistence agent, the
 scheduled-workflow controller, MLMD, the visualization server,
 `cache-server` and `cache-deployer`, the bundled Argo workflow controller
 (v3.7.3, referenced remotely by the KFP manifests), MySQL 8.4, and seaweedfs
-4.00 as the object store.
+as the object store: 4.51 here, overlaid on 2.16.0's 4.00 (see below).
 
 **Why 2.16.0.** axl pins `kfp==2.16.0` and the backend is tagged in
 lockstep with the SDK — `scripts/ci/kfp-env.sh` in axl says exactly that,
@@ -86,6 +86,26 @@ NodePort is SNATed from the node, which no `podSelector` matches, so the S3
 port would answer in-cluster and be silently unreachable from the host. The
 overlay adds an ingress rule admitting any source on 8333 — the same fix
 upstream's own `env/dev-kind` overlay applies. The UI server has no policy.
+
+### seaweedfs 4.51 instead of 2.16.0's 4.00
+
+KFP 2.16.0 ships `chrislusf/seaweedfs:4.00`, and 4.00 breaks Hadoop's S3A
+client, so every Spark write to the store failed (P3-2). Once S3A has
+written a directory marker `dir/` (it does on every `mkdirs`), 4.00 answers
+`HEAD dir`, without the slash, with 200 and `Content-Type:
+httpd/unix-directory`. S3A reads that as a file, so the output committer's
+rename into `_temporary/0/` returns false; deleting such a tree also gets
+500s. The same S3A probe against a local seaweedfs 4.00 fails and against
+4.51 passes, so it is the server, not Spark or its jars.
+
+The overlay replaces the image with `SEAWEEDFS_IMAGE`, the one KFP 2.18.0
+pins (`ghcr.io/chrislusf/seaweedfs:4.51@sha256:f7a4…`), and takes 2.18's
+larger requests with it (64m CPU, 256Mi). 2.18's seaweedfs Deployment
+differs from 2.16's in nothing else: the same args and the same postStart
+that creates the S3 identity from `mlpipeline-minio-artifact`. Upgrading in
+place keeps the data: on the test cluster every object read back with the
+same SHA-256 afterwards. Drop the overlay when `KFP_VERSION` reaches a
+release that ships 4.51 or later.
 
 ### The artifact PVC
 
