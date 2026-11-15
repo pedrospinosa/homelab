@@ -288,6 +288,34 @@ hl_tool() {
   ok "$name installed"
 }
 
+# hl_fetch URL SHA256 OUT: put the file at URL in OUT, refusing it unless its
+# SHA-256 is SHA256 (C2). Kept in a cache by checksum, so an image rebuild does
+# not download half a gigabyte again; a cached file is checked again on every
+# use. OUT is a hard link into the cache when the two share a file system;
+# cached files are read-only, so a write through the link fails instead of
+# changing the cache. An interrupted download is resumed by the next call
+# (C11), and a part that does not check out is discarded.
+HL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/homelab"
+hl_fetch() {
+  local url="$1" sha="$2" out="$3" cached part
+  cached="$HL_CACHE_DIR/downloads/$sha"
+  part="$cached.part"
+  mkdir -p "$HL_CACHE_DIR/downloads"
+  if ! { [[ -f "$cached" ]] && echo "$sha  $cached" | sha256sum -c --quiet - >/dev/null 2>&1; }; then
+    rm -f "$cached"
+    if ! curl -fsSL --retry 3 -C - -o "$part" "$url"; then
+      # A part the server cannot resume from is useless; the next call starts over.
+      rm -f "$part"; die "download failed: $url"
+    fi
+    if ! echo "$sha  $part" | sha256sum -c --quiet - >/dev/null 2>&1; then
+      rm -f "$part"; die "checksum mismatch for $url; refused"
+    fi
+    chmod 444 "$part"
+    mv "$part" "$cached"
+  fi
+  ln -f "$cached" "$out" 2>/dev/null || cp "$cached" "$out"
+}
+
 # --- rendered files ----------------------------------------------------------
 
 # The first line of every rendered file (component contract: render.sh).

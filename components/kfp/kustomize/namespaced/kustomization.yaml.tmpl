@@ -3,9 +3,10 @@
 # The upstream base is `env/platform-agnostic`: API server, UI server,
 # persistence agent, scheduled-workflow controller, MLMD, cache-server and
 # cache-deployer, the bundled Argo workflow controller, MySQL and seaweedfs.
-# A template: components/kfp/render.sh fills in KFP_VERSION from versions.env
-# for both kustomizations, renders them, and commits the output in
-# manifests/ (D2), so a version bump is a reviewable diff.
+# A template: components/kfp/render.sh fills in KFP_VERSION (and
+# SEAWEEDFS_IMAGE) from versions.env for both kustomizations, renders them,
+# and commits the output in manifests/ (D2), so a version bump is a
+# reviewable diff.
 #
 # Nothing upstream is removed. In particular cache-server and cache-deployer
 # stay: cached-rerun behaviour is an assertion in dagship's test suite.
@@ -26,6 +27,27 @@ resources:
 - object-store.yaml
 
 patches:
+# seaweedfs at SEAWEEDFS_IMAGE, the image KFP 2.18.0 ships, with 2.18's requests: 2.16's
+# bundled one makes S3A (Spark) see directories as files. See versions.env
+# and docs/kubeflow-pipelines.md.
+- target:
+    kind: Deployment
+    name: seaweedfs
+  patch: |-
+    - op: test
+      path: /spec/template/spec/containers/0/name
+      value: seaweedfs
+    - op: test
+      path: /spec/template/spec/containers/0/image
+      value: ${SEAWEEDFS_REPLACED_IMAGE}
+    - op: replace
+      path: /spec/template/spec/containers/0/image
+      value: ${SEAWEEDFS_IMAGE}
+    - op: replace
+      path: /spec/template/spec/containers/0/resources/requests
+      value:
+        cpu: 64m
+        memory: 256Mi
 # Nominal size for the artifact store. Advisory only: kind's local-path
 # provisioner does not enforce it, and everything lands in Docker's data root
 # on the host. Large so the claim never becomes the thing that fills up first

@@ -2,8 +2,8 @@
 #
 # render.sh — regenerate components/kfp/manifests/ from KFP_VERSION.
 #
-# Renders the two kustomizations in kustomize/, with KFP_VERSION filled in
-# from versions.env, into the exact YAML install.sh applies (D2):
+# Renders the two kustomizations in kustomize/, with KFP_VERSION and the
+# seaweedfs images filled in from versions.env, into the exact YAML install.sh applies (D2):
 #
 #   manifests/01-cluster-scoped.yaml   namespace, CRDs, ClusterRoles
 #   manifests/02-kfp.yaml              everything namespaced, with our overlays
@@ -21,12 +21,17 @@ hl_tool kubectl
 here="$HL_ROOT/components/kfp"
 src="https://github.com/kubeflow/pipelines/manifests/kustomize @ ${KFP_VERSION}"
 
+# envsubst turns an unset name into nothing, which would render `image:` empty.
+for v in KFP_VERSION SEAWEEDFS_IMAGE SEAWEEDFS_REPLACED_IMAGE; do
+  [[ -n "${!v:-}" ]] || die "kfp render: $v is not set in versions.env"
+done
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cp -r "$here/kustomize/." "$tmp/"
 for t in "$tmp"/*/kustomization.yaml.tmpl; do
-  # shellcheck disable=SC2016   # the literal variable name envsubst replaces
-  envsubst '${KFP_VERSION}' < "$t" > "${t%.tmpl}"
+  # shellcheck disable=SC2016   # the literal variable names envsubst replaces
+  envsubst '${KFP_VERSION} ${SEAWEEDFS_IMAGE} ${SEAWEEDFS_REPLACED_IMAGE}' < "$t" > "${t%.tmpl}"
   rm "$t"
 done
 

@@ -15,7 +15,10 @@
 #     pull it under (localhost:5001/..., homelab:5001/..., homelab.local:5001/...;
 #     a reference without a tag means :latest), or
 #   - its tag equals a value in versions.env (the runner and e2e images are
-#     tagged with DAGSHIP_VERSION).
+#     tagged with DAGSHIP_VERSION), or
+#   - it is the tag an images/<name>/build.sh pushes from today's pins
+#     (build.sh --print-image), so a pod-less image such as Spark's is kept
+#     and the tags its earlier pins produced are not.
 # Several tags can point at one manifest, and deleting a manifest removes all
 # of them, so a manifest is deleted only when none of its tags is kept.
 #
@@ -79,6 +82,10 @@ done
 # neither tag nor digest is :latest.
 sed -E "s#^(localhost|${host}|${host}\.local|${REGISTRY_NAME}):(${REGISTRY_PORT}|5000)/##; t; d" "$work/used" \
   | awk '/@/ || /:[^\/]*$/ { print; next } { print $0 ":latest" }' | sort -u > "$work/used-local"
+for b in "$HL_ROOT"/images/*/build.sh; do
+  ref="$("$b" --print-image)" || die "registry-gc: $b --print-image failed"
+  printf '%s\n' "${ref#*/}" >> "$work/used-local"
+done
 grep -oE '"[^"]*[0-9][^"]*"' "$HL_ROOT/versions.env" | tr -d '"' | sort -u > "$work/pins"
 
 # --- what is in the registry ------------------------------------------------------

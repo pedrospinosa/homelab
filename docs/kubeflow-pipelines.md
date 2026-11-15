@@ -29,7 +29,7 @@ brings the API server, the UI server, the persistence agent, the
 scheduled-workflow controller, MLMD, the visualization server,
 `cache-server` and `cache-deployer`, the bundled Argo workflow controller
 (v3.7.3, referenced remotely by the KFP manifests), MySQL 8.4, and seaweedfs
-4.00 as the object store.
+as the object store: 4.51 here, overlaid on 2.16.0's 4.00 (see below).
 
 **Why 2.16.0.** axl pins `kfp==2.16.0` and the backend is tagged in
 lockstep with the SDK — `scripts/ci/kfp-env.sh` in axl says exactly that,
@@ -86,6 +86,51 @@ NodePort is SNATed from the node, which no `podSelector` matches, so the S3
 port would answer in-cluster and be silently unreachable from the host. The
 overlay adds an ingress rule admitting any source on 8333 — the same fix
 upstream's own `env/dev-kind` overlay applies. The UI server has no policy.
+
+### seaweedfs 4.51 instead of 2.16.0's 4.00
+
+KFP 2.16.0 ships `chrislusf/seaweedfs:4.00`, and 4.00 breaks Hadoop's S3A
+client, so every Spark write to the store failed (P3-2). Once S3A has
+written a directory marker `dir/` (it does on every `mkdirs`), 4.00 answers
+`HEAD dir`, without the slash, with 200 and `Content-Type:
+httpd/unix-directory`. S3A reads that as a file, so the output committer's
+rename into `_temporary/0/` returns false; deleting such a tree also gets
+500s. The same S3A probe against a local seaweedfs 4.00 fails and against
+4.51 passes, so it is the server, not Spark or its jars.
+
+The overlay replaces the image with `SEAWEEDFS_IMAGE`, the one KFP 2.18.0
+pins (`ghcr.io/chrislusf/seaweedfs:4.51@sha256:f7a4…`), and takes 2.18's
+larger requests with it (64m CPU, 256Mi). That is all of the difference: a
+`diff -u` of `third-party/seaweedfs/base/seaweedfs/` at tags 2.16.0 and 2.18.0
+shows only the image and the requests in the Deployment (the same args, and
+the same postStart that creates the S3 identity from
+`mlpipeline-minio-artifact`), plus a NetworkPolicy rule for the multi-user
+profile controller that standalone has no use for. The patch first tests that
+upstream's image is `SEAWEEDFS_REPLACED_IMAGE`, so when a KFP bump brings a
+different seaweedfs, render fails and someone decides: drop the overlay if
+upstream is at 4.51 or later, or update the expected image.
+
+**Upgrading a store in place.** It keeps the data: on the test cluster every
+object read back with the same SHA-256 afterwards. But the Deployment is
+`Recreate`, so the store is down from the moment the old pod stops until the
+new one is ready, and longer if the node first has to pull 4.51 over the
+Wi-Fi. On the live cluster:
+
+1. Wait until no pipeline run is active; one that is gets S3 errors.
+2. Back up the data directory (185 MB on 2026-11-15):
+   `kubectl -n kubeflow exec deploy/seaweedfs -- tar -C /data -czf - . > seaweedfs-data.tgz`
+3. Pull the image onto each node first, so the gap is only the restart:
+   `docker exec <node> crictl pull <SEAWEEDFS_IMAGE>`.
+4. `./hl -p homelab up`, then compare a listing of every object (key, size,
+   SHA-256) with one taken before.
+
+Done on the live cluster on 2026-11-15: with the image pre-pulled, S3
+answered nothing for 26 seconds, and all 3,920 objects read back with the
+same key, size and SHA-256. Compare the listings as sorted sets: 4.51 lists
+keys in a different order from 4.00.
+
+There is no tested way back: a `git revert` would run 4.00 on a data
+directory 4.51 has written. To go back, restore the backup into a 4.00 pod.
 
 ### The artifact PVC
 

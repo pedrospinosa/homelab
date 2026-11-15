@@ -2369,7 +2369,7 @@ spec:
         envFrom:
         - secretRef:
             name: mlpipeline-minio-artifact
-        image: chrislusf/seaweedfs:4.00
+        image: ghcr.io/chrislusf/seaweedfs:4.51@sha256:f7a49e3f3972ebed5be2ed4befa4a0c68eb7bdddba6e692d42729ceb545134b8
         lifecycle:
           postStart:
             exec:
@@ -2449,8 +2449,8 @@ spec:
           timeoutSeconds: 5
         resources:
           requests:
-            cpu: 32m
-            memory: 128Mi
+            cpu: 64m
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

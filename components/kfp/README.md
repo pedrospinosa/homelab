@@ -10,7 +10,9 @@ set up and why: [docs/kubeflow-pipelines.md](../../docs/kubeflow-pipelines.md).
 
 dagship's nightly CI runs KFP 2.16.0 on kind, and the backend is released in
 lockstep with the `kfp` SDK that dagship pins. Matching it means a failure
-here is a bug, not an environment difference. Bump `KFP_VERSION` when dagship
+here is a bug, not an environment difference, with one exception: the
+object store runs seaweedfs 4.51, not 2.16.0's 4.00 (see below), so a
+difference in how S3 behaves can be ours. Bump `KFP_VERSION` when dagship
 does, then `./hl render` and read the diff.
 
 ## Files
@@ -18,8 +20,8 @@ does, then `./hl render` and read the diff.
 | Path | What |
 |---|---|
 | `kustomize/cluster-scoped/` | The namespace, CRDs and ClusterRoles, from upstream at `KFP_VERSION`. |
-| `kustomize/namespaced/` | Everything namespaced, from upstream, plus this cluster's overlays: host-facing NodePort services, a larger artifact PVC, a NetworkPolicy fix for kind, the `workflow-runner` ServiceAccount, and the `object-store` alias. |
-| `render.sh` | Fills in `KFP_VERSION` and renders both into `manifests/`. Byte-identical when re-run. |
+| `kustomize/namespaced/` | Everything namespaced, from upstream, plus this cluster's overlays: seaweedfs 4.51 (`SEAWEEDFS_IMAGE`), host-facing NodePort services, a larger artifact PVC, a NetworkPolicy fix for kind, the `workflow-runner` ServiceAccount, and the `object-store` alias. |
+| `render.sh` | Fills in `KFP_VERSION` and the seaweedfs images and renders both into `manifests/`. Byte-identical when re-run. Fails if upstream's seaweedfs is not `SEAWEEDFS_REPLACED_IMAGE`. |
 | `manifests/` | The exact YAML `install.sh` applies. Never edited by hand. |
 | `install.sh` | Server-side apply, cluster-scoped first, then waits for every deployment. Creates the `axl-object-store` Secret if absent. |
 | `verify.sh` | Deployments, both host ports, NodePorts, the alias, the Secret, `workflow-runner`'s grants and what it is refused. `--smoke`: an Argo Workflow as `workflow-runner` round-trips an object through the alias. |
@@ -55,6 +57,11 @@ predates the rename to dagship and is kept for the clients that use it.
   (`cache-deployer`'s `NAMESPACE_TO_WATCH`), so adopting a cluster built that
   way takes one `./hl -p <profile> up --force-conflicts`. `hl diff` shows the
   result first.
+- **seaweedfs 4.00 broke every Spark write** (P3-2, 2026-11-15). Once
+  Hadoop's S3A writes a directory marker `dir/`, 4.00 answers `HEAD dir` with
+  200, S3A takes the directory for a file, and the output committer's rename
+  fails. The overlay runs 4.51, KFP 2.18.0's image; details and the upgrade
+  procedure in [docs/kubeflow-pipelines.md](../../docs/kubeflow-pipelines.md).
 - **`axl-object-store` was missing on the live cluster** on 2026-11-14,
   although the manifests of the time declared it. Now `install.sh` recreates
   it on every `up` when it is absent.
