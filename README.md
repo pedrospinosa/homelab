@@ -99,7 +99,7 @@ the box.
 | `components/<name>/` | `render.sh`, `install.sh`, `verify.sh`, `uninstall.sh`, a README, and `manifests/`: the exact YAML applied. `components/ORDER` is the install order. |
 | `images/<name>/` | A `Dockerfile`, `build.sh` and `verify.sh` per image built on the box. |
 | `lib/` | What every script sources, and `hl diff`'s normaliser. |
-| `tests/` | `lint.sh` (T0), `e2e/` (T3), `negative.sh` (T5), fixtures. |
+| `tests/` | `lint.sh` (T0), `e2e/` (T3), `negative.sh` (T5), `reboot.sh` (T7), `idle-resources.sh` (what the stack costs at idle), fixtures. |
 | `docs/` | The spec, and how the cluster and KFP are set up and why. |
 
 ## How a change is made
@@ -129,32 +129,34 @@ ships in its manifests; see [components/kfp/README.md](components/kfp/README.md)
 ### What it costs at idle
 
 Measured with [`tests/idle-resources.sh`](tests/idle-resources.sh) on
-2026-11-15, nothing running, on `test` an hour and a half after a clean `up`:
+2026-11-15 with no workload running, on `test` two hours after a clean `up`.
+The table is the script's output without its container counts:
 
 | Namespace | CPU (millicores) | Memory (MiB) |
 |---|---:|---:|
-| `kubeflow` (KFP, MySQL, seaweedfs) | 74 | 930 |
-| `kube-system` (Kubernetes itself) | 162 | 657 |
-| `mlflow` | 6 | 561 |
+| `kubeflow` (KFP, MySQL, seaweedfs) | 41 | 930 |
+| `kube-system` (Kubernetes itself) | 165 | 660 |
+| `mlflow` | 7 | 561 |
 | `kubeflow-system` (Trainer, JobSet) | 7 | 40 |
-| `spark-operator` | 5 | 35 |
-| `redis` | 26 | 6 |
+| `spark-operator` | 6 | 35 |
 | `local-path-storage` | 0 | 9 |
-| **all pods** | **281** | **2,238** |
+| `redis` | 26 | 6 |
+| **all pods** | **251** | **2,242** |
 
-With the kubelet and containerd, the two kind nodes held 3.5 GiB, on a box
-with 16 CPUs and 62 GiB. Redis's CPU is its probes, which run `redis-cli`
-every few seconds; the empty store itself is idle.
+The two kind nodes, which also hold the kubelet and containerd, used
+0.8 GiB and 2.7 GiB: about 3.5 GiB, on a box with 16 CPUs and 62 GiB.
+Redis's CPU is its probes, which run `redis-cli` every few seconds; the empty
+store itself is idle.
 
-The live cluster, 71 days old, measured 1,293 millicores and 3,553 MiB the
-same day. Its MySQL and seaweedfs hold real data, which accounts for most of
-the memory. Nearly all the extra CPU is one container: KFP 2.16.0's
-`metadata-writer` spends a full core in a crash loop once it has run for about
-three days. Each restart of its pod watch re-adds every Argo pod to a list of
-debug files, and once the list passes 5,000 entries, removing a file that a
-duplicate entry already removed raises and restarts the watch. KFP 2.16.1
-fixes it ([kubeflow/pipelines#13300](https://github.com/kubeflow/pipelines/pull/13300));
-this cluster pins 2.16.0.
+The live cluster, 71 days old, measured 1,333 millicores and 3,554 MiB for
+all pods the same day (nodes: 1.1 and 3.8 GiB). Its MySQL and seaweedfs hold
+real data, which accounts for most of the extra memory. Nearly all the extra
+CPU is one container, KFP 2.16.0's `metadata-writer`, which spends a full core
+restarting its pod watch in a loop inside the process; the container stays
+up, so `kubectl get pods` shows no restarts, only its log growing by about a
+thousand lines a minute. It starts after about three days; see
+[components/kfp](components/kfp/README.md#what-has-gone-wrong-before). KFP
+2.16.1 fixes it; this cluster pins 2.16.0.
 
 ## The line with the demo
 
@@ -171,11 +173,11 @@ applied to the cluster by hand: a step uses only what this table lists.
 |---|---|
 | A cluster to submit to | KFP at `http://homelab:8080` (`dship submit --endpoint`) |
 | An image to run in | `localhost:5001/dagship-runner:<DAGSHIP_VERSION>`, or one baked from it |
-| S3 | `http://seaweedfs.kubeflow:8333` from pods (a Run Config's `in_cluster_endpoint`), bucket `mlpipeline`, credentials in the Secret `axl-object-store` in `kubeflow` (whose endpoint, `object-store.kubeflow`, is an alias of the same Service) |
+| S3 | `http://seaweedfs.kubeflow:8333` from pods (a Run Config's `in_cluster_endpoint`), bucket `mlpipeline`. Credentials: the Secret `mlpipeline-minio-artifact` in `kubeflow` (keys `accesskey`, `secretkey`), which is what a Run Config's `credentials_secret` and a Spark job's env name; `axl-object-store` holds the same credentials in the `AWS_*` shape, for a plain S3 client's `envFrom` |
 | Spark | SparkApplications in `kubeflow`, created as `pipeline-runner`, run as `spark-driver`, on the image `images/spark/build.sh --print-image` names, with the `sparkConf` in [images/spark](images/spark/README.md) |
 | Distributed training | `@step(distributed=...)`, on the `dagship-torch` runtime |
-| Feast's online store | `redis.redis.svc.cluster.local:6379` |
-| MLflow | `http://mlflow.mlflow.svc.cluster.local:5000` from pods (`MLFLOW_TRACKING_URI` in the Run Config); `http://homelab:8888` from the host, with the two variables in [components/mlflow](components/mlflow/README.md#what-a-client-needs-to-know) |
+| Feast's online store | `redis.redis.svc.cluster.local:6379`, from pods in `kubeflow` only (a NetworkPolicy; Redis has no password), and not from the host |
+| MLflow | `http://mlflow.mlflow.svc.cluster.local:5000` from pods (`MLFLOW_TRACKING_URI` in the Run Config); `http://homelab:8888` from the host, by name (the LAN IP is refused), with the two variables in [components/mlflow](components/mlflow/README.md#what-a-client-needs-to-know) |
 
 A change on either side of the line is made there: a new feature view is a
 commit to the demo; a new service the demo needs is a component here first.

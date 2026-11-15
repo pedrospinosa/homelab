@@ -45,6 +45,22 @@ predates the rename to dagship and is kept for the clients that use it.
 
 ## What has gone wrong before
 
+- **`metadata-writer` spins after about three days** (KFP 2.16.0;
+  [kubeflow/pipelines#13300](https://github.com/kubeflow/pipelines/pull/13300),
+  fixed in 2.16.1). It keeps a list of debug files that outlives its pod
+  watch. The watch ends every 30 minutes (`K8S_WATCH_SERVER_SIDE_TIMEOUT`),
+  and each restart replays every Argo pod in the namespace, adding their files
+  to the list again. Once the list passes 5,000 entries (`DEBUG_FILES_SIZE`),
+  trimming it removes a file a duplicate entry already removed, which raises,
+  ends the watch, and starts the loop again. The container stays up, so no
+  restart shows; its CPU sits at a full core and its log grows by about a
+  thousand lines a minute. On the live cluster this was found in P3-5, after
+  71 days. Restarting the Deployment clears it for another three days;
+  `DEBUG_FILES_SIZE` cannot be raised instead, since 2.16.0 compares it as a
+  string and would fail on every event. The fix is `KFP_VERSION` 2.16.1. The
+  writer only serves KFP v1 pipelines (it skips v2 pods, which is all dagship
+  makes), so nothing is lost while it spins.
+
 - **The UI server, not the API server, is dagship's endpoint.** The adapter
   needs the UI server's `/k8s/pod/logs` and `/artifacts/get` bridges; pointed
   at the API server, everything appears to work and `dship logs` silently
