@@ -1,0 +1,124 @@
+# A template: render.sh fills in REDIS_IMAGE and KFP_NAMESPACE.
+#
+# Feast's online store for the demo (spec P3-3): one Redis, no persistence,
+# since `feast materialize` rebuilds what it holds. Reached by KFP steps at
+# redis.redis.svc.cluster.local:6379. Redis has no password here, so the
+# NetworkPolicy is its access control: only pods in the KFP namespace may
+# connect.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: redis
+  labels:
+    app.kubernetes.io/name: redis
+spec:
+  replicas: 1
+  # Two Redis pods behind one Service would split the writes between them;
+  # each start is empty anyway.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: redis
+        image: ${REDIS_IMAGE}
+        # No RDB snapshots and no append-only file: nothing is written to
+        # disk. protected-mode is the image's default already; it is set here
+        # so the NetworkPolicy, not the image, is what decides who connects.
+        # maxmemory below the container's limit, and noeviction, so a full
+        # store refuses writes with an error instead of dropping features.
+        args:
+        - --save
+        - ""
+        - --appendonly
+        - "no"
+        - --protected-mode
+        - "no"
+        - --maxmemory
+        - 256mb
+        - --maxmemory-policy
+        - noeviction
+        ports:
+        - name: redis
+          containerPort: 6379
+        # Both probes run inside the pod, so the NetworkPolicy, which may
+        # also stop the kubelet's own connections, never fails them.
+        readinessProbe:
+          exec:
+            command: [redis-cli, ping]
+          periodSeconds: 5
+        livenessProbe:
+          exec:
+            command: [redis-cli, ping]
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 384Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      # Redis's working directory. Nothing is saved there (see args).
+      - name: data
+        emptyDir:
+          sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: redis
+  labels:
+    app.kubernetes.io/name: redis
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+  - name: redis
+    port: 6379
+    targetPort: redis
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+  namespace: redis
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ${KFP_NAMESPACE}
+    ports:
+    - port: 6379
+      protocol: TCP
