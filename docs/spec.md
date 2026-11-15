@@ -93,7 +93,7 @@ dagship-io/homelab                      t2-mac-ubuntu-server (host only)
     ORDER            install order
     kfp/  trainer/
     spark-operator/  redis/  mlflow/      (P3)
-    cert-manager/  istio/  oauth2-proxy/  scripts/08-tailscale.sh        (P4)
+    cert-manager/  istio/  oauth2-proxy/  scripts/09-tailscale.sh        (P4)
     dex/  kubeflow-roles/  dashboard/
     kfp-multi-user/                       (P4)
     knative-serving/  kserve/             (P5)
@@ -418,7 +418,7 @@ The background, the component list and the reasons are in
 | P4-3 | The upstream default user and password never exist on the cluster. Users come from a file that is not in git, or from GitHub login. `verify.sh` asserts the default login fails. |
 | P4-4 | One `Profile` per peer, created from the same untracked list. The list holds email addresses, so only an example file is committed. |
 | P4-5 | The gateway serves HTTPS on a DNS name under a domain Pedro owns, with a **wildcard** certificate that cert-manager gets from Let's Encrypt by DNS challenge. The private key and the DNS API token never enter git. HTTP redirects to HTTPS. |
-| P4-6 | Peers reach the box over Tailscale. `scripts/08-tailscale.sh` in the host repository installs it. No port is opened on the router. |
+| P4-6 | Peers reach the box over Tailscale. `scripts/09-tailscale.sh` in the host repository installs it. No port is opened on the router. |
 | P4-7 | From a user's namespace, the demo's tools work: Trainer, Spark Operator, and MLflow installed with the Kubeflow integration (`mlflow-kubernetes-plugins`), so that an MLflow workspace is a namespace and Kubernetes RBAC decides who reads it. |
 | P4-8 | How a step in a user namespace reaches the artifact store is decided, written down, and asserted: it can read and write its own prefix and cannot read another user's. |
 | P4-9 | **dagship is proven on it.** With a token and a namespace, `dship submit`, `status`, `logs` and `outputs` work through the gateway for the iris workflow, as each of two users. Whatever dagship needs for this is tracked as an issue in `dagship-io/dagship`, and this phase is not done until a pinned dagship release passes. |
@@ -591,3 +591,4 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 | 2026-11-14 | P1: `lib/`, `tests/fixtures/` and the two moved docs added to the layout. C3 exempts Markdown and recorded files. C4 allows the gateway block to be dropped per profile. P1 needs a read token for CI's Trainer render. |
 | 2026-11-14 | P1 review: `hl diff` now also reports the replicas `up` restores and, through a component's optional `drift.sh` (5.3), the objects `install.sh` creates. KFP's `axl-object-store` Secret moved out of the overlays into `install.sh` (D5); the live cluster lacked it. D10 is met by kind writing to a temporary kubeconfig and merging, not by switching the context and back. |
 | 2026-11-14 | P2: a reboot's real failure here is a node coming back on another address (the registry restarts first, and two clusters' nodes can swap): kind repairs a moved node's own certificate, but the cluster still broke. `up` records each node's address in the node and `recover` pins it before starting it; the sandbox cleanup of P2-1 stays as the last resort it describes. `recover` also waits for a believable clock (the box boots months behind until NTP sets it), and `up` runs it with `--cluster-only` so a broken component does not stop `up` repairing it. The unit is `Type=exec` with `RuntimeMaxSec`, not oneshot with a start timeout, so it does not hold up boot. The registry already had deletes enabled (`registry:3`'s default config); `up` sets it explicitly. `tests/reboot.sh` automates T7 stages 1 and 2. |
+| 2026-11-15 | The host repository's `scripts/08` is now the clock fix (`08-clock.sh`, its RTC loses the time across reboots), so the P4 Tailscale script becomes `scripts/09-tailscale.sh`. `registry-gc` gained `--keep REPO` and deletes the untagged manifests of repositories left with no tag. |
