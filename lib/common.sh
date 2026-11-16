@@ -312,6 +312,8 @@ hl_tool() {
                  sha="$KIND_SHA256" ;;
     kubectl)     url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
                  sha="$KUBECTL_SHA256" ;;
+    kustomize)   url="https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+                 sha="$KUSTOMIZE_SHA256"; member="kustomize" ;;
     helm)        url="https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
                  sha="$HELM_SHA256"; member="linux-amd64/helm" ;;
     kubeconform) url="https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
@@ -418,3 +420,138 @@ hl_can() { local sa="$1"; shift; [[ "$(kc auth can-i "$@" --as="$sa" 2>/dev/null
 # The refusal itself: `no`, not a failed request. `hl_refused hl_can` would
 # also pass on an API error.
 hl_cannot() { local sa="$1"; shift; [[ "$(kc auth can-i "$@" --as="$sa" 2>/dev/null)" == no ]]; }
+
+# --- the Kubeflow distribution (P4) --------------------------------------------
+#
+# hl_kubeflow_dist: print a checkout of kubeflow/manifests at
+# KUBEFLOW_DIST_VERSION, cloned once into the cache and refused unless HEAD is
+# KUBEFLOW_DIST_COMMIT. Render scripts build its kustomizations from there.
+hl_kubeflow_dist() {
+  local d="$HL_CACHE_DIR/kubeflow-manifests-$KUBEFLOW_DIST_VERSION" head
+  if [[ ! -d "$d/.git" ]]; then
+    mkdir -p "$HL_CACHE_DIR"
+    rm -rf "$d.tmp.$$"
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$KUBEFLOW_DIST_VERSION" https://github.com/kubeflow/manifests.git "$d.tmp.$$" >&2 \
+      || { rm -rf "$d.tmp.$$"; die "could not clone kubeflow/manifests at $KUBEFLOW_DIST_VERSION"; }
+    mv "$d.tmp.$$" "$d"
+  fi
+  head="$(git -C "$d" rev-parse HEAD)"
+  [[ "$head" == "$KUBEFLOW_DIST_COMMIT" ]] \
+    || die "kubeflow/manifests at $KUBEFLOW_DIST_VERSION is $head, not KUBEFLOW_DIST_COMMIT ($KUBEFLOW_DIST_COMMIT): the tag moved, or the cache is stale ($d)"
+  printf '%s\n' "$d"
+}
+
+# --- GitOps (P4-12 to P4-15, C13) ------------------------------------------------
+#
+# On a profile with GITOPS=1, Argo CD applies each component (but itself):
+# its install.sh creates the component's Secrets, then hl_app_install
+# applies a generated Application and waits until it is synced and healthy.
+# The Applications are generated here, from components/ORDER and the
+# profile, and never committed, so the install order still has one source.
+
+hl_gitops() { [[ "${GITOPS:-0}" == 1 ]]; }
+
+# The git revision Argo CD follows: the profile's GITOPS_REVISION, or, when
+# that is empty, the branch this checkout is on (platform-test follows the
+# branch under test, P4-15). HL_GITOPS_REVISION overrides both.
+hl_gitops_revision() {
+  local r="${HL_GITOPS_REVISION:-${GITOPS_REVISION:-}}"
+  [[ -n "$r" ]] || r="$(git -C "$HL_ROOT" rev-parse --abbrev-ref HEAD)"
+  [[ "$r" != HEAD ]] || die "gitops: this checkout is on no branch; Argo CD follows a branch"
+  printf '%s\n' "$r"
+}
+
+# The commit Argo CD will apply, which must be this checkout's: Argo CD reads
+# GitHub, not this disk, so an unpushed or diverged branch would apply
+# something other than what was tested here.
+hl_gitops_commit() {
+  local rev="$1" local_c remote_c
+  local_c="$(git -C "$HL_ROOT" rev-parse HEAD)"
+  remote_c="$(git -C "$HL_ROOT" ls-remote origin "refs/heads/$rev" | cut -f1)"
+  [[ -n "$remote_c" ]] || die "gitops: branch $rev is not on GitHub; push it, Argo CD reads from there"
+  [[ "$remote_c" == "$local_c" ]] \
+    || die "gitops: origin/$rev is ${remote_c:0:12}, this checkout is ${local_c:0:12}; push (or pull) first"
+  [[ -z "$(git -C "$HL_ROOT" status --porcelain -- components/)" ]] \
+    || die "gitops: uncommitted changes under components/; Argo CD would not see them"
+  printf '%s\n' "$remote_c"
+}
+
+# The Application for component C, its sync wave its place in ORDER.
+hl_app_yaml() {
+  local c="$1" rev="$2" wave
+  wave="$(grep -v -E '^\s*(#|$)' "$HL_ROOT/components/ORDER" | grep -n -x "$c" | cut -d: -f1)"
+  [[ -n "$wave" ]] || die "gitops: $c is not in components/ORDER"
+  cat <<APP
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: $c
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: homelab
+  annotations:
+    argocd.argoproj.io/sync-wave: "$wave"
+    argocd.argoproj.io/refresh: hard
+  # Deleting the Application deletes what it applied: that is uninstall (C13).
+  finalizers:
+  - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: $GITOPS_REPO_URL
+    targetRevision: $rev
+    path: components/$c/manifests
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+APP
+  if [[ "${GITOPS_AUTOSYNC:-0}" == 1 ]]; then
+    # Pruning off at first (P4-13): a resource dropped from git stays until
+    # someone removes it on purpose.
+    printf '    automated:\n      prune: false\n      selfHeal: true\n'
+  fi
+  printf '    syncOptions:\n    - ServerSideApply=true\n'
+}
+
+# "sync health revision" of component C's Application, or nothing.
+hl_app_status() {
+  kc -n argocd get application "$1" -o jsonpath='{.status.sync.status} {.status.health.status} {.status.sync.revision}' 2>/dev/null || true
+}
+
+# hl_app_install C: apply C's Application and wait until Argo CD has synced
+# this checkout's commit and C is healthy (on an auto-sync profile), or
+# report what a manual sync would apply (P4-15).
+hl_app_install() {
+  local c="$1" rev commit st i
+  rev="$(hl_gitops_revision)"
+  commit="$(hl_gitops_commit "$rev")"
+  hl_app_yaml "$c" "$rev" | hl_apply -f - >/dev/null
+  if [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]]; then
+    st="$(hl_app_status "$c")"
+    info "$c: Application at $rev; $GITOPS_SYNC_HINT (now: ${st:-not compared yet})"
+    return 0
+  fi
+  for (( i = 0; i < 180; i++ )); do
+    st="$(hl_app_status "$c")"
+    [[ "$st" == "Synced Healthy $commit" ]] && { ok "$c: synced by Argo CD at ${commit:0:12}, healthy"; return 0; }
+    sleep 5
+  done
+  err "$c: Argo CD did not sync ${commit:0:12} healthy in 15 min (now: ${st:-no status})"
+  kc -n argocd get application "$c" -o jsonpath='{range .status.conditions[*]}      {.type}: {.message}{"\n"}{end}' >&2 || true
+  return 1
+}
+
+# hl_app_synced C: C's Application is synced, at the commit its revision is
+# on GitHub now, and healthy. For verify.sh: read-only.
+hl_app_synced() {
+  local rev commit
+  rev="$(hl_gitops_revision)"
+  commit="$(git -C "$HL_ROOT" ls-remote origin "refs/heads/$rev" | cut -f1)"
+  [[ -n "$commit" && "$(hl_app_status "$1")" == "Synced Healthy $commit" ]]
+}
+
+# hl_app_uninstall C: delete C's Application, which deletes what it applied
+# (its finalizer), and wait until it is gone (C13).
+hl_app_uninstall() {
+  kc -n argocd delete application "$1" --ignore-not-found --wait=true --timeout=600s >/dev/null
+}

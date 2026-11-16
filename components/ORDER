@@ -1,6 +1,11 @@
 # Install order (spec C6). A profile names which of these it installs;
 # `hl up` installs those in this order and `hl down` is the only thing
 # that removes them all.
+# The platform profiles (P4). argocd first: on a GitOps profile it is the
+# one component applied by script, and it applies the rest (C13).
+argocd
+cert-manager
+# The standalone profiles.
 kfp
 trainer
 spark-operator

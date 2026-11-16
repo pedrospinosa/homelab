@@ -117,6 +117,23 @@ case "$verb" in
     diff_err="$(mktemp)"
     trap 'rm -f "$diff_err"' EXIT
     while read -r c; do
+      # On a GitOps profile Argo CD applies every component but itself, and
+      # its sync status is the diff (C13): drift unless it is synced, at the
+      # commit its branch is on GitHub, and healthy.
+      if hl_gitops && [[ "$c" != argocd ]]; then
+        st="$(hl_app_status "$c")"
+        if hl_app_synced "$c"; then ok "$c: Argo CD synced, healthy (${st##* })"
+        else err "$c: Argo CD: ${st:-no Application}"; (( rc < 1 )) && rc=1; fi
+        if [[ -x "$HL_ROOT/components/$c/drift.sh" ]]; then
+          set +e; "$HL_ROOT/components/$c/drift.sh"; r=$?; set -e
+          case "$r" in
+            0) ok "$c: created objects present" ;;
+            1) err "$c: created objects drift"; (( rc < 1 )) && rc=1 ;;
+            *) err "$c: drift.sh failed (exit $r)"; rc=2 ;;
+          esac
+        fi
+        continue
+      fi
       for f in "$HL_ROOT"/components/"$c"/manifests/*.yaml; do
         set +e
         KUBECTL_EXTERNAL_DIFF="$HL_ROOT/lib/diff-normalized" \
