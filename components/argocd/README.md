@@ -65,14 +65,15 @@ pruning off at first: nothing disappears because a line went missing.
 
 ## What Argo CD does not count as drift
 
-`argocd-cm` (patched in `render.sh`) tells Argo CD to ignore differences in
-fields owned by controllers that rewrite them on purpose: `pilot-discovery`
-(istiod: its validating webhook's `caBundle` and `failurePolicy`) and
-`clusterrole-aggregation-controller` (an aggregated ClusterRole's `rules`).
-This is C12's documented list for the GitOps profiles. A person's
-`kubectl edit` uses another field manager, so it still shows as drift and is
-still reverted by self-heal. A component that brings another such
-controller adds it here, with the reason.
+Nothing: Argo CD is told to ignore no field. It compares only the fields git
+sets, so where a controller rewrites a field on purpose, the component's
+`render.sh` leaves that field out of git, or sets it to the value the
+controller writes (`components/istio`: istiod's webhook `failurePolicy`, an
+aggregated ClusterRole's `rules`). The same holds for `hl diff` on a profile
+without Argo CD (C12), and a person's edit of any field git sets is still
+drift and still reverted. A first version ignored fields by their field
+manager, cluster-wide; anyone could have hidden a change by applying under
+that manager's name, so it was dropped before merge.
 
 ## The repository credential
 

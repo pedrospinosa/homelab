@@ -1,4 +1,4 @@
-# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.03.1 common/istio/istio-install/overlays/oauth2-proxy (+ NodePort gateway, sync waves, no HPAs). Do not edit.
+# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.03.1 common/istio/istio-install/overlays/oauth2-proxy (+ the gateway as a NodePort on the control plane, one replica each and no HPAs, no controller-owned fields). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -1035,16 +1035,17 @@ spec:
     port: 80
     protocol: TCP
     targetPort: 8080
-    nodePort: 30880
+    nodePort: 30008
   - name: https
     port: 443
     protocol: TCP
     targetPort: 8443
-    nodePort: 30443
+    nodePort: 30043
   selector:
     app: istio-ingressgateway
     istio: ingressgateway
   type: NodePort
+  externalTrafficPolicy: Local
 ---
 apiVersion: v1
 kind: Service
@@ -1316,6 +1317,13 @@ spec:
         secret:
           optional: true
           secretName: istio-ingressgateway-ca-certs
+      nodeSelector:
+        ingress-ready: 'true'
+      tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+  replicas: 1
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1504,6 +1512,7 @@ spec:
           name: istio-ca-root-cert
           optional: true
         name: istio-csr-ca-configmap
+  replicas: 1
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -1665,8 +1674,6 @@ kind: Sidecar
 metadata:
   name: default
   namespace: istio-system
-  annotations:
-    argocd.argoproj.io/sync-wave: '1'
 spec:
   egress:
   - hosts:
@@ -1677,36 +1684,6 @@ spec:
     - knative-eventing/*
     - istio-system/*
 ---
-apiVersion: networking.istio.io/v1
-kind: Sidecar
-metadata:
-  name: ml-pipeline-ui-exception
-  namespace: kubeflow
-  annotations:
-    argocd.argoproj.io/sync-wave: '1'
-spec:
-  egress:
-  - hosts:
-    - '*/*'
-  workloadSelector:
-    labels:
-      app: ml-pipeline-ui
----
-apiVersion: networking.istio.io/v1
-kind: Sidecar
-metadata:
-  name: notebook-controller-exception
-  namespace: kubeflow
-  annotations:
-    argocd.argoproj.io/sync-wave: '1'
-spec:
-  egress:
-  - hosts:
-    - '*/*'
-  workloadSelector:
-    labels:
-      app: notebook-controller
----
 apiVersion: networking.istio.io/v1alpha3
 kind: Gateway
 metadata:
@@ -1714,8 +1691,6 @@ metadata:
     release: istio
   name: istio-ingressgateway
   namespace: istio-system
-  annotations:
-    argocd.argoproj.io/sync-wave: '1'
 spec:
   selector:
     app: istio-ingressgateway
@@ -1733,8 +1708,6 @@ kind: AuthorizationPolicy
 metadata:
   name: global-deny-all
   namespace: istio-system
-  annotations:
-    argocd.argoproj.io/sync-wave: '1'
 spec: {}
 ---
 apiVersion: security.istio.io/v1beta1
@@ -1742,8 +1715,6 @@ kind: AuthorizationPolicy
 metadata:
   name: istio-ingressgateway
   namespace: istio-system
-  annotations:
-    argocd.argoproj.io/sync-wave: '1'
 spec:
   action: ALLOW
   rules:
@@ -1934,7 +1905,7 @@ webhooks:
       name: istiod
       namespace: istio-system
       path: /validate
-  failurePolicy: Ignore
+  failurePolicy: Fail
   name: rev.validation.istio.io
   objectSelector:
     matchExpressions:

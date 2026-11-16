@@ -137,7 +137,7 @@ nodes:
   #
   # The node-side ports are GATEWAY_NODE_HTTP_PORT and GATEWAY_NODE_HTTPS_PORT
   # (profiles/common.env: 80 and 443, as above). The platform profiles map to
-  # NodePorts 30880 and 30443 instead: their Istio gateway is a NodePort
+  # NodePorts 30008 and 30043 instead: their Istio gateway is a NodePort
   # Service there, since istio-system enforces the restricted Pod Security
   # standard, which forbids a pod's hostPort (docs/kind.md).
   - containerPort: ${GATEWAY_NODE_HTTP_PORT}

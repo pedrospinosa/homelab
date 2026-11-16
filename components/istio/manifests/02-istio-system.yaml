@@ -1,4 +1,4 @@
-# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.03.1 common/istio/istio-namespace/base (+ the gateway's listeners from anywhere). Do not edit.
+# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.03.1 common/istio/istio-namespace/base (+ the gateway's listeners from outside the cluster). Do not edit.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -83,7 +83,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-gateway-listeners-from-anywhere
+  name: allow-gateway-listeners-from-outside
   namespace: istio-system
 spec:
   podSelector:
@@ -94,6 +94,8 @@ spec:
   - from:
     - ipBlock:
         cidr: 0.0.0.0/0
+        except:
+        - 10.244.0.0/16
     ports:
     - protocol: TCP
       port: 8080

@@ -18,68 +18,121 @@ multi-user component from one pinned distribution tag (D17).
 |---|---|---|
 | `manifests/01-crds.yaml` | `common/istio/istio-crds/base` | Istio's CRDs |
 | `manifests/02-istio-system.yaml` | `common/istio/istio-namespace/base` (+ one policy) | `istio-system` (Pod Security `restricted`) and its NetworkPolicies |
-| `manifests/03-istio.yaml` | `common/istio/istio-install/overlays/oauth2-proxy` | istiod, the ingress gateway, Istio CNI (a DaemonSet in `kube-system`), the deny-all and gateway AuthorizationPolicies, and the hook that sends requests to oauth2-proxy for authentication |
-| `manifests/04-kubeflow.yaml` | `common/kubeflow-namespace/base`, `common/istio/kubeflow-istio-resources/base` | the `kubeflow` (restricted, sidecar injection on) and `kubeflow-system` namespaces with their NetworkPolicies, `kubeflow-gateway`, and the `kubeflow-istio-*` ClusterRoles |
+| `manifests/03-istio.yaml` | `common/istio/istio-install/overlays/oauth2-proxy` | istiod, the ingress gateway, Istio CNI (a DaemonSet in `kube-system`), the deny-all AuthorizationPolicy and the gateway's ALLOW-all one, and oauth2-proxy *declared* as the mesh's external authorizer (see below) |
+| `manifests/04-kubeflow.yaml` | `common/kubeflow-namespace/base`, `common/istio/kubeflow-istio-resources/base` | the `kubeflow` and `kubeflow-system` namespaces (both restricted, sidecar injection on) with their NetworkPolicies, `kubeflow-gateway`, two Sidecars upstream ships with the mesh, and the `kubeflow-istio-*` ClusterRoles |
 
 Istio CNI sets up each pod's traffic redirection, so no workload needs a
 privileged `istio-init` container, and that is what lets `kubeflow` enforce
 the restricted Pod Security standard; `verify --smoke` proves it with a pod
 there.
 
+## Nothing authenticates yet
+
+The distribution's `istio-ingressgateway` AuthorizationPolicy allows every
+request, and this overlay only *declares* oauth2-proxy as an extension
+provider in the mesh config. The CUSTOM policy that sends requests to it,
+and the RequestAuthentication that checks tokens, come with the oauth2-proxy
+component, which goes right after `istio` in `components/ORDER`. Until then
+nothing is routed through the gateway: it answers 404 to everything. No
+component may add a VirtualService before oauth2-proxy's policy is there.
+
 ## Our patches (render.sh)
 
-1. **The gateway is a NodePort Service** (30880 HTTP, 30443 HTTPS), which the
+Each asserts what it expects upstream to ship, so a change there fails the
+render rather than the cluster.
+
+1. **The gateway is a NodePort Service** (30008 HTTP, 30043 HTTPS), which the
    platform profiles' kind config maps the host's gateway ports to (8880 and
-   8443; 18880 and 18443 on `platform-test`). P4-1 planned to give the
-   gateway pod the node's ports 80 and 443 as `hostPort`; `istio-system`
+   8443; 18880 and 18443 on `platform-test`). Lint checks the profiles'
+   `GATEWAY_NODE_*_PORT` equal these. Both are in the NodePort range's static
+   band, which the API server never assigns on its own. P4-1 planned to give
+   the gateway pod the node's ports 80 and 443 as `hostPort`; `istio-system`
    enforces the restricted Pod Security standard, which forbids that, so the
    plan changed before any cluster depended on it (docs/kind.md).
-2. **The gateway's listeners admit traffic from anywhere** (a NetworkPolicy on
-   8080 and 8443 of the gateway pods only). The distribution's
+2. **The gateway runs on the control plane** (the `ingress-ready` node kind
+   publishes the ports on; a nodeSelector and a toleration, both allowed by
+   Pod Security), and its Service has `externalTrafficPolicy: Local`.
+   Traffic then arrives unNATed, with its client's address: without it,
+   kube-proxy rewrote the source to a node's address, which could be one in
+   the pod range.
+3. **The gateway's listeners admit traffic from outside the cluster** (a
+   NetworkPolicy on 8080 and 8443 of the gateway pods, from `0.0.0.0/0`
+   except kind's pod subnet `10.244.0.0/16`). The distribution's
    `allow-knative-to-istio-gateways` selects the gateway pods, which then
-   admit only `knative-serving` and their own namespace; NodePort traffic,
-   which arrives NATed from a node, was dropped and requests hung.
-   Upstream's kind instructions reach the gateway by port-forward, which no
-   policy sees. Who may pass is decided behind it, by oauth2-proxy.
-3. **Istio's own resources** (Gateway, AuthorizationPolicy, Sidecar) carry an
-   Argo CD sync wave after the rest, so istiod, whose webhook validates
-   them, is healthy first.
-4. **No HorizontalPodAutoscalers** for istiod and the gateway: kind has no
-   metrics API (no metrics-server; the distribution ships none), so they can
-   never compute a replica count, and Argo CD rightly reports them Degraded,
-   which failed the sync. Both run one replica on one box; a metrics-server
-   component would let them come back.
-
-Fields istiod rewrites on purpose (its validating webhook's `caBundle` and
-`failurePolicy`, which it turns to `Fail` once it is ready) are not drift:
-Argo CD ignores fields owned by `pilot-discovery` (components/argocd).
+   admit only `knative-serving` and their own namespace, so traffic from the
+   host was dropped and requests hung. Upstream's kind instructions reach
+   the gateway by port-forward, which no policy sees. The cluster's own pods
+   stay refused, as upstream intends; `verify` checks every node's pod range
+   is inside the excepted one, and `--smoke` that a pod cannot reach it.
+4. **No HorizontalPodAutoscalers, and one replica each.** kind has no metrics
+   API (no metrics-server; the distribution ships none), so the HPAs could
+   never compute a replica count, and Argo CD rightly reported them Degraded,
+   which failed the sync. Upstream leaves `replicas` to the HPA; git now sets
+   `replicas: 1` on istiod and the gateway, so scaling either is drift that
+   Argo CD reverts. A metrics-server component would let the HPAs come back.
+5. **Nothing in git that a controller rewrites** (C12). istiod turns its
+   validating webhook's `failurePolicy` from `Ignore` to `Fail` once it
+   serves, so git says `Fail`; the webhook only selects objects labelled
+   `istio.io/rev=default`, none of which this repository applies. An
+   aggregated ClusterRole's `rules` are filled in by Kubernetes, so git
+   leaves them out. Neither Argo CD nor `hl diff` compares a field git does
+   not set, so nothing needs ignoring.
+6. **Two Sidecars move to `04-kubeflow.yaml`.** Upstream's mesh install
+   carries `ml-pipeline-ui-exception` and `notebook-controller-exception` in
+   namespace `kubeflow`, which `04-kubeflow.yaml` creates.
+7. **The kubeflow namespaces outlive their Application**
+   (`argocd.argoproj.io/sync-options: Delete=false`): later components live
+   in them, so deleting the Application by hand must not delete those.
 
 ## Install, verify, uninstall
 
 - On a GitOps profile `install.sh` applies the Application and waits for
-  Argo CD (C13). Elsewhere it applies the four files itself, waiting for
-  istiod and Istio CNI before the resources istiod validates.
-- `verify.sh`: the CRDs, istiod and the gateway rolled out, Istio CNI on
-  every node, both namespaces enforcing restricted Pod Security, sidecar
-  injection on in `kubeflow`, the NodePorts, `kubeflow-gateway`, the gateway
-  answering on the host's port (`server: istio-envoy`), two refusals, and on
-  a GitOps profile that Argo CD synced this commit healthy. `--smoke` runs a
-  restricted pod in `kubeflow` and checks it got an Istio sidecar set up by
-  CNI, with no `istio-init`.
-- `uninstall.sh` deletes the Application (or the files): the mesh and the
-  `kubeflow` namespaces go, with everything in them, so it asks first.
+  Argo CD (C13). Elsewhere it applies the four files itself, in order,
+  waiting for istiod, the gateway and Istio CNI before the kubeflow
+  namespaces.
+- `verify.sh`: the CRDs; istiod and the gateway rolled out with one replica
+  each; Istio CNI on every node; restricted Pod Security on `istio-system`
+  and both kubeflow namespaces, and sidecar injection on in the latter; the
+  gateway's Service (NodePort at the profile's `GATEWAY_NODE_*_PORT`,
+  `externalTrafficPolicy: Local`), that it runs on the control plane, that
+  the kind node maps the host's gateway ports to those NodePorts, and that
+  the node pod ranges sit inside the policy's exception; `kubeflow-gateway`;
+  the gateway answering on the host's port (`server: istio-envoy`); C7: the
+  gateway's ServiceAccount reads Secrets in `istio-system` and not in
+  `kubeflow` or `cert-manager`, Istio CNI's reads none, and
+  `istio-reader-service-account` (upstream's, cluster-wide Secret reads,
+  used only for multicluster, kept as shipped) creates no pod and changes no
+  Secret; and on a GitOps profile that Argo CD synced this commit healthy.
+  `--smoke` runs a restricted pod in `kubeflow` and checks it got an Istio
+  sidecar set up by CNI, with no `istio-init`; and a pod outside the mesh
+  that reaches the API server but not the gateway.
+- `uninstall.sh` refuses while anything later lives in the mesh: a later
+  component's Application, a pod in either kubeflow namespace, or a
+  VirtualService. Then it deletes the Application (or the files) and the
+  two namespaces, asking first.
 
-A break in what Argo CD applies here is undone by its self-heal (T8), so the
-negative cases for this layer are Argo CD's own.
+A break in what git sets here is undone by Argo CD's self-heal (T8),
+including a Deployment scaled down, so the negative cases for this layer
+are Argo CD's own.
 
 ## What has gone wrong before
 
-- **The HPAs failed the first sync** (above, patch 4): five retries, then the
+- **The HPAs failed the first sync** (patch 4): five retries, then the
   early stop named them.
-- **The gateway accepted connections and never answered** (patch 2): the
+- **The gateway accepted connections and never answered** (patch 3): the
   connection opened through kind and the NodePort, and the NetworkPolicy
   dropped it at the pod.
 - **The Application stayed OutOfSync after a good sync**: istiod's webhook
-  fields and an aggregated ClusterRole's rules, rewritten by their
-  controllers; Argo CD now ignores fields those two managers own.
+  `failurePolicy` and an aggregated ClusterRole's rules, rewritten by their
+  controllers. A first fix had Argo CD ignore fields those two managers own,
+  cluster-wide; the review showed anyone could hide a change behind those
+  names, so render keeps the fields out of git instead (patch 5).
 - **A hostPort gateway was planned and could not work** (patch 1).
+- **The review's other findings (before merge).** Without the HPAs nothing
+  set the replicas, so a scaled-down gateway was no drift; a first install
+  without Argo CD failed on the Sidecars in a namespace not yet created,
+  behind an apply whose errors were silenced; the refusals asked of an
+  account with no rights, so they could not fail; uninstall would have
+  deleted every later component's objects with the namespaces; the README
+  said the gateway authenticated through oauth2-proxy, which it does not
+  yet. All fixed as described above.
