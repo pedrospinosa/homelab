@@ -8,7 +8,8 @@
 #                       -edit and -view from the roles labelled for them
 #                       (Kubernetes' resources, and Istio's from
 #                       components/istio); kubeflow-view only reads, and not
-#                       Secrets; on a GitOps profile, that Argo CD has synced
+#                       Secrets; not even kubeflow-admin writes Istio routes,
+#                       gateways or policies (C7); on a GitOps profile, that Argo CD has synced
 #                       this commit and finds it healthy
 #   verify.sh --smoke   also: a service account bound to kubeflow-edit in a
 #                       throwaway namespace (as a Profile binds a
@@ -44,7 +45,23 @@ hl_check "the six Kubeflow ClusterRoles exist" exists kubeflow-admin kubeflow-ed
 hl_check "kubeflow-admin is filled in: it manages role bindings (from kubeflow-kubernetes-admin)" grants kubeflow-admin rbac.authorization.k8s.io rolebindings create
 hl_check "kubeflow-admin has everything kubeflow-edit has (it creates pods)" grants kubeflow-admin "" pods create
 hl_check "kubeflow-edit is filled in: it creates pods (from kubeflow-kubernetes-edit)" grants kubeflow-edit "" pods create
-hl_check "kubeflow-edit has Istio's resources (from components/istio's kubeflow-istio-edit)" grants kubeflow-edit networking.istio.io virtualservices create
+hl_check "kubeflow-edit reads Istio's resources (from components/istio's kubeflow-istio-edit)" grants kubeflow-edit networking.istio.io virtualservices get
+# Nobody in a Profile, its owner included, routes through the gateway or
+# changes its policies: /dex/ and /oauth2/ skip authentication only while
+# nothing else answers there (components/oauth2-proxy).
+no_istio_writes() {
+  local r v
+  # `! grants` would also pass on an API error: read the role first.
+  kc get clusterrole kubeflow-admin -o json | jq -e '(.rules | length) > 0' >/dev/null || return 1
+  for r in "networking.istio.io virtualservices" "networking.istio.io gateways" "security.istio.io authorizationpolicies" \
+           "security.istio.io requestauthentications"; do
+    for v in create update patch delete; do
+      # shellcheck disable=SC2086   # r is "GROUP RESOURCE"
+      ! grants kubeflow-admin $r "$v" || { echo "kubeflow-admin may $v $r"; return 1; }
+    done
+  done
+}
+hl_check "refused: kubeflow-admin (a Profile's owner) writes Istio routes, gateways or policies" no_istio_writes
 hl_check "kubeflow-view is filled in, only reads, and not Secrets" read_only
 if hl_gitops; then
   hl_check "Argo CD synced kubeflow-roles at its branch's GitHub commit, and finds it healthy" hl_app_synced kubeflow-roles
@@ -63,17 +80,18 @@ if (( smoke )); then
     kc -n "$ns" create rolebinding viewer --clusterrole=kubeflow-view --serviceaccount="$ns:viewer" >/dev/null
   }
   E="system:serviceaccount:$ns:editor" V="system:serviceaccount:$ns:viewer"
-  editor() { hl_can "$E" create pods -n "$ns" && hl_can "$E" get secrets -n "$ns" && hl_can "$E" create virtualservices.networking.istio.io -n "$ns"; }
+  editor() { hl_can "$E" create pods -n "$ns" && hl_can "$E" get secrets -n "$ns" && hl_can "$E" get virtualservices.networking.istio.io -n "$ns"; }
   editor_kept_in() {
     hl_cannot "$E" create pods -n default && hl_cannot "$E" get secrets -n kube-system \
       && hl_cannot "$E" create clusterrolebindings && hl_cannot "$E" create rolebindings -n "$ns" \
-      && hl_cannot "$E" delete namespaces
+      && hl_cannot "$E" delete namespaces && hl_cannot "$E" create virtualservices.networking.istio.io -n "$ns" \
+      && hl_cannot "$E" create authorizationpolicies.security.istio.io -n "$ns"
   }
   viewer() { hl_can "$V" list pods -n "$ns" && hl_cannot "$V" create pods -n "$ns" && hl_cannot "$V" get secrets -n "$ns"; }
   hl_check "smoke: a namespace with an editor and a viewer bound as a Profile binds them" bound
   if (( HL_LAST_OK )); then
-    hl_check "smoke: the editor creates pods, reads Secrets and creates VirtualServices in its namespace" editor
-    hl_check "smoke: refused: the editor elsewhere, cluster-wide, or binding roles (that is kubeflow-admin's)" editor_kept_in
+    hl_check "smoke: the editor creates pods, reads Secrets and VirtualServices in its namespace" editor
+    hl_check "smoke: refused: the editor elsewhere, cluster-wide, binding roles (kubeflow-admin's), or writing Istio routes or policies" editor_kept_in
     hl_check "smoke: the viewer lists pods, and is refused creating them or reading Secrets" viewer
   fi
 fi
