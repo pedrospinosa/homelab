@@ -127,6 +127,13 @@ ships in its manifests; see [components/kfp/README.md](components/kfp/README.md)
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
 
+On the platform profiles (P4, the multi-user cluster, being built):
+
+| Component | Namespace | What it does there |
+|---|---|---|
+| [`argocd`](components/argocd/README.md) | `argocd` | Applies every other component from git (C13); applied by script itself |
+| [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Certificates: Kubeflow's webhooks now, the gateway's wildcard later |
+
 ### What it costs at idle
 
 Measured with [`tests/idle-resources.sh`](tests/idle-resources.sh) on

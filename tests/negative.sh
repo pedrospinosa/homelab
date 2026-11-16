@@ -39,6 +39,11 @@ CASES=(
   "mlflow-down|mlflow|Deployment mlflow Available|kc -n mlflow scale deploy mlflow --replicas=0"
   "mlflow-secret|mlflow|Secret mlflow-s3 holds KFP's S3 credentials|kc -n mlflow delete secret mlflow-s3"
   "mlflow-nodeport|mlflow|NodePort mlflow-nodeport is 30888|kc -n mlflow delete svc mlflow-nodeport"
+  # Argo CD itself (P4-12): what it cannot heal on its own. A break in a
+  # component it applies is undone by its self-heal (T8), not by `hl up`.
+  "argocd-repo-secret|argocd|repository Secret repo-homelab holds the deploy key|kc -n argocd delete secret repo-homelab"
+  "argocd-repo-server|argocd|every Argo CD workload rolled out|kc -n argocd scale deploy argocd-repo-server --replicas=0"
+  "argocd-controller|argocd|every Argo CD workload rolled out|kc -n argocd scale statefulset argocd-application-controller --replicas=0"
 )
 
 only="${1:-}"

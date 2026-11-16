@@ -52,21 +52,44 @@ hl_check "shellcheck $SHELLCHECK_VERSION on every script" shellcheck_all
 
 # --- 2. kubeconform ----------------------------------------------------------
 
-k8s_version="${KIND_NODE_IMAGE#*:v}"; k8s_version="${k8s_version%%@*}"
+# Each component against the Kubernetes its profiles run: the platform
+# profiles' (TOOLS=platform) for the components they list, the standalone
+# profiles' for the rest.
+k8s_of() { local v="${1#*:v}"; printf '%s\n' "${v%%@*}"; }
+k8s_version="$(k8s_of "$KIND_NODE_IMAGE")"
+platform_k8s="$(k8s_of "$PLATFORM_KIND_NODE_IMAGE")"
+platform_components=" $(for p in $(hl_profiles); do
+  if grep -q '^TOOLS=platform' "profiles/$p.env"; then sed -n 's/^COMPONENTS="\(.*\)"$/\1/p' "profiles/$p.env"; fi
+done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
 grep -E '^components/[^/]+/manifests/.*\.yaml$' "$tmp/files" > "$tmp/manifests" || true
-kubeconform_all() {
-  xargs -a "$tmp/manifests" kubeconform -strict -summary -output text \
-    -kubernetes-version "$k8s_version" \
+: > "$tmp/manifests-standalone"; : > "$tmp/manifests-platform"
+standalone_components=" $(for p in $(hl_profiles); do
+  if ! grep -q '^TOOLS=platform' "profiles/$p.env"; then sed -n 's/^COMPONENTS="\(.*\)"$/\1/p' "profiles/$p.env"; fi
+done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+# A component on both kinds of profile is validated against both; one on
+# neither (not installed yet) against the standalone version.
+while read -r f; do
+  c="${f#components/}"; c="${c%%/*}"
+  [[ "$platform_components" == *" $c "* ]] && echo "$f" >> "$tmp/manifests-platform"
+  if [[ "$standalone_components" == *" $c "* || "$platform_components" != *" $c "* ]]; then echo "$f" >> "$tmp/manifests-standalone"; fi
+done < "$tmp/manifests"
+kubeconform_set() {  # list version: validate the manifests in list against that Kubernetes
+  [[ -s "$1" ]] || { echo "Summary: no manifests" > "$1.out"; return 0; }
+  xargs -a "$1" kubeconform -strict -summary -output text \
+    -kubernetes-version "$2" \
     -schema-location default \
     -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-    -ignore-missing-schemas >"$tmp/kc.out" 2>&1
+    -ignore-missing-schemas >"$1.out" 2>&1
 }
-hl_check "kubeconform on $(wc -l < "$tmp/manifests") rendered manifests (Kubernetes $k8s_version)" kubeconform_all
-if (( HL_LAST_OK )); then
-  printf '      %s\n' "$(tail -1 "$tmp/kc.out")"
-else
-  grep -vE ' is valid$' "$tmp/kc.out" | sed 's/^/      /' | head -40
-fi
+for set in standalone:"$k8s_version" platform:"$platform_k8s"; do
+  list="$tmp/manifests-${set%%:*}"
+  hl_check "kubeconform on $(wc -l < "$list") ${set%%:*} manifests (Kubernetes ${set#*:})" kubeconform_set "$list" "${set#*:}"
+  if (( HL_LAST_OK )); then
+    printf '      %s\n' "$(tail -1 "$list.out")"
+  else
+    grep -vE ' is valid$' "$list.out" | sed 's/^/      /' | head -40
+  fi
+done
 
 # --- 3. C3: pins live in versions.env only -------------------------------------
 #
@@ -130,9 +153,13 @@ python3 -I - "$tmp/files" > "$tmp/secrets.out" <<'PY'
 import sys, yaml
 # C8: upstream KFP ships these with public default credentials. Trainer and
 # JobSet ship their webhook-certificate Secrets empty, for the controllers to
-# fill in; they must stay empty.
+# fill in, and Argo CD its server and notifications Secrets, which it fills
+# itself; they must stay empty.
 CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
-EMPTY_ALLOWLIST = {"jobset-webhook-server-cert", "kubeflow-trainer-webhook-cert"}
+EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": "components/trainer/manifests/",
+                   "kubeflow-trainer-webhook-cert": "components/trainer/manifests/",
+                   "argocd-secret": "components/argocd/manifests/",
+                   "argocd-notifications-secret": "components/argocd/manifests/"}
 bad = []
 for path in open(sys.argv[1]).read().split():
     if not path.endswith((".yaml", ".yml", ".tmpl")):
@@ -147,7 +174,7 @@ for path in open(sys.argv[1]).read().split():
         name = (d.get("metadata") or {}).get("name")
         if name in CREDENTIAL_ALLOWLIST and "/manifests/" in path:
             continue
-        if name in EMPTY_ALLOWLIST and not d.get("data") and not d.get("stringData"):
+        if name in EMPTY_ALLOWLIST and path.startswith(EMPTY_ALLOWLIST[name]) and not d.get("data") and not d.get("stringData"):
             continue
         bad.append(f"{path}: Secret {name}")
 if bad:
@@ -168,7 +195,7 @@ import sys, yaml
 CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "ClusterRoleBinding",
                   "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
                   "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
-                  "ClusterWorkflowTemplate"}
+                  "ClusterWorkflowTemplate", "ClusterIssuer"}
 bad = []
 for path in open(sys.argv[1]).read().split():
     for d in yaml.safe_load_all(open(path)):
