@@ -18,6 +18,7 @@ hl_load_profile
 hl_require jq
 m="$HL_ROOT/components/argocd/manifests"
 
+hl_restore_replicas "$m/03-argocd.yaml"
 hl_apply -f "$m/01-namespace.yaml" >/dev/null
 hl_apply -f "$m/02-crds.yaml" >/dev/null
 kc wait --for=condition=established --timeout=120s \
