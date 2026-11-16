@@ -35,7 +35,8 @@ desired="$(printf '%s' "$src" | python3 -I "$HL_ROOT/components/dex/secrets.py" 
 restart=0
 for s in dex-oidc-client dex-github; do
   want="$(printf '%s' "$desired" | jq -cS --arg n "$s" '.items[] | select(.metadata.name == $n) | .data' | sha256sum)"
-  have="$(kc -n auth get secret "$s" -o json 2>/dev/null | jq -cS '.data' | sha256sum)"
+  # Missing reads as different; an API error then stops the apply below.
+  have="$(kc -n auth get secret "$s" -o json 2>/dev/null | jq -cS '.data' | sha256sum)" || have=""
   if [[ "$have" != "$want" ]]; then
     printf '%s' "$desired" | jq --arg n "$s" '.items[] | select(.metadata.name == $n)' | hl_apply -f - >/dev/null
     ok "dex: Secret $s set"

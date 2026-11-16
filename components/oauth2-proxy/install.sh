@@ -47,7 +47,8 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
 fi
 # Who may log in: the list, as it is now, every time.
 want="$(printf '%s\n' "$users" | sha256sum | cut -d' ' -f1)"
-have="$(kc -n oauth2-proxy get secret oauth2-proxy-users -o jsonpath='{.data.emails}' 2>/dev/null | base64 -d | sha256sum | cut -d' ' -f1)"
+# Missing reads as different; an API error then stops the apply below.
+have="$(kc -n oauth2-proxy get secret oauth2-proxy-users -o jsonpath='{.data.emails}' 2>/dev/null | base64 -d | sha256sum | cut -d' ' -f1)" || have=""
 if [[ "$have" != "$want" ]]; then
   printf '%s\n' "$users" | python3 -I -c '
 import base64, json, sys
