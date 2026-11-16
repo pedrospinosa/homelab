@@ -26,7 +26,12 @@ today (Kubeflow 26.03.1's kind), and 1.37, theirs after the upgrade to
      still has one source (C6);
    - server-side apply, pruning off (P4-13);
    - a finalizer, so deleting the Application deletes what it applied: that
-     is the component's uninstall.
+     is the component's uninstall. Argo CD keeps what is marked to survive
+     its Application (`helm.sh/resource-policy: keep`, which upstream charts
+     put on their CRDs, and `Delete=false`), so a hand-deleted Application
+     cannot take every custom resource or a shared namespace with it;
+     `hl_app_uninstall` deletes those afterwards, from the component's
+     manifests.
 3. Argo CD reads **GitHub**, not this disk. So `hl_app_install` first checks
    that the revision is on GitHub at exactly this checkout's commit, with no
    uncommitted change under `components/`, and refuses otherwise: push first.
@@ -62,6 +67,18 @@ itself it is the usual `kubectl diff` of its manifests.
 its Application OutOfSync, flagged "requires pruning". `hl_app_install` then
 names it and stops; delete it on purpose. That is the point of having
 pruning off at first: nothing disappears because a line went missing.
+
+## What Argo CD does not count as drift
+
+Nothing: Argo CD is told to ignore no field. It compares only the fields git
+sets, so where a controller rewrites a field on purpose, the component's
+`render.sh` leaves that field out of git, or sets it to the value the
+controller writes (`components/istio`: istiod's webhook `failurePolicy`, an
+aggregated ClusterRole's `rules`). The same holds for `hl diff` on a profile
+without Argo CD (C12), and a person's edit of any field git sets is still
+drift and still reverted. A first version ignored fields by their field
+manager, cluster-wide; anyone could have hidden a change by applying under
+that manager's name, so it was dropped before merge.
 
 ## The repository credential
 

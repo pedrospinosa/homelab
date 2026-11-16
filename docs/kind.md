@@ -128,6 +128,7 @@ already proven unreliable for object-store traffic.
 | 2746 | 32746 | later | `argo-server` | upstream service port; KFP standalone does not ship the server |
 | 8888 | 30888 | P3-4 | MLflow (`components/mlflow`) | reserved first for KFP API debugging; given to MLflow, whose UI and API the host reaches here |
 | 80, 443 | 80, 443 | later | ingress controller | ingress-nginx's [kind manifest](https://github.com/kubernetes/ingress-nginx/blob/main/deploy/static/provider/kind/deploy.yaml) binds `hostPort` 80/443 on the node labelled `ingress-ready=true`, which is why the control plane carries that label |
+| 8880, 8443 (`platform`), 18880, 18443 (`platform-test`) | 30008, 30043 | P4-2 | Istio's ingress gateway (`components/istio`) | a NodePort, not a hostPort: see the platform profiles below |
 
 Nothing on the host listens on any of these today; `ss -ltn` shows only
 sshd and the stub resolver.
@@ -505,13 +506,24 @@ API server issues service-account tokens as `https://kubernetes.default.svc`,
 which the distribution's oauth2-proxy and Istio expect of in-cluster tokens,
 and there is a second worker.
 
-**How the gateway gets 8443 and 8880.** kind maps the host ports to ports 443
-and 80 of the control-plane node, the node labelled `ingress-ready=true`: the
-pattern ingress-nginx's kind setup uses. Kubeflow's `istio-ingressgateway`
-has no host port of its own and runs anywhere, so the Istio component will
-pin it to that node (node selector on `ingress-ready`, a toleration for the
-control-plane taint) with `hostPort` 80 and 443. The alternative, a NodePort
-behind the mapping, would have had to be chosen here, before creation.
+**How the gateway gets 8443 and 8880.** kind maps the host ports to NodePorts
+30043 and 30008 on the control-plane node (`GATEWAY_NODE_HTTPS_PORT`,
+`GATEWAY_NODE_HTTP_PORT`, set by each platform profile), and the Istio
+component makes the gateway's Service a NodePort on those; lint checks the
+two agree. The gateway pod runs on that same node and its Service has
+`externalTrafficPolicy: Local`, so traffic reaches it unNATed, with its
+client's address, and its NetworkPolicy can tell the cluster's own pods
+(which it refuses) from everyone else. Both ports sit in the NodePort range's
+static band (30000 to 30085 for the default range), which the API server
+never assigns on its own, so no Service created earlier can hold them.
+
+P4-1 first planned the ingress-nginx pattern instead, the gateway pod taking
+the node's own 80 and 443 as `hostPort`; that cannot work, because
+`istio-system` enforces the restricted Pod Security standard, which forbids
+a hostPort, and relaxing it would weaken istiod too. The mapping is
+create-time, and it changed before any platform cluster depended on it
+(`platform-test` was recreated; `platform` did not exist). The standalone
+profiles keep the node's 80 and 443, as the live cluster was created (C5).
 
 Two kinds and two kubectls live side by side in `~/.local/bin`, each under its
 version (`kind-<version>`, `kubectl-<version>`), and every script calls them

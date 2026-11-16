@@ -237,6 +237,28 @@ PY
 }
 hl_check "every profile renders its kind config, one mapping per published port" profiles_render
 
+# The gateway's node ports live in two places, the platform profiles (kind's
+# containerPort, fixed at creation) and the Istio Service's nodePorts
+# (components/istio/render.sh): they must agree, or the host's gateway ports
+# lead nowhere and the fix is a new cluster.
+gateway_nodeports() {
+  local p want
+  want="$(python3 -I -c '
+import sys, yaml
+for d in yaml.safe_load_all(open(sys.argv[1])):
+    if d and d["kind"] == "Service" and d["metadata"]["name"] == "istio-ingressgateway":
+        ports = {p["name"]: p.get("nodePort") for p in d["spec"]["ports"]}
+        print(ports["http2"], ports["https"])' components/istio/manifests/03-istio.yaml)"
+  [[ -n "$want" ]] || { echo "no istio-ingressgateway Service in components/istio/manifests/03-istio.yaml"; return 1; }
+  for p in $(hl_profiles); do
+    # shellcheck source=/dev/null
+    ( set -a; source profiles/common.env; source "profiles/$p.env"
+      [[ "${TOOLS:-}" != platform || "$GATEWAY_NODE_HTTP_PORT $GATEWAY_NODE_HTTPS_PORT" == "$want" ]] ) \
+      || { echo "$p: GATEWAY_NODE_*_PORT differ from the gateway's nodePorts ($want)"; return 1; }
+  done
+}
+hl_check "the platform profiles' gateway node ports are the Istio gateway's nodePorts" gateway_nodeports
+
 # --- 6. profiles don't collide -----------------------------------------------
 
 no_shared_ports() {

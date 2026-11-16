@@ -5,6 +5,7 @@
 # one component applied by script, and it applies the rest (C13).
 argocd
 cert-manager
+istio
 # The standalone profiles.
 kfp
 trainer

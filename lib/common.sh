@@ -661,13 +661,36 @@ hl_app_install() {
 
 # hl_app_uninstall C: delete C's Application, which deletes what it applied
 # (its finalizer), and wait until it is gone (C13). Refused while Argo CD's
-# controller is not running: the finalizer would never run.
+# controller is not running: the finalizer would never run. Argo CD keeps
+# what is marked to survive its Application (`helm.sh/resource-policy: keep`,
+# which upstream charts put on their CRDs, and `Delete=false`), so that
+# deleting an Application by hand cannot take every custom resource or a
+# shared namespace with it; uninstall removes those itself, from the
+# component's own manifests, so it still removes all that install added.
 hl_app_uninstall() {
-  local rc=0
+  local rc=0 kept
+  hl_require python3-yaml
   hl_app_json "$1" >/dev/null || rc=$?
-  (( rc == 1 )) && return 0
-  (( rc == 0 )) || die "gitops: cannot read Application $1"
-  [[ "$(kc -n argocd get statefulset argocd-application-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" -ge 1 ]] \
-    || die "gitops: Argo CD's application controller is not running; deleting $1 now would leave it stuck"
-  kc -n argocd delete application "$1" --wait=true --timeout=600s >/dev/null
+  if (( rc == 0 )); then
+    [[ "$(kc -n argocd get statefulset argocd-application-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" -ge 1 ]] \
+      || die "gitops: Argo CD's application controller is not running; deleting $1 now would leave it stuck"
+    kc -n argocd delete application "$1" --wait=true --timeout=600s >/dev/null
+  elif (( rc != 1 )); then
+    die "gitops: cannot read Application $1"
+  fi
+  kept="$(mktemp)"
+  python3 -I - "$HL_ROOT/components/$1/manifests" > "$kept" <<'PY'
+import glob, sys, yaml
+docs = []
+for f in sorted(glob.glob(f"{sys.argv[1]}/*.yaml")):
+    for d in yaml.safe_load_all(open(f)):
+        a = (d or {}).get("metadata", {}).get("annotations") or {}
+        if a.get("helm.sh/resource-policy") == "keep" or "Delete=false" in a.get("argocd.argoproj.io/sync-options", ""):
+            docs.append(d)
+print(yaml.safe_dump_all(docs, sort_keys=False), end="")
+PY
+  if [[ -s "$kept" ]]; then
+    kc delete --ignore-not-found --timeout=300s -f "$kept" >/dev/null || { rm -f "$kept"; die "gitops: could not delete what Argo CD kept of $1"; }
+  fi
+  rm -f "$kept"
 }

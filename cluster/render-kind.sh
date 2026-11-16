@@ -19,19 +19,19 @@ hl_load_profile
 hl_require envsubst python3-yaml
 
 # shellcheck disable=SC2016   # the literal list envsubst substitutes
-vars='${CLUSTER_NAME} ${KIND_NODE_IMAGE} ${API_PORT} ${KFP_UI_PORT} ${S3_PORT} ${PORT_30888} ${ARGO_PORT} ${GATEWAY_HTTP_PORT} ${GATEWAY_HTTPS_PORT}'
+vars='${CLUSTER_NAME} ${KIND_NODE_IMAGE} ${API_PORT} ${KFP_UI_PORT} ${S3_PORT} ${PORT_30888} ${ARGO_PORT} ${GATEWAY_HTTP_PORT} ${GATEWAY_HTTPS_PORT} ${GATEWAY_NODE_HTTP_PORT} ${GATEWAY_NODE_HTTPS_PORT}'
 
 # Every port must be set by the profile, empty or not: an unset one (a typo,
 # a forgotten line) would otherwise drop a create-time mapping silently.
-for v in API_PORT KFP_UI_PORT S3_PORT PORT_30888 ARGO_PORT GATEWAY_HTTP_PORT GATEWAY_HTTPS_PORT; do
+for v in API_PORT KFP_UI_PORT S3_PORT PORT_30888 ARGO_PORT GATEWAY_HTTP_PORT GATEWAY_HTTPS_PORT GATEWAY_NODE_HTTP_PORT GATEWAY_NODE_HTTPS_PORT; do
   [[ -n "${!v+x}" ]] || die "render-kind: profile '$HL_PROFILE' does not set $v (set it, empty if unpublished)"
 done
 [[ -n "$API_PORT" ]] || die "render-kind: profile '$HL_PROFILE' has an empty API_PORT"
-# The gateway is both ports or neither.
+# The gateway is all four ports (host and node side) or none.
 gateway=0
-if [[ -n "$GATEWAY_HTTP_PORT" && -n "$GATEWAY_HTTPS_PORT" ]]; then gateway=1
-elif [[ -n "$GATEWAY_HTTP_PORT$GATEWAY_HTTPS_PORT" ]]; then
-  die "render-kind: profile '$HL_PROFILE' sets one gateway port and not the other"
+if [[ -n "$GATEWAY_HTTP_PORT" && -n "$GATEWAY_HTTPS_PORT" && -n "$GATEWAY_NODE_HTTP_PORT" && -n "$GATEWAY_NODE_HTTPS_PORT" ]]; then gateway=1
+elif [[ -n "$GATEWAY_HTTP_PORT$GATEWAY_HTTPS_PORT$GATEWAY_NODE_HTTP_PORT$GATEWAY_NODE_HTTPS_PORT" ]]; then
+  die "render-kind: profile '$HL_PROFILE' sets some of the gateway's four ports and not all"
 fi
 platform=0
 [[ "${TOOLS:-}" == platform ]] && platform=1

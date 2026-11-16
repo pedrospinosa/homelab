@@ -134,11 +134,17 @@ nodes:
   # reverse proxy is an alternative to a cluster ingress, not a companion, and
   # adding the ingress later without these would cost a full rebuild.
   # docs/kind.md has the trade in full, including the 8000/8443 middle path.
-  - containerPort: 80
+  #
+  # The node-side ports are GATEWAY_NODE_HTTP_PORT and GATEWAY_NODE_HTTPS_PORT
+  # (profiles/common.env: 80 and 443, as above). The platform profiles map to
+  # NodePorts 30008 and 30043 instead: their Istio gateway is a NodePort
+  # Service there, since istio-system enforces the restricted Pod Security
+  # standard, which forbids a pod's hostPort (docs/kind.md).
+  - containerPort: ${GATEWAY_NODE_HTTP_PORT}
     hostPort: ${GATEWAY_HTTP_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
-  - containerPort: 443
+  - containerPort: ${GATEWAY_NODE_HTTPS_PORT}
     hostPort: ${GATEWAY_HTTPS_PORT}
     listenAddress: "0.0.0.0"
     protocol: TCP
