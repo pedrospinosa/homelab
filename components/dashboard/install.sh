@@ -52,7 +52,9 @@ for (( i = 0; i < 60; i++ )); do
 done
 (( i < 60 )) || die "dashboard: cert-manager did not inject the PodDefaults webhook's CA in 2 min"
 
-printf '%s' "$desired" | hl_apply -f - >/dev/null
+# The list decides what a Profile says: a field changed by hand (its owner,
+# say) is taken back rather than stopping the install on the conflict.
+printf '%s' "$desired" | HL_FORCE_CONFLICTS=1 hl_apply -f - >/dev/null
 # Each Profile's namespace, with its owner's binding: what the controller
 # makes (a Profile has no status to wait on).
 names="$(jq -r '.items[].metadata.name' <<<"$desired")"
