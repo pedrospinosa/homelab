@@ -21,8 +21,8 @@ case "${1:-}" in --smoke*) smoke=1 ;; "") ;; *) die "Unknown argument: $1" ;; es
 established() { [[ "$(kc get crd "$1" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" == True ]]; }
 rolled_out() {
   local bad
-  bad="$(kc -n cert-manager get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.replicas}{" "}{.status.replicas}{" "}{.status.updatedReplicas}{" "}{.status.availableReplicas}{"\n"}{end}' \
-    | awk '$2 != $3 || $2 != $4 || $2 != $5 { print $1 }')"
+  bad="$(kc -n cert-manager get deploy -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.replicas}{" "}{.status.replicas}{" "}{.status.updatedReplicas}{" "}{.status.availableReplicas}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{"\n"}{end}' \
+    | awk '$2 != $3 || $2 != $4 || $2 != $5 || $6 != $7 { print $1 }')"
   [[ -z "$bad" && "$(kc -n cert-manager get deploy -o name | wc -l)" == 3 ]]
 }
 issuer_ready() { [[ "$(kc get clusterissuer kubeflow-self-signing-issuer -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == True ]]; }
@@ -35,6 +35,11 @@ done
 hl_check "cert-manager, cainjector and webhook rolled out" rolled_out
 hl_check "ClusterIssuer kubeflow-self-signing-issuer Ready" issuer_ready
 hl_check "namespace cert-manager enforces the restricted Pod Security standard" restricted
+# C7: an ordinary workload must not mint certificates for the cluster or read
+# cert-manager's keys.
+DEF="system:serviceaccount:default:default"
+hl_check "refused: a pod's default ServiceAccount creates ClusterIssuers" hl_cannot "$DEF" create clusterissuers.cert-manager.io
+hl_check "refused: a pod's default ServiceAccount reads secrets in cert-manager" hl_cannot "$DEF" get secrets -n cert-manager
 if hl_gitops; then
   hl_check "Argo CD synced $(hl_gitops_revision) at its GitHub commit, and finds it healthy" hl_app_synced cert-manager
 fi

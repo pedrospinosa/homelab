@@ -75,7 +75,11 @@ case "$verb" in
     "$HL_ROOT/cluster/up.sh"
     for img in $IMAGES; do "$HL_ROOT/images/$img/build.sh"; done
     run_components install.sh
-    ok "$CLUSTER_NAME is up. Next: ./hl -p $HL_PROFILE verify"
+    if hl_gitops && [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]]; then
+      ok "$CLUSTER_NAME: Argo CD and the Applications are applied, NOT synced (P4-15): read each diff in Argo CD, sync them in components/ORDER's order, then ./hl -p $HL_PROFILE verify"
+    else
+      ok "$CLUSTER_NAME is up. Next: ./hl -p $HL_PROFILE verify"
+    fi
     ;;
 
   down)
@@ -121,9 +125,17 @@ case "$verb" in
       # its sync status is the diff (C13): drift unless it is synced, at the
       # commit its branch is on GitHub, and healthy.
       if hl_gitops && [[ "$c" != argocd ]]; then
-        st="$(hl_app_status "$c")"
-        if hl_app_synced "$c"; then ok "$c: Argo CD synced, healthy (${st##* })"
-        else err "$c: Argo CD: ${st:-no Application}"; (( rc < 1 )) && rc=1; fi
+        # The Application itself first: a change made in Argo CD's UI (another
+        # branch, auto-sync turned on) is drift too.
+        if why="$(hl_app_spec_ok "$c")"; then :
+        else err "$c: its Application is not this profile's: ${why//$'\n'/; }"; (( rc < 1 )) && rc=1; fi
+        set +e; hl_app_synced "$c"; r=$?; set -e
+        st="$(hl_app_status "$c" 2>/dev/null || true)"
+        case "$r" in
+          0) ok "$c: Argo CD synced, healthy (${st##* })" ;;
+          1) err "$c: Argo CD: ${st:-no Application}"; (( rc < 1 )) && rc=1 ;;
+          *) err "$c: cannot ask GitHub or the cluster"; rc=2 ;;
+        esac
         if [[ -x "$HL_ROOT/components/$c/drift.sh" ]]; then
           set +e; "$HL_ROOT/components/$c/drift.sh"; r=$?; set -e
           case "$r" in

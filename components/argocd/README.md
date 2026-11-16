@@ -31,12 +31,28 @@ today (Kubeflow 26.03.1's kind), and 1.37, theirs after the upgrade to
    that the revision is on GitHub at exactly this checkout's commit, with no
    uncommitted change under `components/`, and refuses otherwise: push first.
 4. It waits until Argo CD has synced that commit and finds the component
-   healthy, or stops early and says why.
+   healthy, or stops early and says why: a sync of that commit that failed
+   after its retries (five, with backoff), or objects git no longer has.
+   A sync of this commit that already failed is started again: Argo CD does
+   not retry a failed commit on its own.
+
+GitHub is asked through `GITOPS_REPO_URL` in its HTTPS form, with this box's
+git login, never prompting and for at most 30 s: an unreachable GitHub is an
+error, never "not pushed" or drift. `verify` and `hl diff` also check each
+Application against what the profile would generate (repository, branch,
+path, sync mode, no pruning), so a change made in Argo CD's UI is drift. The
+sync-wave annotation is each component's place in `ORDER`; Argo CD reads waves
+only inside an Application, so the order comes from `hl up` installing in
+`ORDER` and waiting for each.
+
+A component whose Secrets live in its own namespace applies its namespace
+file itself before creating them: Argo CD would create the namespace only
+when it syncs.
 
 | Profile | Follows | Syncs |
 |---|---|---|
 | `platform-test` | the branch this checkout is on (the branch under test); `HL_GITOPS_REVISION` overrides | automatically, with self-heal: a hand edit is reverted |
-| `platform` | `master` | only on request, after the diff Argo CD shows has been read (P4-15): `install.sh` applies the Application and reports what a sync would do |
+| `platform` | `master` | only on request, after the diff Argo CD shows has been read (P4-15): `install.sh` applies the Application and reports it is not synced; `hl up` ends by saying so; a person syncs each, in `ORDER`'s order |
 
 `hl diff` on a GitOps profile reports each Application: drift unless it is
 synced, at the commit its branch is on GitHub, and healthy. For Argo CD
@@ -49,6 +65,10 @@ pruning off at first: nothing disappears because a line went missing.
 
 ## The repository credential
 
+`argocd-server` admits only the `argocd` namespace (render patches upstream's
+policy, which admits everything), so no workload can reach Argo CD's API and
+try its admin login; `verify --smoke` proves it both ways.
+
 The repository is private (D7). Argo CD reads it with a **read-only deploy
 key** on `dagship-io/homelab` alone (title `argocd-homelab`), whose private
 half lives outside the repository at `HL_DEPLOY_KEY`
@@ -57,16 +77,26 @@ the repository Secret `repo-homelab`, giving it to kubectl as a file, never
 as an argument, and keeps it if present; `drift.sh` compares the Secret's key
 with the file's by checksum, never printing either.
 
-To make a new key (on a new box, or to rotate):
+To rotate it (both platform clusters use the same key file, so both move):
 
 ```bash
-ssh-keygen -t ed25519 -N '' -C 'argocd@homelab (read-only deploy key)' -f ~/.config/homelab/argocd-deploy-key
-gh repo deploy-key add ~/.config/homelab/argocd-deploy-key.pub --repo dagship-io/homelab --title argocd-homelab
+mkdir -p -m 700 ~/.config/homelab
+ssh-keygen -t ed25519 -N '' -C 'argocd@homelab (read-only deploy key)' -f ~/.config/homelab/argocd-deploy-key.new
+gh repo deploy-key add ~/.config/homelab/argocd-deploy-key.new.pub --repo dagship-io/homelab --title argocd-homelab-new
+mv ~/.config/homelab/argocd-deploy-key.new ~/.config/homelab/argocd-deploy-key
+mv ~/.config/homelab/argocd-deploy-key.new.pub ~/.config/homelab/argocd-deploy-key.pub
 ```
 
-then delete the old key on GitHub, `kubectl -n argocd delete secret
-repo-homelab`, and `./hl -p <profile> up`. `gh` adds it read-only unless told
-`--allow-write`. Deploy keys must be allowed for the `dagship-io`
+then, for each platform cluster that exists, replace its Secret and let
+`up` recreate it from the new key:
+
+```bash
+~/.local/bin/kubectl-<platform kubectl version> --context kind-homelab-kf-test -n argocd delete secret repo-homelab
+./hl -p platform-test up
+```
+
+(and `kind-homelab-kf` with `-p platform`), and only then delete the old key
+on GitHub. `gh` adds a key read-only unless told `--allow-write`. Deploy keys must be allowed for the `dagship-io`
 organization (Settings → Member privileges → Deploy keys); they are, since
 2026-11-16. The key was checked: it clones, and it is refused a push.
 
@@ -80,10 +110,12 @@ ssh -L 8081:localhost:8081 homelab \
   "~/.local/bin/kubectl-v1.36.6 --context kind-homelab-kf-test -n argocd port-forward svc/argocd-server 8081:443"
 ```
 
-then `https://localhost:8081`, user `admin`, password from
-`kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`
-on the box. (`kind-homelab-kf` for `platform`; the kubectl version is the
-platform profiles' in `versions.env`.)
+then `https://localhost:8081`, user `admin`, password from (on the box)
+`~/.local/bin/kubectl-v1.36.6 --context kind-homelab-kf-test -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
+Use `kind-homelab-kf` for `platform`; the kubectl version is the platform
+profiles' in `versions.env`. The admin account stays, behind the
+NetworkPolicy above and only reachable by someone who can port-forward,
+that is, who already administers the cluster.
 
 ## Files
 
@@ -104,6 +136,11 @@ platform profiles' in `versions.env`.)
 - **An install waited 15 minutes for nothing.** In T8, an object left behind
   by a reverted branch kept its Application OutOfSync (pruning off), and the
   wait could never end. It now names such objects and stops.
+- **The review's findings (before merge).** A failed automated sync is not
+  retried by Argo CD for the same commit, and the wait would not have seen
+  it; any pod could reach Argo CD's API; a change made in the UI was
+  invisible; errors reaching GitHub or the cluster read as drift. All fixed
+  as described above.
 - **A finalizer warning.** Kubernetes 1.36 warns on a finalizer without a
   path; the Applications use `resources-finalizer.argocd.argoproj.io/foreground`,
   the same cascade as the bare name.

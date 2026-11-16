@@ -43,6 +43,7 @@ CASES=(
   # component it applies is undone by its self-heal (T8), not by `hl up`.
   "argocd-repo-secret|argocd|repository Secret repo-homelab holds the deploy key|kc -n argocd delete secret repo-homelab"
   "argocd-repo-server|argocd|every Argo CD workload rolled out|kc -n argocd scale deploy argocd-repo-server --replicas=0"
+  "argocd-controller|argocd|every Argo CD workload rolled out|kc -n argocd scale statefulset argocd-application-controller --replicas=0"
 )
 
 only="${1:-}"

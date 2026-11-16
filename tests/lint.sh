@@ -63,9 +63,15 @@ platform_components=" $(for p in $(hl_profiles); do
 done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
 grep -E '^components/[^/]+/manifests/.*\.yaml$' "$tmp/files" > "$tmp/manifests" || true
 : > "$tmp/manifests-standalone"; : > "$tmp/manifests-platform"
+standalone_components=" $(for p in $(hl_profiles); do
+  if ! grep -q '^TOOLS=platform' "profiles/$p.env"; then sed -n 's/^COMPONENTS="\(.*\)"$/\1/p' "profiles/$p.env"; fi
+done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+# A component on both kinds of profile is validated against both; one on
+# neither (not installed yet) against the standalone version.
 while read -r f; do
   c="${f#components/}"; c="${c%%/*}"
-  if [[ "$platform_components" == *" $c "* ]]; then echo "$f" >> "$tmp/manifests-platform"; else echo "$f" >> "$tmp/manifests-standalone"; fi
+  [[ "$platform_components" == *" $c "* ]] && echo "$f" >> "$tmp/manifests-platform"
+  if [[ "$standalone_components" == *" $c "* || "$platform_components" != *" $c "* ]]; then echo "$f" >> "$tmp/manifests-standalone"; fi
 done < "$tmp/manifests"
 kubeconform_set() {  # list version: validate the manifests in list against that Kubernetes
   [[ -s "$1" ]] || { echo "Summary: no manifests" > "$1.out"; return 0; }
@@ -150,8 +156,10 @@ import sys, yaml
 # fill in, and Argo CD its server and notifications Secrets, which it fills
 # itself; they must stay empty.
 CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
-EMPTY_ALLOWLIST = {"jobset-webhook-server-cert", "kubeflow-trainer-webhook-cert",
-                   "argocd-secret", "argocd-notifications-secret"}
+EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": "components/trainer/manifests/",
+                   "kubeflow-trainer-webhook-cert": "components/trainer/manifests/",
+                   "argocd-secret": "components/argocd/manifests/",
+                   "argocd-notifications-secret": "components/argocd/manifests/"}
 bad = []
 for path in open(sys.argv[1]).read().split():
     if not path.endswith((".yaml", ".yml", ".tmpl")):
@@ -166,7 +174,7 @@ for path in open(sys.argv[1]).read().split():
         name = (d.get("metadata") or {}).get("name")
         if name in CREDENTIAL_ALLOWLIST and "/manifests/" in path:
             continue
-        if name in EMPTY_ALLOWLIST and not d.get("data") and not d.get("stringData"):
+        if name in EMPTY_ALLOWLIST and path.startswith(EMPTY_ALLOWLIST[name]) and not d.get("data") and not d.get("stringData"):
             continue
         bad.append(f"{path}: Secret {name}")
 if bad:

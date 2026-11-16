@@ -1,4 +1,4 @@
-# Rendered by components/argocd/render.sh from argoproj/argo-cd manifests/install.yaml @ v3.6.1. Do not edit.
+# Rendered by components/argocd/render.sh from argoproj/argo-cd manifests/install.yaml @ v3.6.1 (+ argocd-server ingress from argocd only). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -3308,7 +3308,10 @@ metadata:
   namespace: argocd
 spec:
   ingress:
-  - {}
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: argocd
   podSelector:
     matchLabels:
       app.kubernetes.io/name: argocd-server

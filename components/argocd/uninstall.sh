@@ -24,11 +24,16 @@ elif (( ! yes && ! live )); then
   read -rp "Uninstall Argo CD from '$CLUSTER_NAME'? [y/N] " go
   [[ "$go" =~ ^[yY]([eE][sS])?$ ]] || die "Left in place."
 fi
-left="$(kc -n argocd get applications -o name 2>/dev/null || true)"
-[[ -z "$left" ]] || die "argocd: Applications still exist (${left//$'\n'/ }); uninstall those components first."
+# An Application left behind would never lose its finalizer once the
+# controller is gone, and the CRD's deletion would wait on it forever; so a
+# failed list is a stop, not an empty one.
+if kc get crd applications.argoproj.io >/dev/null 2>&1; then
+  left="$(kc -n argocd get applications -o name)" || die "argocd: cannot list Applications; not removing anything"
+  [[ -z "$left" ]] || die "argocd: Applications still exist (${left//$'\n'/ }); uninstall those components first."
+fi
 
-kc -n argocd delete secret repo-homelab --ignore-not-found >/dev/null
+kc -n argocd delete secret repo-homelab --ignore-not-found --timeout=120s >/dev/null
 for f in 03-argocd.yaml 02-crds.yaml 01-namespace.yaml; do
-  kc delete --ignore-not-found -f "$m/$f" >/dev/null
+  kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
 done
 ok "argocd removed from $CLUSTER_NAME"
