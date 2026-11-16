@@ -25,8 +25,21 @@ carries a label naming them:
 - each later Kubeflow application adds its own (Pipelines, for instance, adds
   pipeline runs), so the roles grow as components arrive.
 
-A binding is always a RoleBinding in one namespace. Nothing here grants
-anything cluster-wide.
+A binding is always a RoleBinding in one namespace, and no rule here grants
+anything cluster-wide. **That keeps someone inside their namespace only
+with three things the cluster adds:**
+
+- **Pod Security on every Profile's namespace, at least `baseline`.** An
+  editor creates pods; without it, one privileged or hostPath pod is root on
+  the node, and on kind that is the cluster. The Profiles component must
+  label every Profile's namespace (upstream's `kubeflow-pss` overlay does
+  `baseline`). `verify --smoke` labels its namespace the same way and
+  asserts a privileged pod is refused.
+- **No Service `externalIPs`** (CVE-2020-8554): the platform profiles' API
+  server runs the `DenyServiceExternalIPs` admission plugin (docs/kind.md).
+- **No Kubernetes Ingress on the gateway:** editors may create Ingresses,
+  and Istio serves those of class `istio` on the gateway unless told not to;
+  components/istio turns it off.
 
 ## Nobody in a Profile writes Istio routes or policies
 
@@ -38,29 +51,47 @@ example shows write verbs). This matters to the gateway. `/dex/` and
 `kubeflow-gateway` could answer them. `verify` asserts the refusal, against
 the roles as aggregated and against a bound service account.
 
-## Our patch (render.sh)
+## Our patches (render.sh)
 
-Nothing in git that a controller rewrites (C12): the three aggregated roles
-carry no `rules`, which the aggregation controller fills in. It is the same
-patch components/istio makes for its `kubeflow-istio-*` roles. It asserts the
-six roles and which three are aggregated, so a change upstream fails the
-render.
+1. **Nothing in git that a controller rewrites** (C12): the three aggregated
+   roles carry no `rules`, which the aggregation controller fills in. It is
+   the same patch components/istio makes for its `kubeflow-istio-*` roles.
+2. **No writing Endpoints** (CVE-2021-25740). With `services/proxy`, which
+   `kubeflow-edit` also grants, a selectorless Service whose hand-made
+   Endpoints name another namespace's pod reaches that pod from the API
+   server, past its NetworkPolicies. Kubernetes' own `edit` role dropped the
+   write in 1.22. Reading Endpoints stays.
+
+Both assert what upstream ships (the six roles, which three are aggregated,
+the one rule that wrote Endpoints), so a change upstream fails the render.
 
 ## Install, verify, uninstall
 
 - `install.sh`: on a GitOps profile, the Application; elsewhere, one apply.
   No Secret.
 - `verify.sh`: the six roles exist; the aggregated ones are filled in
-  (Kubernetes' resources and Istio's); `kubeflow-view` only reads, and not
-  Secrets; no role writes Istio routes, gateways or policies. `--smoke`
-  binds an editor and a viewer service account in a throwaway namespace, as
-  a Profile does, and asserts what each can and cannot do there and outside
-  it (C7).
+  (Kubernetes' resources and Istio's); `kubeflow-view` reads only, on
+  Kubernetes' own groups, and never Secrets (later applications add verbs
+  of their own to it); no role writes anything of Istio's. `--smoke` binds
+  an editor and a viewer service account in a throwaway namespace labelled
+  as a Profile's must be, and asserts what each can and cannot do there and
+  outside it (C7), and that the cluster refuses the editor what the roles
+  would allow: a privileged pod, a Service with `externalIPs`, an Ingress
+  that routes the gateway, and writing Endpoints.
 - `uninstall.sh` is refused while anything binds `kubeflow-admin`, `-edit` or
   `-view` (every Profile does: a binding to a missing role grants nothing,
   silently), or while a later component's Application exists.
 
 ## What has gone wrong before
+
+- **The review's findings (before merge).** Three ways out of a namespace
+  the roles allowed and nothing stopped: an Ingress the gateway would serve,
+  hand-made Endpoints (CVE-2021-25740) and Service `externalIPs`
+  (CVE-2020-8554); fixed in components/istio, here, and the platform kind
+  config. And that the roles contain nobody without Pod Security on Profile
+  namespaces, a requirement now on the Profiles component and asserted in
+  `--smoke`. Also: the read-only check would have failed once Pipelines
+  aggregates its own verbs, and two checks could pass on an API error.
 
 - **The Istio rules are read-only.** The first `verify` expected
   `kubeflow-edit` to create VirtualServices, as upstream's README example

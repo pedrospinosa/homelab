@@ -47,7 +47,11 @@ networking:
 # pinned distribution tag (tests/install_KinD_create_KinD_cluster_install_
 # kustomize.sh). The API server issues service-account tokens as
 # https://kubernetes.default.svc, which the distribution's oauth2-proxy and
-# Istio expect of in-cluster tokens (projected volumes, M2M). Create-time,
+# Istio expect of in-cluster tokens (projected volumes, M2M). And the
+# DenyServiceExternalIPs admission plugin (CVE-2020-8554): a Service's
+# externalIPs would let anyone who may create Services, as a Profile's
+# editors may, take traffic meant for any address; nothing here uses them.
+# kubeadm's own list is NodeRestriction, so it is named too. Create-time,
 # like everything here, so it is matched from the start.
 kubeadmConfigPatches:
 - |
@@ -61,6 +65,8 @@ kubeadmConfigPatches:
       value: https://kubernetes.default.svc
     - name: service-account-signing-key-file
       value: /etc/kubernetes/pki/sa.key
+    - name: enable-admission-plugins
+      value: NodeRestriction,DenyServiceExternalIPs
 # hl:platform-end
 
 # Both nodes run KIND_NODE_IMAGE from versions.env: the image the pinned kind

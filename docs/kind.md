@@ -504,7 +504,11 @@ From the same script, two more create-time settings, kept only for the
 platform profiles (the `hl:platform` blocks of `cluster/kind.yaml.tmpl`): the
 API server issues service-account tokens as `https://kubernetes.default.svc`,
 which the distribution's oauth2-proxy and Istio expect of in-cluster tokens,
-and there is a second worker.
+and there is a second worker. Ours, not the script's: the API server also
+runs the `DenyServiceExternalIPs` admission plugin (with kubeadm's
+`NodeRestriction`), since a Profile's editors may create Services and a
+Service's `externalIPs` could take traffic meant for any address
+(CVE-2020-8554; components/kubeflow-roles).
 
 **How the gateway gets 8443 and 8880.** kind maps the host ports to NodePorts
 30043 and 30008 on the control-plane node (`GATEWAY_NODE_HTTPS_PORT`,

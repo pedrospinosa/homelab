@@ -12,10 +12,15 @@
 #                                    give them Kubernetes' own resources
 #
 # Built with the pinned kustomize from a checkout verified against
-# KUBEFLOW_DIST_COMMIT. One patch, asserting what it expects upstream to
-# ship: nothing in git that a controller rewrites (C12), so the three
-# aggregated roles carry no `rules`, which the aggregation controller fills
-# in (as components/istio does for its kubeflow-istio-* roles).
+# KUBEFLOW_DIST_COMMIT. Our patches, each asserting what it expects upstream
+# to ship:
+#   - nothing in git that a controller rewrites (C12), so the three
+#     aggregated roles carry no `rules`, which the aggregation controller
+#     fills in (as components/istio does for its kubeflow-istio-* roles);
+#   - kubeflow-kubernetes-edit does not write Endpoints (CVE-2021-25740):
+#     with services/proxy, a hand-made Endpoints object reaches another
+#     namespace's pod from the API server, past its NetworkPolicies.
+#     Kubernetes' own edit role dropped it in 1.22. Reading them stays.
 # Never touches a cluster; byte-identical when re-run.
 
 set -euo pipefail
@@ -40,6 +45,14 @@ docs = [d for d in yaml.safe_load_all(open(f"{tmp}/all.yaml")) if d]
 names = sorted((d["kind"], d["metadata"]["name"]) for d in docs)
 assert names == [("ClusterRole", f"kubeflow-{n}") for n in
                  ("admin", "edit", "kubernetes-admin", "kubernetes-edit", "kubernetes-view", "view")], names
+# No writing Endpoints (CVE-2021-25740): a selectorless Service whose
+# Endpoints name another namespace's pod, reached through services/proxy,
+# which kubeflow-edit also grants, is traffic from the API server, past that
+# pod's NetworkPolicies. Kubernetes' own edit role dropped it in 1.22.
+(kedit,) = [d for d in docs if d["metadata"]["name"] == "kubeflow-kubernetes-edit"]
+writes = [r for r in kedit["rules"] if r.get("apiGroups") == [""] and "endpoints" in r["resources"] and "create" in r["verbs"]]
+assert len(writes) == 1, f"upstream's Endpoints write changed: {writes}"
+writes[0]["resources"].remove("endpoints")
 aggregated = sorted(d["metadata"]["name"] for d in docs if "aggregationRule" in d)
 assert aggregated == ["kubeflow-admin", "kubeflow-edit", "kubeflow-view"], aggregated
 for d in docs:

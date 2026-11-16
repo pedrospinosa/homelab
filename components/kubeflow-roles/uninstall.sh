@@ -29,11 +29,13 @@ if hl_gitops; then
   for c in $apps; do later+=("Application argocd/$c"); done
 fi
 bindings="$(kc get rolebindings,clusterrolebindings -A -o json)" || die "kubeflow-roles: cannot list role bindings"
+bound="$(jq -r '.items[]
+  | select(.roleRef.kind == "ClusterRole" and (.roleRef.name | IN("kubeflow-admin", "kubeflow-edit", "kubeflow-view")))
+  | "\(.kind) \(.metadata.namespace // "")/\(.metadata.name) -> \(.roleRef.name)"' <<<"$bindings")" \
+  || die "kubeflow-roles: cannot read the role bindings"
 while read -r b; do
   [[ -n "$b" ]] && later+=("$b")
-done < <(jq -r '.items[]
-  | select(.roleRef.kind == "ClusterRole" and (.roleRef.name | IN("kubeflow-admin", "kubeflow-edit", "kubeflow-view")))
-  | "\(.kind) \(.metadata.namespace // "")/\(.metadata.name) -> \(.roleRef.name)"' <<<"$bindings")
+done <<<"$bound"
 if (( ${#later[@]} )); then
   err "kubeflow-roles: still in use; remove these first (later in components/ORDER):"
   printf '      %s\n' "${later[@]}" >&2
