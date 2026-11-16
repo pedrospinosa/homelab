@@ -8,20 +8,25 @@
 #                       and cluster-jwks-proxy rolled out; the mesh sends
 #                       authorization to oauth2-proxy and the gateway's
 #                       CUSTOM and DENY policies are in place; through the
-#                       gateway, a request without credentials gets the
-#                       sign-in page (an API path a 401), a forged token a
-#                       401, and a real service account token gets through
-#                       (a 404: nothing is routed yet), and /oauth2/ reaches
-#                       oauth2-proxy; refusals of what its service accounts
-#                       hold (C7); on a GitOps profile, that Argo CD has
-#                       synced this commit and finds it healthy. The token is
-#                       the `default` service account's in `default`, valid
-#                       ten minutes, kept in a file, never on a command line
-#   verify.sh --smoke   also: a pod elsewhere reaches the API server but
-#                       neither oauth2-proxy nor cluster-jwks-proxy (their
-#                       NetworkPolicies admit the gateway and their own
-#                       namespace). Labelled homelab.dagship.io/smoke=true,
-#                       deleted on exit.
+#                       gateway, on a path nothing routes: no credentials,
+#                       credentials that are not a bearer token, or a path
+#                       that climbs out of an exempt prefix (/oauth2/..),
+#                       are refused (403, the DENY policy), a forged service
+#                       account token gets 401, and a real one gets through
+#                       (404); /oauth2/ reaches oauth2-proxy; refusals of
+#                       what its service accounts hold (C7); on a GitOps
+#                       profile, that Argo CD has synced this commit and
+#                       finds it healthy. The token is the `default` service
+#                       account's in `default`, valid ten minutes, kept in a
+#                       file, never on a command line
+#   verify.sh --smoke   also, with a throwaway route on the gateway: a page
+#                       without credentials gets oauth2-proxy's sign-in page
+#                       and an API path a 401 (Envoy asks oauth2-proxy only
+#                       on a routed path); and a pod elsewhere reaches the
+#                       API server but neither oauth2-proxy nor
+#                       cluster-jwks-proxy (their NetworkPolicies admit the
+#                       gateway and their own namespace). Labelled
+#                       homelab.dagship.io/smoke=true, deleted on exit.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -65,12 +70,16 @@ policy() {  # policy NAME ACTION: an AuthorizationPolicy on the gateway
 code() {
   local h=()
   [[ -n "${2:-}" ]] && h=(-H "@$2")
-  curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "${h[@]}" "http://127.0.0.1:${GATEWAY_HTTP_PORT}$1"
+  curl -s --path-as-is --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "${h[@]}" "http://127.0.0.1:${GATEWAY_HTTP_PORT}$1"
 }
 is() { local want="$1" got; shift; got="$(code "$@")"; [[ "$got" == "$want" ]] || { echo "got $got"; return 1; }; }
-sign_in_page() {  # oauth2-proxy's page, not Envoy's or the ext-authz error
-  curl -s --noproxy '*' --max-time 10 "http://127.0.0.1:${GATEWAY_HTTP_PORT}/" | grep -q 'oauth2_proxy\|Sign in with'
-}
+body() { curl -s --path-as-is --noproxy '*' --max-time 10 "http://127.0.0.1:${GATEWAY_HTTP_PORT}$1"; }
+# The DENY policy's refusal, not oauth2-proxy's or a missing route.
+denied() { is 403 "$@" && [[ "$(body "$1")" == "RBAC: access denied" ]]; }
+basic="$tmp/basic"
+printf 'Authorization: Basic %s\n' "$(printf 'hl:verify' | base64)" > "$basic"
+# A path no component routes, now or later.
+NOWHERE=/hl-verify-unrouted
 # A token Istio cannot verify: the cluster's issuer, a key it never signed with.
 forged="$tmp/forged"
 python3 -I -c '
@@ -92,12 +101,13 @@ hl_check "oauth2-proxy enforces the restricted Pod Security standard" restricted
 hl_check "the mesh's external authorizer oauth2-proxy is oauth2-proxy.oauth2-proxy.svc.cluster.local:80" provider
 hl_check "the gateway sends requests without an Authorization header to oauth2-proxy (CUSTOM)" policy istio-ingressgateway-oauth2-proxy CUSTOM
 hl_check "the gateway refuses requests without a verified JWT (DENY)" policy istio-ingressgateway-require-jwt DENY
-hl_check "refused: no credentials, / gets the sign-in page (403)" is 403 /
-hl_check "it is oauth2-proxy's sign-in page" sign_in_page
-hl_check "refused: no credentials, an API path gets 401" is 401 /apis/v1beta1/healthz
-hl_check "refused: a forged service account token gets 401" is 401 /apis/v1beta1/healthz "$forged"
-passes() { real_token && is 404 /apis/v1beta1/healthz "$real"; }
-hl_check "a service account token passes (404: nothing routed yet)" passes
+hl_check "refused: no credentials (403, RBAC: access denied)" denied "$NOWHERE"
+hl_check "refused: credentials that are not a bearer token (403)" denied "$NOWHERE" "$basic"
+climbs() { denied "/oauth2/..$NOWHERE" && denied "/dex/..$NOWHERE"; }
+hl_check "refused: a path that climbs out of /oauth2/ or /dex/ (403)" climbs
+hl_check "refused: a forged service account token (401)" is 401 "$NOWHERE" "$forged"
+passes() { real_token && is 404 "$NOWHERE" "$real"; }
+hl_check "a service account token gets through (404: nothing there)" passes
 hl_check "/oauth2/ reaches oauth2-proxy without credentials" is 200 /oauth2/sign_in
 # C7: what each service account holds, and what it does not.
 PROXY="system:serviceaccount:oauth2-proxy:oauth2-proxy"
@@ -122,8 +132,34 @@ if (( smoke )); then
   # shellcheck disable=SC2016
   probe='for u in https://kubernetes.default.svc/healthz http://oauth2-proxy.oauth2-proxy/ping http://cluster-jwks-proxy.istio-system/openid/v1/jwks; do printf "%s " "$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "$u")"; done; echo; true'
   cmd="$(jq -Rn --arg c "$probe" '$c')"  # a JSON string is a YAML one
+  kc create namespace "$ns" >/dev/null && kc label namespace "$ns" homelab.dagship.io/smoke=true >/dev/null
+  # A route, so Envoy runs the CUSTOM check (it skips it when nothing
+  # matches). Unauthenticated requests never reach the destination.
+  routed() {
+    kc create -f - >/dev/null <<YAML || return 1
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: $pod
+  namespace: $ns
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  gateways: [kubeflow/kubeflow-gateway]
+  hosts: ["*"]
+  http:
+  - match: [{uri: {prefix: /$pod/}}]
+    route: [{destination: {host: oauth2-proxy.oauth2-proxy.svc.cluster.local, port: {number: 80}}}]
+YAML
+    local i
+    for (( i = 0; i < 30; i++ )); do  # until the gateway has the route
+      [[ "$(body "/$pod/")" != "RBAC: access denied" ]] && break; sleep 2
+    done
+    [[ "$(code "/$pod/")" == 403 ]] && body "/$pod/" | grep -q 'Sign in with Dex'
+  }
+  hl_check "smoke: refused: on a routed page, no credentials get oauth2-proxy's sign-in page (403)" routed
+  hl_check "smoke: refused: on a routed API path, no credentials get 401" is 401 "/$pod/apis/v1beta1/healthz"
   admitted() {
-    kc create namespace "$ns" >/dev/null && kc label namespace "$ns" homelab.dagship.io/smoke=true >/dev/null || return 1
     kc create -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Pod
