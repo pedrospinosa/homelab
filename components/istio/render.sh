@@ -20,7 +20,7 @@
 #                                   namespaces, and kubeflow-gateway
 #
 # Built with the pinned kustomize from a checkout verified against
-# KUBEFLOW_DIST_COMMIT. Three patches, ours:
+# KUBEFLOW_DIST_COMMIT. Four patches, ours:
 #   - the gateway's Service is a NodePort (30880 and 30443), which the
 #     platform profiles' kind config maps the host's gateway ports to
 #     (docs/kind.md: istio-system's restricted Pod Security forbids a pod's
@@ -32,7 +32,14 @@
 #     kind has no metrics API (no metrics-server; neither does the
 #     distribution), so they can never compute a replica count, and Argo CD
 #     rightly calls them Degraded, which fails the sync. Both run one
-#     replica on one box. Bring them back with a metrics-server component.
+#     replica on one box. Bring them back with a metrics-server component;
+#   - a NetworkPolicy admitting the gateway's listeners (8080, 8443) from
+#     anywhere: the distribution's allow-knative-to-istio-gateways selects
+#     the gateway pods, so they admit only knative-serving and their own
+#     namespace, and NodePort traffic, which arrives NATed from a node,
+#     was dropped (the connection opened and hung). Upstream's kind setup
+#     reaches the gateway by port-forward, which no policy sees. The same
+#     fix the standalone KFP component needed for seaweedfs.
 # Never touches a cluster; byte-identical when re-run.
 
 set -euo pipefail
@@ -77,11 +84,20 @@ def fix(name, gateway=False):
             ports["https"]["nodePort"] = 30443
     open(p, "w").write(yaml.safe_dump_all(docs, sort_keys=False, default_flow_style=False, width=1000))
 fix("ns.yaml"); fix("istio.yaml", gateway=True); fix("kubeflow.yaml")
+p = f"{tmp}/ns.yaml"
+docs = [d for d in yaml.safe_load_all(open(p)) if d]
+docs.append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+             "metadata": {"name": "allow-gateway-listeners-from-anywhere", "namespace": "istio-system"},
+             "spec": {"podSelector": {"matchLabels": {"app": "istio-ingressgateway", "istio": "ingressgateway"}},
+                      "ingress": [{"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
+                                   "ports": [{"protocol": "TCP", "port": 8080}, {"protocol": "TCP", "port": 8443}]}],
+                      "policyTypes": ["Ingress"]}})
+open(p, "w").write(yaml.safe_dump_all(docs, sort_keys=False, default_flow_style=False, width=1000))
 PY
 
 mkdir -p "$here/manifests"
 { hl_rendered_header components/istio/render.sh "$src common/istio/istio-crds/base"; cat "$tmp/crds.yaml"; } > "$tmp/01-crds.yaml"
-{ hl_rendered_header components/istio/render.sh "$src common/istio/istio-namespace/base"; cat "$tmp/ns.yaml"; } > "$tmp/02-istio-system.yaml"
+{ hl_rendered_header components/istio/render.sh "$src common/istio/istio-namespace/base (+ the gateway's listeners from anywhere)"; cat "$tmp/ns.yaml"; } > "$tmp/02-istio-system.yaml"
 { hl_rendered_header components/istio/render.sh "$src common/istio/istio-install/overlays/oauth2-proxy (+ NodePort gateway, sync waves, no HPAs)"; cat "$tmp/istio.yaml"; } > "$tmp/03-istio.yaml"
 { hl_rendered_header components/istio/render.sh "$src common/kubeflow-namespace/base + common/istio/kubeflow-istio-resources/base (+ sync waves)"; cat "$tmp/kubeflow.yaml"; } > "$tmp/04-kubeflow.yaml"
 for f in 01-crds.yaml 02-istio-system.yaml 03-istio.yaml 04-kubeflow.yaml; do

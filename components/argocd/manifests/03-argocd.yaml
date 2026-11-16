@@ -1,4 +1,4 @@
-# Rendered by components/argocd/render.sh from argoproj/argo-cd manifests/install.yaml @ v3.6.1 (+ argocd-server ingress from argocd only). Do not edit.
+# Rendered by components/argocd/render.sh from argoproj/argo-cd manifests/install.yaml @ v3.6.1 (+ ignore controller-owned fields, argocd-server ingress from argocd only). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -648,6 +648,13 @@ data:
   resource.customizations.ignoreResourceUpdates.discovery.k8s.io_EndpointSlice: "jsonPointers:\n  - /metadata\n  - /endpoints\n  - /ports\n"
   resource.exclusions: "### Network resources created by the Kubernetes control plane and excluded to reduce the number of watched events and UI clutter\n- apiGroups:\n  - ''\n  - discovery.k8s.io\n  kinds:\n  - Endpoints\n  - EndpointSlice\n### Internal Kubernetes resources excluded reduce the number of watched events\n- apiGroups:\n  - coordination.k8s.io\n  kinds:\n  - Lease\n### Internal Kubernetes Authz/Authn resources excluded reduce the number of watched events\n- apiGroups:\n  - authentication.k8s.io\n  - authorization.k8s.io\n  kinds:\n  - SelfSubjectReview\n  - TokenReview\n  - LocalSubjectAccessReview\n  - SelfSubjectAccessReview\n  - SelfSubjectRulesReview\n  - SubjectAccessReview\n### Intermediate Certificate Request excluded reduce the number of watched events\n- apiGroups:\n  - certificates.k8s.io\n  kinds:\n  - CertificateSigningRequest\n- apiGroups:\n  - cert-manager.io\n  kinds:\n  - CertificateRequest\n### Cilium internal resources excluded reduce the number of watched\
     \ events and UI Clutter\n- apiGroups:\n  - cilium.io\n  kinds:\n  - CiliumIdentity\n  - CiliumEndpoint\n  - CiliumEndpointSlice\n### Kyverno intermediate and reporting resources excluded reduce the number of watched events and improve performance\n- apiGroups:\n  - kyverno.io\n  - reports.kyverno.io\n  - wgpolicyk8s.io\n  kinds:\n  - PolicyReport\n  - ClusterPolicyReport\n  - EphemeralReport\n  - ClusterEphemeralReport\n  - AdmissionReport\n  - ClusterAdmissionReport\n  - BackgroundScanReport\n  - ClusterBackgroundScanReport\n  - UpdateRequest\n"
+  resource.customizations.ignoreDifferences.all: 'managedFieldsManagers:
+
+    - pilot-discovery
+
+    - clusterrole-aggregation-controller
+
+    '
 kind: ConfigMap
 metadata:
   labels:

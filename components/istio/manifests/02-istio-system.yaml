@@ -1,4 +1,4 @@
-# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.03.1 common/istio/istio-namespace/base. Do not edit.
+# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.03.1 common/istio/istio-namespace/base (+ the gateway's listeners from anywhere). Do not edit.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -77,5 +77,27 @@ spec:
       operator: In
       values:
       - istiod
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-listeners-from-anywhere
+  namespace: istio-system
+spec:
+  podSelector:
+    matchLabels:
+      app: istio-ingressgateway
+      istio: ingressgateway
+  ingress:
+  - from:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+    ports:
+    - protocol: TCP
+      port: 8080
+    - protocol: TCP
+      port: 8443
   policyTypes:
   - Ingress
