@@ -34,6 +34,12 @@
 #     published client secret and cookie secret. It is dropped, and the
 #     Deployment reads `oauth2-proxy`, which install.sh creates with random
 #     values (Dex's install reads the client secret from it);
+#   - only listed people log in (P4-3): upstream admits any email Dex
+#     vouches for (email_domains "*"), which with GitHub login is anyone with
+#     a GitHub account. oauth2-proxy reads authenticated_emails_file instead,
+#     from the Secret oauth2-proxy-users that install.sh makes from the
+#     untracked list (HL_USERS). Dex cannot restrict GitHub logins to people,
+#     only to organizations;
 #   - stable ConfigMap names: kustomize appends a hash of the contents, so a
 #     changed configuration would be a new object and the old one would stay
 #     (pruning is off, P4-13) and stop the next install. The hash moves to a
@@ -125,6 +131,21 @@ for d in docs:
         d["metadata"]["name"] = generated[d["metadata"]["name"]][1]
 left = [d["kind"] + "/" + d["metadata"]["name"] for d in docs if any(n in json.dumps(d) for n in generated)]
 assert not left, f"a generated name is still referred to (envFrom? another object?): {left}"
+
+# Who may log in (P4-3, Q5): the emails on the untracked list, which
+# install.sh puts in the Secret oauth2-proxy-users, not every address Dex
+# vouches for (upstream's email_domains "*": with GitHub login, anyone).
+cfg = one("ConfigMap", "oauth2-proxy")
+ANY = 'email_domains = [ "*" ]\n'
+assert cfg["data"]["oauth2_proxy.cfg"].count(ANY) == 1, "upstream's email_domains changed"
+assert "authenticated_emails_file" not in cfg["data"]["oauth2_proxy.cfg"], "upstream sets authenticated_emails_file now"
+cfg["data"]["oauth2_proxy.cfg"] = cfg["data"]["oauth2_proxy.cfg"].replace(
+    ANY, 'authenticated_emails_file = "/etc/oauth2_proxy/users/emails"\n')
+spec = pod["spec"]
+assert all(v["name"] != "users" for v in spec["volumes"]), "upstream has a users volume"
+spec["volumes"].append({"name": "users", "secret": {"secretName": "oauth2-proxy-users"}})
+(proxy,) = spec["containers"]
+proxy["volumeMounts"].append({"name": "users", "mountPath": "/etc/oauth2_proxy/users", "readOnly": True})
 
 config = sorted((d["metadata"]["name"], d.get("data", {})) for d in docs if d["kind"] == "ConfigMap")
 digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()

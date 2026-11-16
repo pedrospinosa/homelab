@@ -1,0 +1,7 @@
+# Who may log in to the platform profiles (spec P4-3, P4-4): one email per
+# line, the primary verified email of the person's GitHub account (what Dex
+# reports). Each also gets a Profile (P4-4). Copy to ~/.config/homelab/users
+# (HL_USERS); the real list never enters git. Blank lines and # comments are
+# ignored; case does not matter.
+alice@example.org
+bob@example.org

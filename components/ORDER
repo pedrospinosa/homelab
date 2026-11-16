@@ -8,6 +8,8 @@ cert-manager
 istio
 # Right after istio: until it lands the gateway authenticates nothing.
 oauth2-proxy
+# Before anything that routes `/` (the dashboard): /dex/ skips authentication.
+dex
 # The standalone profiles.
 kfp
 trainer
