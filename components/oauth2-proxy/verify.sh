@@ -188,6 +188,8 @@ spec:
   - name: main
     image: $SMOKE_KUBECTL_IMAGE
     command: [python3, -c, $echo_py]
+    # Ready once it listens, not once it starts.
+    readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 1}
     securityContext:
       allowPrivilegeEscalation: false
       capabilities: {drop: [ALL]}
