@@ -7,34 +7,40 @@
 #   verify.sh           read-only but for one short-lived token: the
 #                       dashboard, the Profile controller and the PodDefaults
 #                       webhook rolled out, the webhook's CA injected; each
-#                       listed person has their Profile (P4-4), a namespace
-#                       bound to them, and its Istio policy; every Profile's
-#                       namespace enforces Pod Security baseline or
-#                       stricter; refused for each listed person: changing
-#                       their namespace (its Pod Security label), making a
-#                       Profile, pods in kubeflow; through the gateway, a
-#                       token reaches the dashboard as itself, and the
-#                       dashboard's calls that make a Profile, list every
-#                       owner or delete a Profile are refused (any case),
-#                       as is KFAM; what its service accounts may not do
-#                       (C7); on a GitOps profile, that Argo CD has synced
-#                       this commit and finds it healthy. The token is the
-#                       `default` service account's in `default`, valid ten
-#                       minutes, kept in a file, never on a command line
+#                       listed person has their Profile (P4-4), its
+#                       namespace annotated with and bound to them, and its
+#                       Istio policy (lib.sh); every Profile's namespace
+#                       enforces Pod Security baseline or stricter; refused
+#                       for each listed person: changing their namespace
+#                       (its Pod Security label), making a Profile, pods in
+#                       kubeflow; through the gateway, a token reaches the
+#                       dashboard as itself, the dashboard's API beyond what
+#                       its pages call is refused (any case), among it
+#                       making a Profile and listing namespaces or owners,
+#                       and /kfam/ is not routed; what its service accounts
+#                       may not do (C7); on a GitOps profile, that Argo CD
+#                       has synced this commit and finds it healthy. The
+#                       token is the `default` service account's in
+#                       `default`, valid ten minutes, kept in a file, never
+#                       on a command line
 #   verify.sh --smoke   also, with a throwaway Profile owned by a throwaway
 #                       service account (whose token is then that person's
 #                       login): its namespace, Pod Security and the owner's
 #                       pods (a privileged one refused); a PodDefault
 #                       applied by the webhook; through the gateway, the
 #                       owner reaches a backend in the namespace and another
-#                       identity is refused, and the dashboard lists the
-#                       namespace for the owner alone; a pod in it reaches
-#                       neither the dashboard nor KFAM directly. Labelled
+#                       identity is refused, the dashboard lists the
+#                       namespace for the owner alone, and only the owner
+#                       adds or removes a contributor; a pod in it reaches
+#                       neither the dashboard, KFAM nor the PodDefaults
+#                       webhook directly. Labelled
 #                       homelab.dagship.io/smoke=true, deleted on exit.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
+# shellcheck source=components/dashboard/lib.sh
+source "$(dirname "$0")/lib.sh"
 hl_load_profile
 hl_require jq curl python3
 smoke=0
@@ -63,42 +69,27 @@ ca_injected() {
 # check that needs it, rather than passing them.
 desired=""
 if users="$(hl_users)"; then desired="$(printf '%s\n' "$users" | python3 -I "$here/profiles.py")" || desired=""; fi
-# made NAME OWNER: the Profile, owned by OWNER, its namespace, the owner's
-# binding to kubeflow-admin, and the policy admitting them at the gateway.
-made() {
-  local ns="$1" owner="$2"
-  kc get profiles.kubeflow.org "$ns" -o json | jq -e --arg o "$owner" '.spec.owner == {kind: "User", name: $o}' >/dev/null \
-    && kc get namespace "$ns" -o json | jq -e --arg o "$owner" '.metadata.annotations.owner == $o' >/dev/null \
-    && kc -n "$ns" get rolebinding namespaceAdmin -o json | jq -e --arg o "$owner" '
-         .roleRef.name == "kubeflow-admin" and .subjects == [{apiGroup: "rbac.authorization.k8s.io", kind: "User", name: $o}]' >/dev/null \
-    && kc -n "$ns" get authorizationpolicy.security.istio.io ns-owner-access-istio -o json | jq -e --arg o "$owner" '
-         any(.spec.rules[]; any(.when[]?; .key == "request.headers[kubeflow-userid]" and .values == [$o]))' >/dev/null
-}
 listed() {
-  [[ -n "$desired" ]] || return 1
-  local n o
-  while IFS=$'\t' read -r n o; do made "$n" "$o" || return 1; done < <(jq -r '.items[] | "\(.metadata.name)\t\(.spec.owner.name)"' <<<"$desired")
+  local pairs n o
+  pairs="$(dashboard_pairs "$desired")" || return 1
+  while IFS=$'\t' read -r n o; do dashboard_made "$n" "$o" || { echo "$n"; return 1; }; done <<<"$pairs"
 }
 # Every Profile's namespace, the list's or not: Pod Security at least
 # baseline, without which anyone who may create a pod there owns the node.
 pod_security() {
-  local names n l
-  names="$(kc get profiles.kubeflow.org -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')" || return 1
-  while read -r n; do
-    [[ -n "$n" ]] || continue
-    l="$(kc get namespace "$n" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" || return 1
-    [[ "$l" == baseline || "$l" == restricted ]] || { echo "$n: '${l}'"; return 1; }
-  done <<<"$names"
+  local weak
+  weak="$(dashboard_weak_namespaces)" || return 1
+  [[ -z "$weak" ]] || { echo "$weak"; return 1; }
 }
 # What a Profile's owner may not do: change their namespace (so its Pod
 # Security label), make a Profile, or run pods in kubeflow.
 owners_kept_in() {
-  [[ -n "$desired" ]] || return 1
-  local n o
+  local pairs n o
+  pairs="$(dashboard_pairs "$desired")" || return 1
   while IFS=$'\t' read -r n o; do
     hl_cannot "$o" patch "namespaces/$n" && hl_cannot "$o" create profiles.kubeflow.org \
       && hl_cannot "$o" create pods -n kubeflow && hl_can "$o" create pods -n "$n" || return 1
-  done < <(jq -r '.items[] | "\(.metadata.name)\t\(.spec.owner.name)"' <<<"$desired")
+  done <<<"$pairs"
 }
 
 # The gateway, as oauth2-proxy's verify asks it.
@@ -108,8 +99,8 @@ code() {
   curl -s --path-as-is --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "${h[@]}" "http://127.0.0.1:${GATEWAY_HTTP_PORT}$1"
 }
 body() {  # body PATH HEADER-FILE [CURL-ARGS...]
-  local p="$1" h="$2"; shift 2
-  curl -s --path-as-is --noproxy '*' --max-time 10 -H "@$h" "$@" "http://127.0.0.1:${GATEWAY_HTTP_PORT}$p"
+  local path="$1" hf="$2"; shift 2
+  curl -s --path-as-is --noproxy '*' --max-time 10 -H "@$hf" "$@" "http://127.0.0.1:${GATEWAY_HTTP_PORT}$path"
 }
 token() {  # token SERVICE-ACCOUNT FILE: an Authorization header for default/SERVICE-ACCOUNT, valid ten minutes
   local t
@@ -129,17 +120,20 @@ refused_calls() {
   local p got
   [[ -s "$real" ]] || token default "$real" || return 1
   for p in "POST /api/workgroup/create" "POST /API/Workgroup/Create" "POST /api/workgroup/create/" \
-           "GET /api/workgroup/get-all-namespaces" "GET /api/workgroup/Get-All-Namespaces" "DELETE /api/workgroup/nuke-self"; do
+           "GET /api/workgroup/get-all-namespaces" "GET /api/workgroup/Get-All-Namespaces" "DELETE /api/workgroup/nuke-self" \
+           "GET /api/namespaces" "GET /Api/Namespaces" "GET /api/metrics" "GET /api"; do
     got="$(body "${p#* }" "$real" -X "${p%% *}" -d '{"namespace":"hl-verify-squat","user":"hl-verify@example.invalid"}' -w ' %{http_code}')"
     [[ "$got" == "$REFUSAL 403" ]] || { echo "$p: $got"; return 1; }
   done
-  ! kc get profiles.kubeflow.org hl-verify-squat >/dev/null 2>&1
+  if kc get profiles.kubeflow.org hl-verify-squat >/dev/null 2>&1; then
+    kc delete profiles.kubeflow.org hl-verify-squat --wait=false >/dev/null 2>&1 || true
+    echo "a Profile was made"; return 1
+  fi
 }
-kfam_refused() {
-  local got
+# Nothing routes /kfam/ on the gateway: it falls to the dashboard's pages.
+kfam_unrouted() {
   [[ -s "$real" ]] || token default "$real" || return 1
-  got="$(body /kfam/v1/bindings "$real" -w ' %{http_code}')"
-  [[ "$got" == "RBAC: access denied 403" ]] || { echo "$got"; return 1; }
+  body /kfam/v1/bindings "$real" | grep -q '<title>Kubeflow Central Dashboard</title>'
 }
 
 hl_check "the dashboard, the Profile controller and the PodDefaults webhook rolled out" rolled_out kubeflow deploy dashboard profiles-deployment poddefaults-webhook-deployment
@@ -149,8 +143,8 @@ hl_check "every Profile's namespace enforces Pod Security baseline or stricter" 
 hl_check "refused for each listed person: changing their namespace, making a Profile, pods in kubeflow" owners_kept_in
 hl_check "through the gateway, a token reaches the dashboard" dashboard
 (( HL_LAST_OK )) && hl_check "the dashboard sees the token's identity, with no namespace of its own" as_itself
-hl_check "refused: the dashboard's calls that make a Profile, list every owner, or delete one's own Profile (in any case)" refused_calls
-hl_check "refused: KFAM through the gateway (only the dashboard calls it)" kfam_refused
+hl_check "refused: the dashboard's API beyond what its pages call: making a Profile, listing namespaces or owners, deleting one's own Profile (in any case)" refused_calls
+hl_check "refused: KFAM through the gateway (no route; only the dashboard calls it)" kfam_unrouted
 DASH="system:serviceaccount:kubeflow:dashboard"
 HOOK="system:serviceaccount:kubeflow:poddefaults-webhook-service-account"
 dash_kept() { hl_cannot "$DASH" get secrets -n kubeflow && hl_cannot "$DASH" create pods -n kubeflow && hl_cannot "$DASH" create profiles.kubeflow.org; }
@@ -179,6 +173,7 @@ if (( smoke )); then
   # login at the gateway (kubeflow-userid is the token's subject).
   profile() {
     kc -n default create serviceaccount "$owner_sa" >/dev/null || return 1
+    kc -n default label serviceaccount "$owner_sa" homelab.dagship.io/smoke=true >/dev/null || return 1
     kc create -f - >/dev/null <<YAML || return 1
 apiVersion: kubeflow.org/v1
 kind: Profile
@@ -189,7 +184,7 @@ spec:
   owner: {kind: User, name: "$OWNER"}
 YAML
     local i
-    for (( i = 0; i < 60; i++ )); do made "$ns" "$OWNER" && return 0; sleep 2; done
+    for (( i = 0; i < 60; i++ )); do dashboard_made "$ns" "$OWNER" && return 0; sleep 2; done
     return 1
   }
   hl_check "smoke: a Profile gets its namespace, the owner's binding and gateway policy" profile
@@ -302,9 +297,25 @@ YAML
         && body /api/workgroup/env-info "$real" | jq -e '.namespaces == []' >/dev/null
     }
     (( HL_LAST_OK )) && hl_check "smoke: the dashboard lists the namespace for its owner, and for no one else" listing
+    # Contributors, through the dashboard to KFAM (cluster-admin): another
+    # identity cannot add one, nor remove one; the owner can do both.
+    bindings() { kc -n "$ns" get rolebindings,authorizationpolicies.security.istio.io -o name | LC_ALL=C sort; }
+    contributors() {
+      local before got c='{"contributor":"hl-smoke-contributor@example.invalid"}'
+      before="$(bindings)" || return 1
+      got="$(body "/api/workgroup/add-contributor/$ns" "$real" -X POST -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" != 2* && "$(bindings)" == "$before" ]] || { echo "another identity added one: $got"; return 1; }
+      got="$(body "/api/workgroup/add-contributor/$ns" "$own" -X POST -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" == 200 && "$(bindings)" != "$before" ]] || { echo "the owner could not add one: $got"; return 1; }
+      got="$(body "/api/workgroup/remove-contributor/$ns" "$real" -X DELETE -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" != 2* && "$(bindings)" != "$before" ]] || { echo "another identity removed one: $got"; return 1; }
+      got="$(body "/api/workgroup/remove-contributor/$ns" "$own" -X DELETE -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" == 200 && "$(bindings)" == "$before" ]] || { echo "the owner could not remove one: $got"; return 1; }
+    }
+    (( HL_LAST_OK )) && hl_check "smoke: refused: another identity adding or removing a contributor through the dashboard; the owner does both" contributors
     # Each curl prints its HTTP code, 000 when no answer came. Expanded in the pod.
     # shellcheck disable=SC2016
-    probe='for u in https://kubernetes.default.svc/healthz http://dashboard.kubeflow/healthz http://profiles-kfam.kubeflow:8081/metrics; do printf "%s " "$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "$u")"; done; echo; true'
+    probe='for u in https://kubernetes.default.svc/healthz http://dashboard.kubeflow/healthz http://profiles-kfam.kubeflow:8081/metrics https://poddefaults-webhook-service.kubeflow/apply-poddefault; do printf "%s " "$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "$u")"; done; echo; true'
     cmd="$(jq -Rn --arg c "$probe" '$c')"
     kept_out() {
       kc -n "$ns" create -f - >/dev/null <<YAML || return 1
@@ -330,9 +341,9 @@ YAML
       done
       [[ "$phase" == Succeeded ]] || return 1
       out="$(kc -n "$ns" logs probe)"
-      [[ "$out" =~ ^[1-5][0-9][0-9]\ 000\ 000 ]] || { echo "$out"; return 1; }
+      [[ "$out" =~ ^[1-5][0-9][0-9]\ 000\ 000\ 000 ]] || { echo "$out"; return 1; }
     }
-    hl_check "smoke: a pod in the namespace reaches the API server, and neither the dashboard nor KFAM directly" kept_out
+    hl_check "smoke: a pod in the namespace reaches the API server, and neither the dashboard, KFAM nor the PodDefaults webhook directly" kept_out
   fi
 fi
 

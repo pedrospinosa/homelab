@@ -1,4 +1,4 @@
-# Rendered by components/dashboard/render.sh from kubeflow/manifests @ 26.03.1 applications/dashboard/overlays/istio (three dashboard calls refused at its route, Pipelines in the menu, no caBundle or aggregated rules, ConfigMaps without the hash suffix). Do not edit.
+# Rendered by components/dashboard/render.sh from kubeflow/manifests @ 26.03.1 applications/dashboard/overlays/istio (the API an allow list at its route, no /kfam/ route, webhook closed to pods, CRDs kept by Argo CD, Pipelines in the menu, no caBundle or aggregated rules, ConfigMaps without the hash suffix). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -853,16 +853,46 @@ spec:
   hosts:
   - '*'
   http:
-  - name: refused
+  - match:
+    - uri:
+        prefix: /api/workgroup/exists
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/env-info
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/get-contributors/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/add-contributor/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/remove-contributor/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/activities/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/dashboard-links
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/dashboard-settings
+      ignoreUriCase: true
+    rewrite:
+      uri: /
+    route:
+    - destination:
+        host: dashboard.kubeflow.svc.cluster.local
+        port:
+          number: 80
+    name: api
+  - name: api-refused
     match:
     - uri:
-        prefix: /api/workgroup/create
+        exact: /api
       ignoreUriCase: true
     - uri:
-        prefix: /api/workgroup/get-all-namespaces
-      ignoreUriCase: true
-    - uri:
-        prefix: /api/workgroup/nuke-self
+        prefix: /api/
       ignoreUriCase: true
     directResponse:
       status: 403
@@ -878,32 +908,7 @@ spec:
         host: dashboard.kubeflow.svc.cluster.local
         port:
           number: 80
----
-apiVersion: networking.istio.io/v1alpha3
-kind: VirtualService
-metadata:
-  labels:
-    app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: profile-controller
-    app.kubernetes.io/part-of: kubeflow-dashboard
-  name: profiles-kfam
-  namespace: kubeflow
-spec:
-  gateways:
-  - kubeflow-gateway
-  hosts:
-  - '*'
-  http:
-  - match:
-    - uri:
-        prefix: /kfam/
-    rewrite:
-      uri: /kfam/
-    route:
-    - destination:
-        host: profiles-kfam.kubeflow.svc.cluster.local
-        port:
-          number: 8081
+    name: pages
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -946,7 +951,11 @@ metadata:
   namespace: kubeflow
 spec:
   ingress:
-  - from: []
+  - from:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.244.0.0/16
     ports:
     - port: https-webhook
       protocol: TCP

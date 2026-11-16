@@ -24,13 +24,17 @@
 #   - Profile namespaces enforce Pod Security `baseline` (asserted, not
 #     changed): without it, anyone who may create a pod in their namespace
 #     owns the node (components/kubeflow-roles);
-#   - nobody makes a Profile from the dashboard: its "create a namespace"
-#     call takes the owner and the namespace from the request, so anyone
-#     with a token could make a namespace for anyone, named anything.
-#     Upstream turns the dashboard's registration page off but leaves the
-#     call open. The dashboard's route answers it, and two calls no page of
-#     ours uses (every namespace's owner; deleting one's own Profile), with
-#     a 403 at the gateway. Profiles come from the list;
+#   - the dashboard's API is an allow list at the gateway: the calls its
+#     pages make. The rest get a 403 from the route, among them
+#     "create a namespace", which takes the owner and the name from the
+#     request (anyone with a token could make a namespace for anyone; the
+#     registration page is off upstream, the call open), and two that list
+#     every namespace with its owner's email. Profiles come from the list;
+#   - no /kfam/ route on the gateway: KFAM is the dashboard's to call;
+#   - the PodDefaults webhook admits no pod, only the API server (from a
+#     node), since its answer carries a namespace's PodDefaults;
+#   - Argo CD keeps the CRDs when the Application is deleted by hand
+#     (Delete=false): deleting the Profile CRD deletes every namespace;
 #   - the menu lists what this platform installs (Kubeflow Pipelines), not
 #     upstream's applications that are not here;
 #   - nothing in git that a controller rewrites (C12): the webhook's empty
@@ -61,6 +65,7 @@ kustomize build "$dist/$overlay" > "$tmp/all.yaml"
 python3 -I - "$tmp" <<'PY'
 import hashlib, json, re, sys, yaml
 tmp = sys.argv[1]
+POD_CIDR = "10.244.0.0/16"  # kind's default podSubnet, as components/istio
 docs = [d for d in yaml.safe_load_all(open(f"{tmp}/all.yaml")) if d]
 def save(n, ds):
     open(f"{tmp}/{n}", "w").write(yaml.safe_dump_all(ds, sort_keys=False, default_flow_style=False, width=1000))
@@ -113,9 +118,11 @@ assert params == {"COLLECT_METRICS": "true", "REGISTRATION_FLOW": "false", "USER
 prof = one("ConfigMap", "profiles-config")["data"]
 assert prof["USERID_HEADER"] == "kubeflow-userid" and prof["USERID_PREFIX"] == "" and prof["ADMIN"] == "", prof
 
-# Three of the dashboard's calls are answered by the gateway with a 403 and
-# never reach it, matched without case as Express (the dashboard's server)
-# matches routes:
+# The dashboard's API, /api/, is an allow list at the gateway: the calls its
+# pages make, routed; every other /api path answered with a 403 by the
+# route itself, never reaching the dashboard. Matched without case, as
+# Express (the dashboard's server) matches routes. What that refuses, found
+# reading the dashboard's server (v2.0.0, app/api.ts and api_workgroup.ts):
 #   /api/workgroup/create              makes a Profile whose owner and name
 #                                      the request body gives: anyone with a
 #                                      token (a pod's service account
@@ -123,18 +130,47 @@ assert prof["USERID_HEADER"] == "kubeflow-userid" and prof["USERID_PREFIX"] == "
 #                                      make a namespace for anyone, named
 #                                      anything. Profiles come from the list.
 #   /api/workgroup/get-all-namespaces  every namespace and its owner's email,
-#                                      to anyone; its page is for cluster
-#                                      administrators, and there are none
+#   /api/namespaces                    to anyone; no page of ours calls them
+#                                      (the first is for cluster
+#                                      administrators, and there are none)
 #   /api/workgroup/nuke-self           deletes the caller's Profile; no page
 #                                      calls it, and the list decides
-REFUSED = ["/api/workgroup/create", "/api/workgroup/get-all-namespaces", "/api/workgroup/nuke-self"]
+#   /api/metrics                       charts from a Prometheus this
+#                                      platform does not have
+ALLOWED = ["/api/workgroup/exists", "/api/workgroup/env-info", "/api/workgroup/get-contributors/",
+           "/api/workgroup/add-contributor/", "/api/workgroup/remove-contributor/",
+           "/api/activities/", "/api/dashboard-links", "/api/dashboard-settings"]
 vs = one("VirtualService", "dashboard")
-assert [r["match"] for r in vs["spec"]["http"]] == [[{"uri": {"prefix": "/"}}]], vs["spec"]["http"]
-vs["spec"]["http"].insert(0, {
-    "name": "refused",
-    "match": [{"uri": {"prefix": p}, "ignoreUriCase": True} for p in REFUSED],
-    "directResponse": {"status": 403, "body": {"string": "refused by the platform (components/dashboard)"}},
-})
+(route,) = vs["spec"]["http"]
+assert route["match"] == [{"uri": {"prefix": "/"}}], vs["spec"]["http"]
+vs["spec"]["http"] = [
+    dict(json.loads(json.dumps(route)), name="api", match=[{"uri": {"prefix": p}, "ignoreUriCase": True} for p in ALLOWED]),
+    {"name": "api-refused",
+     "match": [{"uri": {"exact": "/api"}, "ignoreUriCase": True}, {"uri": {"prefix": "/api/"}, "ignoreUriCase": True}],
+     "directResponse": {"status": 403, "body": {"string": "refused by the platform (components/dashboard)"}}},
+    dict(route, name="pages"),
+]
+# KFAM is the dashboard's to call, in the cluster; upstream also routes
+# /kfam/ on the gateway, where only its AuthorizationPolicy keeps out a
+# cluster-admin API that trusts kubeflow-userid. No route.
+kfam_vs = one("VirtualService", "profiles-kfam")
+assert [r["match"] for r in kfam_vs["spec"]["http"]] == [[{"uri": {"prefix": "/kfam/"}}]], kfam_vs["spec"]
+docs.remove(kfam_vs)
+assert one("AuthorizationPolicy", "profiles-kfam")["spec"]["rules"] == [{"from": [{"source": {"principals": [
+    "cluster.local/ns/kubeflow/sa/dashboard"]}}]}], "KFAM admits more than the dashboard upstream now"
+# The PodDefaults webhook authenticates no client, and its answer (the patch
+# for a pod in any namespace) carries that namespace's PodDefaults: its
+# callers are the API server, from a node's address, never a pod.
+np = one("NetworkPolicy", "poddefaults")
+assert np["spec"]["ingress"] == [{"from": [], "ports": [{"port": "https-webhook", "protocol": "TCP"}]}], np["spec"]
+np["spec"]["ingress"][0]["from"] = [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [POD_CIDR]}}]
+# Deleting the dashboard's Application by hand (Argo CD's UI has the button
+# next to Sync) must not delete the CRDs: with the Profile CRD go every
+# Profile and, by their owner references, every person's namespace.
+# uninstall.sh deletes them itself, after refusing while a Profile exists.
+for d in docs:
+    if d["kind"] == "CustomResourceDefinition":
+        d["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-options"] = "Delete=false"
 assert one("AuthorizationPolicy", "dashboard")["spec"]["rules"] == [{"from": [{"source": {"principals": [
     "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"]}}]}], "the dashboard admits more than the gateway upstream now"
 
@@ -184,8 +220,8 @@ for n, ds in files.items():
 PY
 
 mkdir -p "$here/manifests"
-{ hl_rendered_header components/dashboard/render.sh "$src (the CRDs)"; cat "$tmp/01-crds.yaml"; } > "$tmp/01.yaml"
-{ hl_rendered_header components/dashboard/render.sh "$src (three dashboard calls refused at its route, Pipelines in the menu, no caBundle or aggregated rules, ConfigMaps without the hash suffix)"; cat "$tmp/02-dashboard.yaml"; } > "$tmp/02.yaml"
+{ hl_rendered_header components/dashboard/render.sh "$src (the CRDs, kept by Argo CD when the Application is deleted)"; cat "$tmp/01-crds.yaml"; } > "$tmp/01.yaml"
+{ hl_rendered_header components/dashboard/render.sh "$src (the API an allow list at its route, no /kfam/ route, webhook closed to pods, CRDs kept by Argo CD, Pipelines in the menu, no caBundle or aggregated rules, ConfigMaps without the hash suffix)"; cat "$tmp/02-dashboard.yaml"; } > "$tmp/02.yaml"
 mv "$tmp/01.yaml" "$here/manifests/01-crds.yaml"
 mv "$tmp/02.yaml" "$here/manifests/02-dashboard.yaml"
 for f in 01-crds.yaml 02-dashboard.yaml; do

@@ -9,7 +9,8 @@
 # the untracked list HL_USERS (profiles.py): they name people by email, so
 # they cannot be in git. A Profile is never deleted here, since that deletes
 # its namespace and everything in it: one whose person left the list is
-# reported, here and by drift.sh, for a person to delete on purpose.
+# reported, here and by drift.sh, for a person to delete on purpose. A
+# Profile namespace whose Pod Security label was relaxed gets baseline back.
 #
 # On a manual-sync profile (platform) the Profiles wait for a person to sync
 # the dashboard's Application; run up again afterwards.
@@ -17,6 +18,8 @@
 set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
+# shellcheck source=components/dashboard/lib.sh
+source "$(dirname "$0")/lib.sh"
 hl_load_profile
 hl_require jq python3
 here="$HL_ROOT/components/dashboard"
@@ -39,10 +42,13 @@ else
   done
 fi
 
-if [[ "$(kc -n kubeflow get deploy profiles-deployment -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)" != 1 ]]; then
+if hl_gitops && [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]] \
+   && [[ "$(kc -n kubeflow get deploy profiles-deployment -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)" != 1 ]]; then
   info "dashboard: no Profiles made yet: the Profile controller is not running (sync the dashboard's Application, then run up again)"
   exit 0
 fi
+kc -n kubeflow rollout status deploy/profiles-deployment --timeout=600s >/dev/null \
+  || die "dashboard: the Profile controller is not running"
 
 # The webhook's CA, which cert-manager injects: until it is there, no pod can
 # be created in a Profile's namespace (the webhook fails closed).
@@ -55,19 +61,32 @@ done
 # The list decides what a Profile says: a field changed by hand (its owner,
 # say) is taken back rather than stopping the install on the conflict.
 printf '%s' "$desired" | HL_FORCE_CONFLICTS=1 hl_apply -f - >/dev/null
-# Each Profile's namespace, with its owner's binding: what the controller
-# makes (a Profile has no status to wait on).
-names="$(jq -r '.items[].metadata.name' <<<"$desired")"
+# Each Profile in place, as verify.sh judges it (lib.sh): its namespace,
+# annotated with and bound to its listed owner, and its gateway policy.
+pairs="$(dashboard_pairs "$desired")" || die "dashboard: no Profile to make"
 for (( i = 0; i < 60; i++ )); do
-  left=0
-  while read -r n; do
-    kc -n "$n" get rolebinding namespaceAdmin >/dev/null 2>&1 || left=1
-  done <<<"$names"
-  (( left )) || break
+  left=()
+  while IFS=$'\t' read -r n o; do
+    dashboard_made "$n" "$o" || left+=("$n")
+  done <<<"$pairs"
+  (( ${#left[@]} )) || break
   sleep 2
 done
-(( ! left )) || die "dashboard: the Profile controller did not make every listed person's namespace in 2 min"
+if (( ${#left[@]} )); then
+  err "dashboard: in 2 min the Profile controller did not give these their namespace, bound to their listed owner (a namespace of that name owned by someone else, or still being deleted?):"
+  printf '      %s\n' "${left[@]}" >&2
+  exit 1
+fi
 ok "dashboard: a Profile and namespace for each of the $(jq '.items | length' <<<"$desired") listed"
+
+# Pod Security baseline on every Profile's namespace: the controller sets it
+# on a new namespace but never puts back a label changed later.
+weak="$(dashboard_weak_namespaces)" || die "dashboard: cannot read the Profile namespaces' Pod Security"
+while read -r n l; do
+  [[ -n "$n" ]] || continue
+  kc label namespace "$n" pod-security.kubernetes.io/enforce=baseline --overwrite >/dev/null
+  ok "dashboard: namespace $n enforced Pod Security '$l'; baseline again"
+done <<<"$weak"
 
 # Profiles from the list whose person is no longer on it: kept (deleting one
 # deletes its namespace and everything in it), reported.
@@ -75,7 +94,7 @@ gone="$(kc get profiles.kubeflow.org -l homelab.dagship.io/users-list=true -o js
   ($want.items | map(.metadata.name)) as $w | .items[].metadata.name | select(IN($w[]) | not)')" \
   || die "dashboard: cannot list the Profiles"
 if [[ -n "$gone" ]]; then
-  err "dashboard: these Profiles' people are no longer on the list. They can no longer log in, but the Profiles stay until deleted on purpose, which deletes each namespace and everything in it:"
+  err "dashboard: these Profiles' people are no longer on the list. They cannot log in through a browser, but what they had stays (their namespace, its workloads and service accounts, their contributor bindings) until the Profile is deleted on purpose, which deletes its namespace and everything in it:"
   while read -r n; do printf '      kubectl delete profile %s\n' "$n" >&2; done <<<"$gone"
 fi
 ok "dashboard: ready at $PLATFORM_URL/"

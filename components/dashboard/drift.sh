@@ -2,13 +2,18 @@
 #
 # drift.sh — the part of `hl diff` that manifests/ cannot show: the Profiles
 # install.sh makes from the list of who may log in (P4-4). Exit 0 when each
-# listed person has their Profile, owned by them, and no Profile made from
-# the list is left for someone no longer on it; 1 otherwise; 2 when the
-# cluster cannot be asked. Read-only; names Profiles, never prints the list.
+# listed person has their Profile, owned by them, with its namespace bound to
+# them (lib.sh), no Profile made from the list is left for someone no longer
+# on it, and no Profile namespace enforces less than Pod Security baseline;
+# 1 otherwise; 2 when the cluster cannot be asked. Read-only; names
+# Profiles, never prints the list. A Profile's name is close to its owner's
+# email: redact it from evidence taken on `platform`.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
+# shellcheck source=components/dashboard/lib.sh
+source "$(dirname "$0")/lib.sh"
 hl_load_profile
 hl_require jq python3
 here="$HL_ROOT/components/dashboard"
@@ -33,6 +38,19 @@ out="$(jq -r --argjson want "$desired" '
      | .items[] | select(.metadata.labels["homelab.dagship.io/users-list"] == "true" and (.metadata.name | IN($names[]) | not))
      | "Profile \(.metadata.name): its person is no longer on the list; delete it on purpose (it deletes its namespace and everything in it)")
 ' <<<"$have")" || { err "dashboard drift: cannot compare the Profiles"; exit 2; }
+# A Profile that says the right owner, but whose namespace the controller
+# did not give them (one of that name owned by someone else, say).
+pairs="$(dashboard_pairs "$desired")" || { err "dashboard drift: no Profile in the list's output"; exit 2; }
+while IFS=$'\t' read -r n o; do
+  if jq -e --arg n "$n" --arg o "$o" 'any(.items[]; .metadata.name == $n and .spec.owner == {kind: "User", name: $o})' >/dev/null <<<"$have" \
+     && ! dashboard_made "$n" "$o"; then
+    out+="${out:+$'\n'}Profile $n: its namespace is not annotated with, bound to and open to its listed owner"
+  fi
+done <<<"$pairs"
+weak="$(dashboard_weak_namespaces)" || { err "dashboard drift: cannot read the Profile namespaces' Pod Security"; exit 2; }
+while read -r n l; do
+  [[ -n "$n" ]] && out+="${out:+$'\n'}namespace $n: enforces Pod Security '$l', not baseline (up puts it back)"
+done <<<"$weak"
 [[ -z "$out" ]] && exit 0
 while IFS= read -r l; do printf '      %s\n' "$l"; done <<<"$out"
 exit 1
