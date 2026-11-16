@@ -800,7 +800,7 @@ subjects:
 ---
 apiVersion: v1
 data:
-  mesh: "accessLogFile: /dev/stdout\ndefaultConfig:\n  discoveryAddress: istiod.istio-system.svc:15012\n  proxyMetadata: {}\n  tracing: {}\nenablePrometheusMerge: true\nrootNamespace: istio-system\ntcpKeepalive:\n  interval: 5s\n  probes: 3\n  time: 10s\ntrustDomain: cluster.local\nextensionProviders:\n- envoyExtAuthzHttp:\n    headersToDownstreamOnDeny:\n    - content-type\n    - set-cookie\n    headersToUpstreamOnAllow:\n    - authorization\n    - path\n    - x-auth-request-email\n    - x-auth-request-groups\n    - x-auth-request-user\n    includeRequestHeadersInCheck:\n    - authorization\n    - cookie\n    service: oauth2-proxy.oauth2-proxy.svc.cluster.local\n    port: 80\n  name: oauth2-proxy"
+  mesh: "accessLogFile: /dev/stdout\ndefaultConfig:\n  discoveryAddress: istiod.istio-system.svc:15012\n  proxyMetadata: {}\n  tracing: {}\nenablePrometheusMerge: true\nrootNamespace: istio-system\ntcpKeepalive:\n  interval: 5s\n  probes: 3\n  time: 10s\ntrustDomain: cluster.local\nextensionProviders:\n- envoyExtAuthzHttp:\n    headersToDownstreamOnDeny:\n    - content-type\n    - set-cookie\n    headersToUpstreamOnAllow:\n    - authorization\n    - path\n    - x-auth-request-email\n    - x-auth-request-groups\n    - x-auth-request-user\n    includeRequestHeadersInCheck:\n    - authorization\n    - cookie\n    service: oauth2-proxy.oauth2-proxy.svc.cluster.local\n    port: 80\n  name: oauth2-proxy\ningressControllerMode: \"OFF\""
   meshNetworks: 'networks: {}'
 kind: ConfigMap
 metadata:

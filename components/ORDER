@@ -10,6 +10,8 @@ istio
 oauth2-proxy
 # Before anything that routes `/` (the dashboard): /dex/ skips authentication.
 dex
+# What a Profile binds its owner and contributors to.
+kubeflow-roles
 # The standalone profiles.
 kfp
 trainer

@@ -48,6 +48,10 @@
 #     Degraded, which fails the sync. Both Deployments get replicas: 1
 #     instead, which upstream leaves to the HPA: a field git does not set is
 #     a field neither Argo CD nor `hl diff` compares;
+#   - no Kubernetes Ingress on the gateway (mesh ingressControllerMode OFF):
+#     Istio's default serves any Ingress of class istio there, and a
+#     Profile's editors may create Ingresses (components/kubeflow-roles), so
+#     one could otherwise route the gateway, /dex/ included;
 #   - nothing in git that a controller rewrites (C12): the validating
 #     webhook's failurePolicy is Fail, which istiod sets once it serves (git
 #     says Ignore), and an aggregated ClusterRole carries no rules, which the
@@ -119,6 +123,16 @@ assert ports["https"]["port"] == 443 and ports["https"]["targetPort"] == 8443, p
 svc["type"] = "NodePort"
 svc["externalTrafficPolicy"] = "Local"
 ports["http2"]["nodePort"], ports["https"]["nodePort"] = HTTP, HTTPS
+
+# No Kubernetes Ingress: Istio's default (STRICT) serves every Ingress of
+# class istio on the ingress gateway, and a Profile's editors may create
+# Ingresses (kubeflow-roles). Routes come from VirtualServices only, which no
+# user may write.
+mesh_cm = one(istio, "ConfigMap", "istio")
+mesh = yaml.safe_load(mesh_cm["data"]["mesh"])
+assert "ingressControllerMode" not in mesh, "upstream sets ingressControllerMode now; review the patch"
+mesh_cm["data"]["mesh"] = mesh_cm["data"]["mesh"].rstrip("\n") + "\ningressControllerMode: \"OFF\""
+assert yaml.safe_load(mesh_cm["data"]["mesh"])["ingressControllerMode"] == "OFF"
 
 vwc = [d for d in istio if d["kind"] == "ValidatingWebhookConfiguration"]
 assert len(vwc) == 1 and len(vwc[0]["webhooks"]) == 1 and vwc[0]["webhooks"][0]["failurePolicy"] == "Ignore", "Istio's validating webhook changed upstream"

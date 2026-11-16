@@ -84,6 +84,13 @@ render rather than the cluster.
 7. **The kubeflow namespaces outlive their Application**
    (`argocd.argoproj.io/sync-options: Delete=false`): later components live
    in them, so deleting the Application by hand must not delete those.
+8. **No Kubernetes Ingress on the gateway** (mesh `ingressControllerMode:
+   OFF`). Istio's default serves any Ingress of class `istio` on the ingress
+   gateway, and a Profile's editors may create Ingresses
+   (components/kubeflow-roles): one could route the gateway, `/dex/`
+   included. Routes come from VirtualServices only, which no user may write.
+   Found by the kubeflow-roles review; its `verify --smoke` asserts an
+   editor's Ingress routes nothing.
 
 ## Install, verify, uninstall
 
