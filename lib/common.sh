@@ -494,7 +494,7 @@ metadata:
     argocd.argoproj.io/refresh: hard
   # Deleting the Application deletes what it applied: that is uninstall (C13).
   finalizers:
-  - resources-finalizer.argocd.argoproj.io
+  - resources-finalizer.argocd.argoproj.io/foreground
 spec:
   project: default
   source:
