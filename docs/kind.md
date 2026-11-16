@@ -485,3 +485,50 @@ pulled layer stay, and `docker system prune` is a decision to make on
 purpose. Never `netplan apply` anything while doing this — not that the
 cluster touches netplan, but the rule stands: this box has one link and it
 is Wi-Fi.
+
+## Two toolsets: the platform profiles
+
+The multi-user profiles (`platform`, `platform-test`, spec P4) run the kind
+and node image that Kubeflow's Community Distribution is tested on at
+`KUBEFLOW_DIST_VERSION`, read from its
+`tests/install_KinD_create_KinD_cluster_install_kustomize.sh` at that tag: for
+26.03.1, kind v0.32.0 and Kubernetes 1.36.1. Kubeflow's script takes whatever
+kubectl is newest; here it is pinned to the newest 1.36 patch, since kubectl
+supports one minor version of skew either way and 1.33 against 1.36 is three.
+The standalone profiles keep dagship's nightly versions above. A profile
+chooses with `TOOLS=platform`, and `lib/common.sh` then takes the
+`PLATFORM_*` pins from `versions.env`.
+
+From the same script, two more create-time settings, kept only for the
+platform profiles (the `hl:platform` blocks of `cluster/kind.yaml.tmpl`): the
+API server issues service-account tokens as `https://kubernetes.default.svc`,
+which the distribution's oauth2-proxy and Istio expect of in-cluster tokens,
+and there is a second worker.
+
+**How the gateway gets 8443 and 8880.** kind maps the host ports to ports 443
+and 80 of the control-plane node, the node labelled `ingress-ready=true`: the
+pattern ingress-nginx's kind setup uses. Kubeflow's `istio-ingressgateway`
+has no host port of its own and runs anywhere, so the Istio component will
+pin it to that node (node selector on `ingress-ready`, a toleration for the
+control-plane taint) with `hostPort` 80 and 443. The alternative, a NodePort
+behind the mapping, would have had to be chosen here, before creation.
+
+Two kinds and two kubectls live side by side in `~/.local/bin`, each under its
+version (`kind-<version>`, `kubectl-<version>`), and every script calls them
+through the `kind()` and `kubectl()` functions in `lib/common.sh`, never
+through whatever is first on `PATH`. Those functions never download: `up`,
+`down`, `render` and `registry-gc` fetch (`hl_tool`), and `recover`, which runs
+at boot when the network may be down, only checks (`hl_need`). A plain `kind`
+or `kubectl` from before this change whose checksum is the pin is adopted
+under its versioned name, offline. `registry-gc` reads each cluster with the
+kubectl of the profile that names it.
+
+To run a profile's kubectl by hand, call it by version with the profile's
+context: `~/.local/bin/kubectl-<version> --context kind-<cluster>`; the
+versions are in `versions.env`. Plain `kubectl` and `kind` on `PATH` are
+whatever you installed yourself.
+
+Checked on `platform-test` when this was set up (2026-11-16): the
+`ingress-ready` node label still applies through the same kubeadm patch, and
+containerd 2.3 on the 1.36 node image still reads the registry `config_path`,
+so pulls from `localhost:5001` work unchanged.

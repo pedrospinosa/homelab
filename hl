@@ -85,6 +85,7 @@ case "$verb" in
 
   verify)
     hl_load_profile
+    hl_need kind kubectl
     hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up."
     rc=0
     run_components verify.sh "$@" || rc=1
@@ -100,6 +101,7 @@ case "$verb" in
 
   e2e)
     hl_load_profile
+    hl_need kind kubectl
     exec "$HL_ROOT/tests/e2e/run.sh" "$@"
     ;;
 
@@ -109,6 +111,8 @@ case "$verb" in
     # manifests (kubectl diff), the replicas `up` restores, and the objects
     # its install.sh creates (drift.sh). Exit: 0 no drift, 1 drift, 2 error.
     hl_load_profile
+    # A missing tool is an error, not drift (C12).
+    ( hl_need kind kubectl ) || exit 2
     rc=0
     diff_err="$(mktemp)"
     trap 'rm -f "$diff_err"' EXIT
@@ -154,16 +158,25 @@ case "$verb" in
 
   status)
     hl_load_profile
+    hl_need kind kubectl
     if ! hl_cluster_exists; then info "no cluster '$CLUSTER_NAME'"; exit 0; fi
     kc get nodes -o wide
     echo
     info "deployments not fully available"
     kc get deploy -A --no-headers | awk '{ split($3, r, "/"); if (r[1] != r[2]) print }'
     echo
-    printf 'KFP UI     http://%s:%s  ' "$(hostname)" "$KFP_UI_PORT"
-    curl -fsS --max-time 5 -o /dev/null "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" && echo up || echo down
-    printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
-    curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
+    # A platform profile publishes neither; it is reached through the gateway.
+    if [[ -n "${KFP_UI_PORT:-}" ]]; then
+      printf 'KFP UI     http://%s:%s  ' "$(hostname)" "$KFP_UI_PORT"
+      curl -fsS --max-time 5 -o /dev/null "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" && echo up || echo down
+    fi
+    if [[ -n "${S3_PORT:-}" ]]; then
+      printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
+      curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
+    fi
+    if [[ -n "${GATEWAY_HTTPS_PORT:-}" ]]; then
+      printf 'gateway    https://%s:%s (HTTP %s)\n' "$(hostname)" "$GATEWAY_HTTPS_PORT" "${GATEWAY_HTTP_PORT:-}"
+    fi
     printf 'registry   localhost:%s\n' "$REGISTRY_PORT"
     printf 'context    %s\n' "$KCTX"
     ;;

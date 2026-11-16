@@ -151,7 +151,7 @@ A profile is a file of variables. Scripts read the one named by `-p` or
 | NodePort 30888 (MLflow in P3) | 8888 | 18888 | through the gateway |
 | NodePort 32746 (reserved, argo-server) | 2746 | 12746 | not reserved |
 | Gateway, HTTPS and HTTP | 443 and 80 bound, nothing behind them | not bound | 8443 and 8880, see Q4 |
-| Kubernetes, kind | 1.33.1, v0.29.0 | same | what the pinned distribution tag is tested on |
+| Kubernetes, kind | 1.33.1, v0.29.0 | same | what the pinned distribution tag is tested on: 1.36.1, v0.32.0 for 26.03.1 (`TOOLS=platform`) |
 | Registry | shared `kind-registry` on :5001 | same | same |
 
 The `platform` profile is tested on a fourth, disposable cluster with the same
@@ -167,7 +167,11 @@ dagship against the same setup its nightly CI uses.
   the name, the node image and the host ports templated. Comments are kept,
   except that those naming a version point at `versions.env` (C3). The 80/443
   mappings sit between `hl:gateway` markers and are dropped for a profile with
-  no gateway ports, as `test` has none.
+  no gateway ports, as `test` has none. Any other mapping whose host port the
+  profile sets empty is dropped, and a port the profile does not set at all is
+  an error. The blocks between `hl:platform` markers (the API server's
+  service-account issuer and a second worker, as Kubeflow tests its
+  distribution) are kept only for `TOOLS=platform`.
 - **C5.** Rendering the template with the `homelab` profile gives a file whose
   parsed YAML equals today's `cluster.yaml`.
 
@@ -442,10 +446,11 @@ directly.
   namespace, each can run the iris workflow with `dship`, the stack has been
   upgraded once, and every one of those changes reached the cluster from a
   merged commit through Argo CD.
-- **Needs Pedro:** the list of peers and how they log in (Q5). A domain and a
-  DNS API token (Q6). The Tailscale login. An Ethernet adapter: the box is on
-  Wi-Fi at about -72 dBm, and other people will depend on it. A read-only
-  deploy key added to the repository on GitHub. Merges, here and in dagship.
+- **Needs Pedro:** the list of peers (Q5: GitHub login). The domain and a
+  Cloudflare API token (Q6). The Tailscale login. A GitHub OAuth app for Dex.
+  A read-only deploy key added to the repository on GitHub. Merges, here and
+  in dagship. The box stays on Wi-Fi: an Ethernet adapter was ruled out on
+  2026-11-15, so the link's quality is a standing risk for peers.
 - **Risks:**
   - Argo CD is new here, and it arrives in the largest phase. It is brought
     up first and alone, with one small component, before anything depends on
@@ -563,9 +568,9 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 | R8 | KFP 2.16's seaweedfs (4.00) makes S3A take a directory for a file, so Spark cannot write to it (found in P3-2). Kubeflow 26.03.1, where P4 starts, carries KFP 2.16.1 and so most likely the same seaweedfs. | `components/kfp` overlays 4.51, KFP 2.18.0's image. The multi-user stack needs the same overlay, or a Kubeflow whose KFP ships 4.51 or later, before the demo runs there. |
 | R9 | KFP 2.16.0's `metadata-writer` spins a full core after about three days (found in P3-5; kubeflow/pipelines#13300). The live cluster had been doing so. | Closed on 2026-11-15: `KFP_VERSION` is 2.16.1, which fixes it and is the KFP that Kubeflow 26.03.1, where P4 starts, carries. dagship's nightly and SDK lock moved with it (dagship#206). |
 | Q3 | Is 14 days without a manual repair the right bar for "proven" (P6-1), and 30 days the right time to keep the backup? | Assumed yes. |
-| Q4 | The live cluster holds host ports 80 and 443, and kind cannot move a port to another cluster. How does the multi-user cluster get them at cutover? | Assumed: it is created on 8443 and 8880, and after P6-5 a redirect on the host sends 443 and 80 to them. The alternative is to rebuild it once on the real ports before peers have data on it. |
-| Q5 | Who are the peers, and do they log in with a fixed list of users or with GitHub? | Needed before P4-3. |
-| Q6 | Which domain carries the name, and is Tailscale acceptable? | Needed before P4-5 and P4-6. |
+| Q4 | The live cluster holds host ports 80 and 443, and kind cannot move a port to another cluster. How does the multi-user cluster get them at cutover? | Assumed: it is created on 8443 and 8880, and after P6-5 a redirect on the host sends 443 and 80 to them. The alternative is to rebuild it once on the real ports before peers have data on it. **Answered 2026-11-15:** as assumed, 8443 and 8880 now and a host redirect after P6-5. |
+| Q5 | Who are the peers, and do they log in with a fixed list of users or with GitHub? | Needed before P4-3. **Answered 2026-11-15:** GitHub login, through Dex's GitHub connector; an untracked list names who may log in and gets a Profile. |
+| Q6 | Which domain carries the name, and is Tailscale acceptable? | Needed before P4-5 and P4-6. **Answered 2026-11-15:** Cloudflare DNS (the DNS-01 token is a scoped Cloudflare API token), and Tailscale is acceptable. The domain itself is still to name, before P4-5. |
 
 ## 11. What each phase needs from Pedro
 
@@ -576,7 +581,7 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 | P1 | Merges in both repositories. For CI's weekly render to cover Trainer, a read-only token for `dagship-io/dagship` in the `DAGSHIP_READ_TOKEN` secret. |
 | P2 | Sudo for `scripts/07`. One reboot. A yes before the registry cleanup. |
 | P3 | Merges. |
-| P4 | Peers and login method. A domain and DNS API token. Tailscale login. An Ethernet adapter. A read-only deploy key on GitHub. Merges here and in dagship. |
+| P4 | The peers (GitHub login) and a GitHub OAuth app. The domain and a Cloudflare API token. Tailscale login. A read-only deploy key on GitHub. Merges here and in dagship. |
 | P5 | Merges. |
 | P6 | The signed list of what data is kept. The explicit yes to delete the old cluster. Sudo for the boot unit and the port redirect. |
 | P7 | The public-or-private decision. The visibility change. |
@@ -600,3 +605,4 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 | 2026-11-15 | P3-4: the MLflow server is 3.17.2, the client's version, on `PYTHON_BASE_IMAGE` with boto3 1.43.127, which `mlflow` does not require (risk settled). The image tag carries both versions. Recent MLflow does check `Host` (risk settled): `--allowed-hosts` lists the Service's names, `homelab` and `homelab.local` at any port, and localhost, so the LAN IP is refused; `verify.sh` asserts both directions. Found: an MLflow 3.17 server with an S3 destination makes clients download (and upload large files) through presigned S3 URLs naming the in-cluster endpoint, so a client on the host must set `MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false` and `..._UPLOAD=false`; steps need only the tracking URI. MLflow's job runner (GenAI features) is turned off: it took idle memory from 0.58 to 1.95 GB. No NetworkPolicy: the NodePort already exposes it, and pipeline-runner's refusals in `mlflow` stand for C7. MLflow 3 also refuses state-changing API requests from a non-localhost `Origin`, which includes the UI's own, so `--cors-allowed-origins` lists `homelab` and `homelab.local`. `--smoke` restarts the server for check a. Its MLflow objects (named `hl-smoke-*`) are removed when it ends and on exit, best effort, and before the next smoke in any case; they are purged by `smoke/purge.py` with explicit ids, because `mlflow gc` with an id list left empty purges every soft-deleted run, logged model or experiment in the store. The pod template carries the image's source hash, so a rebuild under the same tag rolls out. The S3 Secret is copied and kept, with a `drift.sh`. The 30888 comment in `cluster/kind.yaml.tmpl` (and `docs/kind.md`) now names MLflow; C4 keeps comments, and this one was wrong once the port was given away. New helper `hl_cannot`: a refusal is `no`, not a failed request. Exception to C2 as for the other images: the wheels are checked, their dependencies are not. |
 | 2026-11-15 | P3-5 and P3-6: confirmed that every P3 component is in `components/ORDER`, both profiles and `tests/negative.sh` (each landed with its own PR). Idle resources are measured by the new read-only `tests/idle-resources.sh` (containerd's own stats, since there is no metrics-server) and written into the README: 0.25 CPU and 2.2 GiB of pods on a fresh `test`. Found on live: KFP 2.16.0's `metadata-writer` spends a full core restarting its watch in a loop after about three days (kubeflow/pipelines#13300, fixed in 2.16.1): risk R9 and the kfp README; not fixed here, since the fix is a KFP version bump with its own tests. The README now lists the components and states the line with the demo as the addresses and grants a workflow is given. |
 | 2026-11-15 | KFP 2.16.0 to 2.16.1, closing R9, together with dagship's nightly and SDK lock (dagship#206), so this cluster still matches what dagship tests. `install.sh` now waits for each KFP rollout and `verify` asserts every Deployment is updated and that the UI and API servers report `KFP_VERSION`: an upgrade whose new pod cannot start used to pass, because the old one stays Available. The e2e runs dagship with the nightly's KFP client (new pins `KFP_SERVER_API_VERSION`, `KFP_PIPELINE_SPEC_VERSION`), not whatever its ranges resolve to. `docs/kubeflow-pipelines.md` has the procedure for a KFP bump on the live cluster. |
+| 2026-11-16 | P4-1: the `platform` and `platform-test` profiles. They run the kind and node image Kubeflow tests `KUBEFLOW_DIST_VERSION` on (kind v0.32.0, Kubernetes 1.36.1) and kubectl 1.36.6 (`TOOLS=platform`, `PLATFORM_*` pins), while `homelab` and `test` keep dagship's nightly versions. kind and kubectl live side by side under their versions; every call goes through `kind()` and `kubectl()` in `lib/common.sh`, which never fetch (so `recover` at boot never downloads), and `hl_need` checks up front, adopting a matching plain binary offline. `registry-gc` reads each cluster with its profile's kubectl. C4 amended: a mapping whose host port a profile sets empty is dropped (the platform profiles publish only the API server and the gateway: 8443 and 8880, 18443 and 18880 on `platform-test`), an unset port is an error, and `hl:platform` blocks add Kubeflow's service-account issuer and a second worker. Decided at creation: the gateway takes the control-plane node's 80 and 443 as `hostPort` (docs/kind.md). Q4, Q5 and Q6 answered (8443 and 8880 with a redirect; GitHub login; Cloudflare; Tailscale). P4's needs: a GitHub OAuth app for Dex added, the Ethernet adapter removed (ruled out); section 11 likewise. |

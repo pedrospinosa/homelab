@@ -4,8 +4,12 @@
 # name, the node image and the host ports, and nothing else. Rendered with the
 # `homelab` profile it parses to exactly the file the live cluster was
 # created from (C5, checked by tests/lint.sh against
-# tests/fixtures/kind-homelab.yaml). One addition: the 80/443 block between
-# the hl:gateway markers is dropped for a profile with no gateway ports.
+# tests/fixtures/kind-homelab.yaml). Three additions, all decided by the
+# profile: the 80/443 block between the hl:gateway markers is dropped for a
+# profile with no gateway ports; any other mapping whose host port the
+# profile sets empty is dropped (the platform profiles publish only the API
+# server and the gateway); and the blocks between the hl:platform markers are
+# kept only for TOOLS=platform, which also chooses the node image.
 #
 # Everything in this file is a CREATE-TIME decision. kind cannot add nodes,
 # port mappings or API-server settings to a running cluster
@@ -37,6 +41,27 @@ networking:
   # off-box kubectl goes through an SSH LocalForward (docs/kind.md), so
   # the admin credential is never on a LAN port.
   apiServerPort: ${API_PORT}
+
+# hl:platform-begin
+# The platform profiles only: what Kubeflow's own kind config sets at the
+# pinned distribution tag (tests/install_KinD_create_KinD_cluster_install_
+# kustomize.sh). The API server issues service-account tokens as
+# https://kubernetes.default.svc, which the distribution's oauth2-proxy and
+# Istio expect of in-cluster tokens (projected volumes, M2M). Create-time,
+# like everything here, so it is matched from the start.
+kubeadmConfigPatches:
+- |
+  apiVersion: kubeadm.k8s.io/v1beta4
+  kind: ClusterConfiguration
+  metadata:
+    name: config
+  apiServer:
+    extraArgs:
+    - name: service-account-issuer
+      value: https://kubernetes.default.svc
+    - name: service-account-signing-key-file
+      value: /etc/kubernetes/pki/sa.key
+# hl:platform-end
 
 # Both nodes run KIND_NODE_IMAGE from versions.env: the image the pinned kind
 # was released with. kind requires the digest, not just the tag, to guarantee
@@ -128,6 +153,12 @@ nodes:
 # assumptions hold. Reasoning in full: docs/kind.md.
 - role: worker
   image: ${KIND_NODE_IMAGE}
+# hl:platform-begin
+# A second worker, as Kubeflow tests its distribution with: the multi-user
+# stack is about ten components and several times the standalone one.
+- role: worker
+  image: ${KIND_NODE_IMAGE}
+# hl:platform-end
 
 # Registry mirror configuration. kind's node images since v0.27.0 already set
 # containerd's registry config_path, so this patch is a no-op on the pinned kind —

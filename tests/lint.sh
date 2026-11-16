@@ -190,6 +190,26 @@ c5() {
 }
 hl_check "C5: kind template for homelab parses to tests/fixtures/kind-homelab.yaml" c5
 
+# Every profile renders, with exactly one mapping per port it publishes (the
+# gateway counts two), and the platform blocks only where TOOLS=platform.
+profiles_render() {
+  local p
+  for p in $(hl_profiles); do
+    HL_PROFILE="$p" "$HL_ROOT/cluster/render-kind.sh" > "$tmp/kind-$p.yaml" || { echo "$p: does not render"; return 1; }
+    # shellcheck source=/dev/null
+    ( set -a; source profiles/common.env; source "profiles/$p.env"
+      python3 -I - "$tmp/kind-$p.yaml" "${TOOLS:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" "${GATEWAY_HTTP_PORT:-}" "${GATEWAY_HTTPS_PORT:-}" <<'PY'
+import sys, yaml
+c = yaml.safe_load(open(sys.argv[1])); tools = sys.argv[2]; want = sorted(int(x) for x in sys.argv[3:] if x)
+have = sorted(m["hostPort"] for n in c["nodes"] for m in n.get("extraPortMappings", []))
+plat = ("kubeadmConfigPatches" in c, len(c["nodes"]))
+sys.exit(0 if have == want and plat == ((True, 3) if tools == "platform" else (False, 2)) else 1)
+PY
+    ) || { echo "$p: mappings or platform blocks differ from its profile"; return 1; }
+  done
+}
+hl_check "every profile renders its kind config, one mapping per published port" profiles_render
+
 # --- 6. profiles don't collide -----------------------------------------------
 
 no_shared_ports() {
@@ -198,9 +218,10 @@ no_shared_ports() {
     # shellcheck source=/dev/null
     ( set -a; source profiles/common.env; source "profiles/$p.env"
       # Unquoted on purpose: a profile without gateway ports leaves them out.
+      # An empty port (a platform profile publishes few) is not a collision.
       # shellcheck disable=SC2086
-      printf '%s\n' "$API_PORT" "$KFP_UI_PORT" "$S3_PORT" "$PORT_30888" "$ARGO_PORT" ${GATEWAY_HTTP_PORT:-} ${GATEWAY_HTTPS_PORT:-} )
-  done | sort | uniq -d | grep -q . && return 1
+      printf '%s\n' "${API_PORT:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" ${GATEWAY_HTTP_PORT:-} ${GATEWAY_HTTPS_PORT:-} )
+  done | sed '/^$/d' | sort | uniq -d | grep -q . && return 1
   return 0
 }
 hl_check "no host port shared by two profiles" no_shared_ports

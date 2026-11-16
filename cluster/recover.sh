@@ -52,8 +52,11 @@ start=$(mono)
 changed=0
 
 # The tools were fetched by `up`; at boot the network may be down, so recover
-# uses what is installed rather than fetching anything.
-for t in docker kubectl jq; do command -v "$t" >/dev/null || die "recover: $t not found (run ./hl -p $HL_PROFILE up once)"; done
+# uses what is installed rather than fetching anything. kubectl is a function
+# (lib/common.sh), so `command -v` would always find it: hl_need checks the
+# profile's binary itself, and can adopt a matching plain one, offline.
+for t in docker jq; do command -v "$t" >/dev/null || die "recover: $t not found (run ./hl -p $HL_PROFILE up once)"; done
+hl_need kubectl
 
 # --- 1. Docker, and the clock --------------------------------------------------
 

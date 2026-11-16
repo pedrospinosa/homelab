@@ -43,6 +43,15 @@ hl_load_profile() {
   source "$HL_ROOT/profiles/common.env"
   # shellcheck source=/dev/null
   source "$HL_ROOT/profiles/$p.env"
+  # TOOLS=platform: the kind, node image and kubectl the Kubeflow distribution
+  # is tested on (versions.env), in place of the standalone profiles' ones.
+  if [[ "${TOOLS:-}" == platform ]]; then
+    KIND_VERSION="$PLATFORM_KIND_VERSION" KIND_SHA256="$PLATFORM_KIND_SHA256"
+    KIND_NODE_IMAGE="$PLATFORM_KIND_NODE_IMAGE"
+    KUBECTL_VERSION="$PLATFORM_KUBECTL_VERSION" KUBECTL_SHA256="$PLATFORM_KUBECTL_SHA256"
+  elif [[ -n "${TOOLS:-}" ]]; then
+    set +a; die "Profile '$p': unknown TOOLS='$TOOLS' (empty, or platform)."
+  fi
   set +a
   HL_PROFILE="$p"
   KCTX="kind-$CLUSTER_NAME"
@@ -77,11 +86,41 @@ hl_components() {
 
 # --- kubectl -----------------------------------------------------------------
 
+# kind and kubectl are the profile's versions (TOOLS, above), installed side by
+# side as kind-<version> and kubectl-<version>, so every call in these
+# scripts goes through these two functions and never through whatever `kind`
+# or `kubectl` is first on PATH. They never fetch: recover runs at boot, when
+# the network may be down, and a download there would hang or fail where the
+# journal does not show it. A missing binary is an error that names the fix;
+# `up`, `down`, `render` and `registry-gc` fetch with hl_tool, and hl_need
+# checks up front (it can adopt a matching plain binary, offline).
+hl_tool_bin() { case "$1" in kind) printf '%s\n' "$HL_BIN_DIR/kind-$KIND_VERSION" ;; kubectl) printf '%s\n' "$HL_BIN_DIR/kubectl-$KUBECTL_VERSION" ;; esac; }
+kind() {
+  local b; b="$(hl_tool_bin kind)"
+  [[ -x "$b" ]] || { err "kind $KIND_VERSION is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"; return 127; }
+  "$b" "$@"
+}
+kubectl() {
+  local b; b="$(hl_tool_bin kubectl)"
+  [[ -x "$b" ]] || { err "kubectl $KUBECTL_VERSION is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"; return 127; }
+  "$b" "$@"
+}
+# hl_need kind kubectl: each is installed, or is adopted from a plain binary
+# in HL_BIN_DIR whose checksum is the pin, without the network; otherwise die
+# in the calling shell, so no check downstream mistakes it for "no cluster".
+hl_need() {
+  local t
+  for t in "$@"; do
+    [[ -x "$(hl_tool_bin "$t")" ]] || hl_tool_adopt "$t" \
+      || die "$(basename "$(hl_tool_bin "$t")") is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"
+  done
+}
+
 # Every kubectl call names its cluster. With two clusters on one box, a
 # script that trusts the current context eventually acts on the wrong one.
 kc() { kubectl --context "$KCTX" "$@"; }
 
-hl_cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; }
+hl_cluster_exists() { hl_need kind; kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; }
 
 # The kubeconfig kubectl reads by default: the first entry of KUBECONFIG, or
 # ~/.kube/config.
@@ -243,13 +282,30 @@ hl_require() {
 # --- tools (D12, C2) ---------------------------------------------------------
 #
 # A tool is left alone only when its checksum matches the pin: the binary's
-# own for kind and kubectl, a stamp of the verified archive for the others.
+# own for kind and kubectl (each under its version: kind-<version>), a stamp of
+# the verified archive for the others.
 # So a re-run neither downloads again nor executes anything to ask its
 # version, and a mismatch is never installed.
+
+# The pinned checksum of kind or kubectl for the loaded profile.
+hl_tool_sha() { case "$1" in kind) printf '%s\n' "$KIND_SHA256" ;; kubectl) printf '%s\n' "$KUBECTL_SHA256" ;; esac; }
+
+# hl_tool_adopt kind|kubectl: install the versioned binary from the plain one
+# already in HL_BIN_DIR (the name before versions were kept apart) when its
+# checksum is the pin. No network; 1 when there is nothing to adopt.
+hl_tool_adopt() {
+  local name="$1" bin plain sha
+  bin="$(hl_tool_bin "$name")" plain="$HL_BIN_DIR/$name" sha="$(hl_tool_sha "$name")"
+  [[ -n "$bin" && -x "$plain" && "$(sha256sum < "$plain" | cut -d' ' -f1)" == "$sha" ]] || return 1
+  install -m 755 "$plain" "$bin.tmp.$$" && mv -f "$bin.tmp.$$" "$bin"
+}
 
 hl_tool() {
   local name="$1" url sha member="" bin stamp tmp
   bin="$HL_BIN_DIR/$name"
+  # kind and kubectl differ per profile (TOOLS), so they live under their
+  # version; the kind() and kubectl() functions above call them by it.
+  case "$name" in kind) bin+="-$KIND_VERSION" ;; kubectl) bin+="-$KUBECTL_VERSION" ;; esac
   stamp="$HL_BIN_DIR/.hl-$name.sha256"
   case "$name" in
     kind)        url="https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
@@ -268,6 +324,10 @@ hl_tool() {
     if [[ -z "$member" && "$(sha256sum < "$bin" | cut -d' ' -f1)" == "$sha" ]]; then return 0; fi
     if [[ -n "$member" && "$(cat "$stamp" 2>/dev/null)" == "$sha" ]]; then return 0; fi
   fi
+  if [[ "$name" == kind || "$name" == kubectl ]] && hl_tool_adopt "$name"; then
+    ok "$name: adopted the matching $HL_BIN_DIR/$name"
+    return 0
+  fi
   info "fetching $name into $HL_BIN_DIR"
   mkdir -p "$HL_BIN_DIR"
   tmp="$(mktemp -d)"
@@ -279,10 +339,12 @@ hl_tool() {
   fi
   if [[ -n "$member" ]]; then
     tar -xf "$tmp/download" -C "$tmp" "$member"
-    install -m 755 "$tmp/$member" "$bin"
+    # Written beside and renamed: a run cut off mid-install (C11) never
+    # leaves a truncated binary under the real name.
+    install -m 755 "$tmp/$member" "$bin.tmp.$$" && mv -f "$bin.tmp.$$" "$bin"
     printf '%s\n' "$sha" > "$stamp"
   else
-    install -m 755 "$tmp/download" "$bin"
+    install -m 755 "$tmp/download" "$bin.tmp.$$" && mv -f "$bin.tmp.$$" "$bin"
   fi
   rm -rf "$tmp"
   ok "$name installed"
