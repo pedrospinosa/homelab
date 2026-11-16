@@ -34,7 +34,26 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 hl_load_versions
 hl_require docker curl jq
+# Every cluster is read with the kubectl its profile runs (TOOLS): a 1.33
+# client against a 1.36 server is outside kubectl's skew. Both are fetched.
 hl_tool kubectl
+# shellcheck disable=SC2030,SC2031   # the subshell is the point: only hl_tool sees these
+( KUBECTL_VERSION="$PLATFORM_KUBECTL_VERSION" KUBECTL_SHA256="$PLATFORM_KUBECTL_SHA256"; hl_tool kubectl )
+# kubectl_for CLUSTER: the kubectl binary of the profile that names it, or
+# nothing when no profile does (that cluster is then incomplete: nobody
+# knows which client may read it).
+kubectl_for() {
+  local p tools
+  for p in $(hl_profiles); do
+    [[ "$(hl_profile_cluster "$p")" == "$1" ]] || continue
+    tools="$(sed -n 's/^TOOLS=\(.*\)$/\1/p' "$HL_ROOT/profiles/$p.env" | tr -d '"')"
+    local v="$PLATFORM_KUBECTL_VERSION"
+    # shellcheck disable=SC2031   # the standalone pin, which the subshell above left alone
+    [[ "$tools" == platform ]] || v="$KUBECTL_VERSION"
+    printf '%s\n' "$HL_BIN_DIR/kubectl-$v"
+    return 0
+  done
+}
 
 apply=0
 keep=()
@@ -61,13 +80,14 @@ clusters="$(kind get clusters 2>&1)" || die "registry-gc: kind cannot list clust
 [[ "$clusters" == "No kind clusters found." ]] && clusters=""
 for cluster in $clusters; do
   ctx="kind-$cluster"
-  if ! kubectl --context "$ctx" get --raw /readyz >/dev/null 2>&1; then
+  kc_bin="$(kubectl_for "$cluster")"
+  if [[ -z "$kc_bin" ]] || ! "$kc_bin" --context "$ctx" get --raw /readyz >/dev/null 2>&1; then
     incomplete+=("$cluster")
     continue
   fi
   for res in pods deployments statefulsets daemonsets replicasets jobs cronjobs \
              clustertrainingruntimes trainingruntimes trainjobs workflows; do
-    if out="$(kubectl --context "$ctx" get "$res" -A -o json 2>"$work/err")"; then
+    if out="$("$kc_bin" --context "$ctx" get "$res" -A -o json 2>"$work/err")"; then
       jq -r '.. | .image? // empty | strings' <<<"$out" >> "$work/used"
     elif ! grep -q "the server doesn't have a resource type" "$work/err"; then
       # Only "this cluster has no such kind" is a clean miss; anything else

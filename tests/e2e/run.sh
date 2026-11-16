@@ -22,6 +22,10 @@ source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
 hl_require uv jq python3
 hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up first."
+# The e2e reaches KFP and S3 on host ports; a platform profile publishes
+# neither (it goes through the gateway, P4-9).
+[[ -n "${KFP_UI_PORT:-}" && -n "${S3_PORT:-}" ]] \
+  || die "e2e: profile '$HL_PROFILE' publishes no KFP or S3 port; its e2e goes through the gateway (spec P4-9), not here."
 
 project="$HL_ROOT/tests/e2e/iris"
 wf="$project/iris_example.py:IrisKNN"

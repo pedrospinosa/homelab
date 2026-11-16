@@ -21,15 +21,30 @@ hl_require envsubst python3-yaml
 # shellcheck disable=SC2016   # the literal list envsubst substitutes
 vars='${CLUSTER_NAME} ${KIND_NODE_IMAGE} ${API_PORT} ${KFP_UI_PORT} ${S3_PORT} ${PORT_30888} ${ARGO_PORT} ${GATEWAY_HTTP_PORT} ${GATEWAY_HTTPS_PORT}'
 
+# Every port must be set by the profile, empty or not: an unset one (a typo,
+# a forgotten line) would otherwise drop a create-time mapping silently.
+for v in API_PORT KFP_UI_PORT S3_PORT PORT_30888 ARGO_PORT GATEWAY_HTTP_PORT GATEWAY_HTTPS_PORT; do
+  [[ -n "${!v+x}" ]] || die "render-kind: profile '$HL_PROFILE' does not set $v (set it, empty if unpublished)"
+done
+[[ -n "$API_PORT" ]] || die "render-kind: profile '$HL_PROFILE' has an empty API_PORT"
+# The gateway is both ports or neither.
 gateway=0
-[[ -n "${GATEWAY_HTTP_PORT:-}" && -n "${GATEWAY_HTTPS_PORT:-}" ]] && gateway=1
+if [[ -n "$GATEWAY_HTTP_PORT" && -n "$GATEWAY_HTTPS_PORT" ]]; then gateway=1
+elif [[ -n "$GATEWAY_HTTP_PORT$GATEWAY_HTTPS_PORT" ]]; then
+  die "render-kind: profile '$HL_PROFILE' sets one gateway port and not the other"
+fi
+platform=0
+[[ "${TOOLS:-}" == platform ]] && platform=1
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-awk -v keep="$gateway" '
-  /# hl:gateway-begin/ { inblock = 1; next }
-  /# hl:gateway-end/   { inblock = 0; next }
-  inblock && !keep     { next }
+awk -v keep="$gateway" -v plat="$platform" '
+  /# hl:gateway-begin/  { inblock = 1; next }
+  /# hl:gateway-end/    { inblock = 0; next }
+  /# hl:platform-begin/ { inplat = 1; next }
+  /# hl:platform-end/   { inplat = 0; next }
+  inblock && !keep      { next }
+  inplat && !plat       { next }
   { print }
 ' "$HL_ROOT/cluster/kind.yaml.tmpl" | envsubst "$vars" > "$tmp"
 # A mapping rendered with an empty host port parses as hostPort: null.
@@ -42,7 +57,7 @@ for n in c.get("nodes", []):
         n["extraPortMappings"] = [m for m in n["extraPortMappings"] if m.get("hostPort") is not None]
         if not n["extraPortMappings"]:
             del n["extraPortMappings"]
-print(yaml.safe_dump(c, sort_keys=False, default_flow_style=False), end="")
+print(yaml.safe_dump(c, sort_keys=False, default_flow_style=False, width=float("inf")), end="")
 ' "$tmp"
 else
   cat "$tmp"
