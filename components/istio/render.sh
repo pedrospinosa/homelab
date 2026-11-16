@@ -20,14 +20,19 @@
 #                                   namespaces, and kubeflow-gateway
 #
 # Built with the pinned kustomize from a checkout verified against
-# KUBEFLOW_DIST_COMMIT. Two patches, ours:
+# KUBEFLOW_DIST_COMMIT. Three patches, ours:
 #   - the gateway's Service is a NodePort (30880 and 30443), which the
 #     platform profiles' kind config maps the host's gateway ports to
 #     (docs/kind.md: istio-system's restricted Pod Security forbids a pod's
 #     hostPort, so the gateway cannot take the node's 80 and 443);
 #   - Istio's own resources (Gateway, AuthorizationPolicy, Sidecar) carry an
 #     Argo CD sync wave after the rest, so istiod, whose webhook validates
-#     them, is healthy first.
+#     them, is healthy first;
+#   - the HorizontalPodAutoscalers for istiod and the gateway are dropped:
+#     kind has no metrics API (no metrics-server; neither does the
+#     distribution), so they can never compute a replica count, and Argo CD
+#     rightly calls them Degraded, which fails the sync. Both run one
+#     replica on one box. Bring them back with a metrics-server component.
 # Never touches a cluster; byte-identical when re-run.
 
 set -euo pipefail
@@ -56,6 +61,10 @@ LATER = {("networking.istio.io", "Gateway"), ("security.istio.io", "Authorizatio
 def fix(name, gateway=False):
     p = f"{tmp}/{name}"
     docs = [d for d in yaml.safe_load_all(open(p)) if d]
+    if gateway:
+        hpas = [d["metadata"]["name"] for d in docs if d["kind"] == "HorizontalPodAutoscaler"]
+        assert sorted(hpas) == ["istio-ingressgateway", "istiod"], f"Istio's HPAs changed upstream: {hpas}"
+        docs = [d for d in docs if d["kind"] != "HorizontalPodAutoscaler"]
     for d in docs:
         if (d["apiVersion"].split("/")[0], d["kind"]) in LATER:
             d["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-wave"] = "1"
@@ -73,7 +82,7 @@ PY
 mkdir -p "$here/manifests"
 { hl_rendered_header components/istio/render.sh "$src common/istio/istio-crds/base"; cat "$tmp/crds.yaml"; } > "$tmp/01-crds.yaml"
 { hl_rendered_header components/istio/render.sh "$src common/istio/istio-namespace/base"; cat "$tmp/ns.yaml"; } > "$tmp/02-istio-system.yaml"
-{ hl_rendered_header components/istio/render.sh "$src common/istio/istio-install/overlays/oauth2-proxy (+ NodePort gateway, sync waves)"; cat "$tmp/istio.yaml"; } > "$tmp/03-istio.yaml"
+{ hl_rendered_header components/istio/render.sh "$src common/istio/istio-install/overlays/oauth2-proxy (+ NodePort gateway, sync waves, no HPAs)"; cat "$tmp/istio.yaml"; } > "$tmp/03-istio.yaml"
 { hl_rendered_header components/istio/render.sh "$src common/kubeflow-namespace/base + common/istio/kubeflow-istio-resources/base (+ sync waves)"; cat "$tmp/kubeflow.yaml"; } > "$tmp/04-kubeflow.yaml"
 for f in 01-crds.yaml 02-istio-system.yaml 03-istio.yaml 04-kubeflow.yaml; do
   mv "$tmp/$f" "$here/manifests/$f"
