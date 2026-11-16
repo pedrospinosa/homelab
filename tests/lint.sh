@@ -259,6 +259,26 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 }
 hl_check "the platform profiles' gateway node ports are the Istio gateway's nodePorts" gateway_nodeports
 
+# Dex's issuer is each platform profile's PLATFORM_URL/dex (components/dex),
+# and the gateway's dex-jwt RequestAuthentication, rendered by
+# components/oauth2-proxy/render.sh, has one rule per issuer: they must
+# agree, or every Dex token on that cluster is refused.
+dex_issuers() {
+  local have want p
+  have="$(python3 -I -c '
+import sys, yaml
+for d in yaml.safe_load_all(open(sys.argv[1])):
+    if d and d["kind"] == "RequestAuthentication" and d["metadata"]["name"] == "dex-jwt":
+        print("\n".join(sorted(r["issuer"] for r in d["spec"]["jwtRules"])))' components/oauth2-proxy/manifests/04-gateway-auth.yaml)"
+  want="$(for p in $(hl_profiles); do
+    # shellcheck source=/dev/null
+    ( set -a; source profiles/common.env; source "profiles/$p.env"
+      [[ "${TOOLS:-}" == platform ]] && printf '%s/dex\n' "${PLATFORM_URL:?$p sets no PLATFORM_URL}" ) || true
+  done | LC_ALL=C sort -u)"
+  [[ -n "$want" && "$have" == "$want" ]] || { echo "dex-jwt issuers: ${have//$'\n'/ }; profiles: ${want//$'\n'/ }"; return 1; }
+}
+hl_check "the gateway's Dex issuers are the platform profiles' PLATFORM_URL/dex" dex_issuers
+
 # --- 6. profiles don't collide -----------------------------------------------
 
 no_shared_ports() {

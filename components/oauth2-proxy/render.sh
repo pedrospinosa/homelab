@@ -34,6 +34,17 @@
 #     published client secret and cookie secret. It is dropped, and the
 #     Deployment reads `oauth2-proxy`, which install.sh creates with random
 #     values (Dex's install reads the client secret from it);
+#   - only listed people log in (P4-3): upstream admits any email Dex
+#     vouches for (email_domains "*"), which with GitHub login is anyone with
+#     a GitHub account. oauth2-proxy reads authenticated_emails_file instead,
+#     from the Secret oauth2-proxy-users that install.sh makes from the
+#     untracked list (HL_USERS). Dex cannot restrict GitHub logins to people,
+#     only to organizations;
+#   - Dex's issuer is each cluster's PLATFORM_URL/dex, the URL browsers reach
+#     it at (Dex insists GitHub's callback is under its issuer): oauth2-proxy
+#     takes it from the environment (ConfigMap oauth2-proxy-platform, made by
+#     install.sh), and Istio's dex-jwt has one rule per platform profile's
+#     issuer, read from profiles/*.env, each with the in-cluster Dex's keys;
 #   - stable ConfigMap names: kustomize appends a hash of the contents, so a
 #     changed configuration would be a new object and the old one would stay
 #     (pruning is off, P4-13) and stop the next install. The hash moves to a
@@ -72,10 +83,18 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 kustomize build "$dist/$overlay" > "$tmp/all.yaml"
+# Each platform profile's Dex issuer, PLATFORM_URL/dex: Dex's issuer must be
+# the URL browsers reach it at (GitHub sends them back to it), so each
+# cluster's tokens name its own. Read, not sourced, from the profiles.
+grep -h '^PLATFORM_URL=' "$HL_ROOT"/profiles/*.env | sed -E 's/^PLATFORM_URL="([^"]+)"$/\1\/dex/' | LC_ALL=C sort -u > "$tmp/issuers"
+[[ -s "$tmp/issuers" ]] || die "no profile sets PLATFORM_URL"
 
 python3 -I - "$tmp" "$CLUSTER_JWKS_PROXY_IMAGE" <<'PY'
 import hashlib, json, re, sys, yaml
 tmp, jwks_image = sys.argv[1], sys.argv[2]
+DEX_ISSUERS = open(f"{tmp}/issuers").read().split()
+assert all(re.fullmatch(r"https?://[^/\s]+/dex", i) for i in DEX_ISSUERS), DEX_ISSUERS
+DEX_KEYS = "http://dex.auth.svc.cluster.local:5556/dex/keys"   # Dex answers on any host
 NONROOT = 65532  # the distroless nonroot user; registry.k8s.io/kubectl defaults to root
 docs = [d for d in yaml.safe_load_all(open(f"{tmp}/all.yaml")) if d]
 def save(n, ds):
@@ -126,6 +145,29 @@ for d in docs:
 left = [d["kind"] + "/" + d["metadata"]["name"] for d in docs if any(n in json.dumps(d) for n in generated)]
 assert not left, f"a generated name is still referred to (envFrom? another object?): {left}"
 
+# Who may log in (P4-3, Q5): the emails on the untracked list, which
+# install.sh puts in the Secret oauth2-proxy-users, not every address Dex
+# vouches for (upstream's email_domains "*": with GitHub login, anyone).
+cfg = one("ConfigMap", "oauth2-proxy")
+ANY = 'email_domains = [ "*" ]\n'
+assert cfg["data"]["oauth2_proxy.cfg"].count(ANY) == 1, "upstream's email_domains changed"
+assert "authenticated_emails_file" not in cfg["data"]["oauth2_proxy.cfg"], "upstream sets authenticated_emails_file now"
+cfg["data"]["oauth2_proxy.cfg"] = cfg["data"]["oauth2_proxy.cfg"].replace(
+    ANY, 'authenticated_emails_file = "/etc/oauth2_proxy/users/emails"\n')
+# The issuer is the cluster's own (PLATFORM_URL/dex): from the environment,
+# out of the ConfigMap oauth2-proxy-platform that install.sh makes.
+IN_CLUSTER = 'oidc_issuer_url = "http://dex.auth.svc.cluster.local:5556/dex"\n'
+assert cfg["data"]["oauth2_proxy.cfg"].count(IN_CLUSTER) == 1, "upstream's oidc_issuer_url changed"
+cfg["data"]["oauth2_proxy.cfg"] = cfg["data"]["oauth2_proxy.cfg"].replace(IN_CLUSTER, "")
+spec = pod["spec"]
+assert all(v["name"] != "users" for v in spec["volumes"]), "upstream has a users volume"
+spec["volumes"].append({"name": "users", "secret": {"secretName": "oauth2-proxy-users"}})
+(proxy,) = spec["containers"]
+proxy["volumeMounts"].append({"name": "users", "mountPath": "/etc/oauth2_proxy/users", "readOnly": True})
+assert all(e["name"] != "OAUTH2_PROXY_OIDC_ISSUER_URL" for e in proxy["env"]), "upstream sets the issuer by env now"
+proxy["env"].append({"name": "OAUTH2_PROXY_OIDC_ISSUER_URL", "valueFrom": {"configMapKeyRef": {
+    "name": "oauth2-proxy-platform", "key": "OIDC_ISSUER_URL"}}})
+
 config = sorted((d["metadata"]["name"], d.get("data", {})) for d in docs if d["kind"] == "ConfigMap")
 digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 pod["metadata"].setdefault("annotations", {})["homelab.dagship.io/config-sha256"] = digest
@@ -154,6 +196,13 @@ for name, aud in AUDIENCES.items():
     assert all("audiences" not in r for r in rules), f"{name} sets audiences upstream now; review the patch"
     for r in rules:
         r["audiences"] = list(aud)
+# Dex's tokens: one rule per platform profile's issuer, each verified with
+# the keys of the Dex in this cluster (a token from the other cluster's Dex
+# fails the signature). Upstream's rule names the in-cluster issuer and lets
+# istiod discover its keys from it.
+(rule,) = one("RequestAuthentication", "dex-jwt")["spec"]["jwtRules"]
+assert rule["issuer"] == "http://dex.auth.svc.cluster.local:5556/dex" and "jwksUri" not in rule, rule
+one("RequestAuthentication", "dex-jwt")["spec"]["jwtRules"] = [dict(json.loads(json.dumps(rule)), issuer=i, jwksUri=DEX_KEYS) for i in DEX_ISSUERS]  # copies: no YAML aliases
 issuers = sorted(r["issuer"] for r in one("RequestAuthentication", "m2m-token-issuer")["spec"]["jwtRules"])
 assert issuers == ["https://kubernetes.default.svc", "https://kubernetes.default.svc.cluster.local"], issuers
 

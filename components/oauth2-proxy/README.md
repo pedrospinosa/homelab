@@ -66,9 +66,23 @@ denied`. Found on the first install, when nothing was routed and the gateway
 never asked oauth2-proxy; a refusal either way, but `verify --smoke` adds a
 throwaway route to see the sign-in page.
 
-**Until Dex is installed** nobody can log in: the sign-in page's button leads
-to `/dex/auth`, which nothing serves yet (404), and Istio cannot fetch Dex's
-keys, so a Dex token is refused. Service account tokens work.
+**Logins go through Dex** (components/dex), with GitHub. Without Dex
+installed, nobody can log in: the sign-in page's button leads to `/dex/auth`,
+which nothing serves (404). Service account tokens work either way.
+
+**Only listed people get in** (P4-3). Upstream admits any email Dex vouches
+for (`email_domains = ["*"]`), which with GitHub login is anyone with a GitHub
+account. Here oauth2-proxy reads `authenticated_emails_file` instead: the
+Secret `oauth2-proxy-users`, which `install.sh` sets from the untracked list
+at `HL_USERS` (`~/.config/homelab/users`, format in `profiles/users.example`)
+on every run. Dex cannot do this itself: its GitHub connector restricts only
+to organizations.
+
+**Dex's issuer is this cluster's `PLATFORM_URL/dex`**, the address browsers
+reach it at (components/dex explains why). oauth2-proxy takes it from the
+environment, out of the ConfigMap `oauth2-proxy-platform` that `install.sh`
+makes. The gateway's `dex-jwt` has one rule per platform profile's issuer,
+which render reads from `profiles/*.env`, each with this cluster's Dex keys.
 
 ## What is in it
 
@@ -110,6 +124,15 @@ render rather than the cluster.
    account token until its next try, a minute later (found in T2: the first
    `verify` after `up` refused a real token).
 
+6. **Only the listed emails** (above): `email_domains = ["*"]` becomes
+   `authenticated_emails_file`, from the Secret `oauth2-proxy-users`.
+7. **Dex's issuer per cluster** (above): the configuration's in-cluster
+   `oidc_issuer_url` goes, and the environment sets it from
+   `oauth2-proxy-platform`. `dex-jwt` has one rule per platform profile's
+   issuer, each with `jwksUri` set to the in-cluster Dex's keys. Upstream's
+   single rule found its keys through the issuer, and istiod cannot reach a
+   browser URL.
+
 oauth2-proxy's own image stays upstream's tag, `v7.15.2`, as every image the
 distribution names does: P4 runs what the distribution was tested with, and
 the upgrade (P4-10) moves them together.
@@ -120,6 +143,10 @@ Not patched, for later rows: `FORCE_HTTPS=false` (the cookie is not marked
 over HTTPS; Dex is reached over plain HTTP inside the cluster.
 
 ## The Secret
+
+Besides the one below, `install.sh` sets `oauth2-proxy-users` (the list, every
+run) and the ConfigMap `oauth2-proxy-platform` (Dex's issuer). A change to
+either restarts oauth2-proxy. `drift.sh` compares both with their sources.
 
 `oauth2-proxy/oauth2-proxy`, made by `install.sh`, never in git (D5):
 
@@ -144,7 +171,8 @@ Everyone signed in is signed out (their cookies no longer decrypt).
 
 ## Install, verify, uninstall
 
-- `install.sh` applies the namespace, creates the Secret, then on a GitOps
+- `install.sh` refuses without the list of who may log in or the profile's
+  `PLATFORM_URL`. It applies the namespace, creates the Secrets, then on a GitOps
   profile applies the Application and waits for Argo CD; elsewhere it
   applies oauth2-proxy, waits for it, then the gateway's policies, so the
   gateway never asks an oauth2-proxy that is not there yet.
