@@ -14,6 +14,8 @@ dex
 kubeflow-roles
 # The dashboard routes `/`, and makes a Profile per listed person.
 dashboard
+# Pipelines in multi-user mode: every Profile namespace gets its own store user.
+kfp-multi-user
 # The standalone profiles.
 kfp
 trainer
