@@ -659,6 +659,23 @@ hl_app_install() {
   return 1
 }
 
+# hl_apps_after C: the components after C in this profile's install order
+# that have an Application, one per line. Exit 2 when one cannot be read, so
+# an error never reads as "none". For an uninstall that later components
+# depend on.
+hl_apps_after() {
+  local c after=0 rc
+  for c in $(hl_components); do
+    if (( after )); then
+      rc=0; hl_app_json "$c" >/dev/null || rc=$?
+      (( rc == 0 )) && printf '%s\n' "$c"
+      (( rc <= 1 )) || { err "gitops: cannot read Application $c"; return 2; }
+    fi
+    [[ "$c" == "$1" ]] && after=1
+  done
+  return 0
+}
+
 # hl_app_uninstall C: delete C's Application, which deletes what it applied
 # (its finalizer), and wait until it is gone (C13). Refused while Argo CD's
 # controller is not running: the finalizer would never run. Argo CD keeps

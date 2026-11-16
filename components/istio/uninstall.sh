@@ -28,15 +28,8 @@ done
 # reading as "nothing there".
 later=()
 if hl_gitops; then
-  after=0
-  for c in $(hl_components); do
-    if (( after )); then
-      rc=0; hl_app_json "$c" >/dev/null || rc=$?
-      (( rc == 0 )) && later+=("Application argocd/$c")
-      (( rc <= 1 )) || die "istio: cannot read Application $c"
-    fi
-    [[ "$c" == istio ]] && after=1
-  done
+  apps="$(hl_apps_after istio)" || die "istio: cannot tell which later components are installed"
+  for c in $apps; do later+=("Application argocd/$c"); done
 fi
 for ns in kubeflow kubeflow-system; do
   while read -r p; do [[ -n "$p" ]] && later+=("pod $ns/$p"); done \
