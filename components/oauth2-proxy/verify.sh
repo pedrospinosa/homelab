@@ -219,7 +219,7 @@ spec:
 YAML
     kc -n "$ns" wait --for=condition=Ready "pod/$pod-echo" --timeout=180s >/dev/null || return 1
     local i
-    for (( i = 0; i < 30; i++ )); do  # until the gateway has the route
+    for (( i = 0; i < 30; i++ )); do  # until the gateway has the route (or the dashboard routes `/`)
       [[ "$(body "/$pod/")" != "RBAC: access denied" ]] && break; sleep 2
     done
     [[ "$(code "/$pod/")" == 403 ]] && body "/$pod/" | grep -q 'Sign in with Dex'
@@ -234,9 +234,11 @@ YAML
     real_token || return 1
     { cat "$real"; printf 'kubeflow-userid: admin@example.com\nkubeflow-groups: admins\n'; } > "$spoofed"
     local got i
-    for (( i = 0; i < 30; i++ )); do  # until the gateway has the backend's endpoint (503 before)
+    # Until the backend answers: a 503 while the gateway lacks its endpoint,
+    # and the dashboard's page (which routes `/`) while it lacks the route.
+    for (( i = 0; i < 30; i++ )); do
       got="$(body "/$pod/" "$spoofed")"
-      [[ "$got" != "no healthy upstream" ]] && break; sleep 2
+      [[ "$got" == kubeflow-userid:* ]] && break; sleep 2
     done
     [[ "$got" == "kubeflow-userid: system:serviceaccount:default:default" ]] || { echo "$got"; return 1; }
   }
