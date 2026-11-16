@@ -27,7 +27,7 @@ if hl_gitops; then
   apps="$(hl_apps_after kfp-multi-user)" || die "kfp-multi-user: cannot tell which later components are installed"
   if [[ -n "$apps" ]]; then
     err "kfp-multi-user: still in use; uninstall these first (later in components/ORDER):"
-    printf '      Application argocd/%s\n' $apps >&2
+    while read -r c; do printf '      Application argocd/%s\n' "$c" >&2; done <<<"$apps"
     exit 1
   fi
 fi

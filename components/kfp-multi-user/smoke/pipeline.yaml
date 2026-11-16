@@ -65,4 +65,4 @@ root:
         taskInfo:
           name: write
 schemaVersion: 2.1.0
-sdkVersion: kfp-2.16.1
+sdkVersion: kfp-HL_KFP_VERSION

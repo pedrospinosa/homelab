@@ -72,7 +72,7 @@ if users="$(hl_users)"; then desired="$(printf '%s\n' "$users" | python3 -I "$HL
 given() {
   local n="$1"
   secret_to "$n" mlpipeline-minio-artifact accesskey "$tmp/nak" || return 1
-  [[ -s "$tmp/nak" ]] && ! cmp -s "$tmp/nak" "$tmp/ak" || { echo "$n: not its own store user"; return 1; }
+  if [[ ! -s "$tmp/nak" ]] || cmp -s "$tmp/nak" "$tmp/ak"; then echo "$n: not its own store user"; return 1; fi
   [[ "$(kc -n "$n" get configmap kfp-launcher -o jsonpath='{.data.defaultPipelineRoot}')" == "minio://$BUCKET/private-artifacts/$n/v2/artifacts" ]] \
     || { echo "$n: pipeline root"; return 1; }
 }
@@ -99,7 +99,8 @@ real="$tmp/real"
 ui() {
   token default "$real" || return 1
   local r
-  r="$(api "$real" /)"; [[ "$(code_of "$r")" == 200 ]] && body_of "$r" | grep -qi '<title>Kubeflow Pipelines' || { echo "UI: $(code_of "$r")"; return 1; }
+  r="$(api "$real" /)"
+  if [[ "$(code_of "$r")" != 200 ]] || ! body_of "$r" | grep -qi '<title>Kubeflow Pipelines'; then echo "UI: $(code_of "$r")"; return 1; fi
   r="$(api "$real" /apis/v2beta1/healthz)"; [[ "$(code_of "$r")" == 200 ]] || { echo "API: $(code_of "$r")"; return 1; }
 }
 others_refused() {
@@ -217,7 +218,7 @@ YAML
 
     # A run through the gateway, as A's owner; B's owner refused it.
     ta="$tmp/a" tb="$tmp/b"
-    sed "s|HL_SMOKE_IMAGE|$SMOKE_KUBECTL_IMAGE|g" "$here/smoke/pipeline.yaml" \
+    sed -e "s|HL_SMOKE_IMAGE|$SMOKE_KUBECTL_IMAGE|g" -e "s|HL_KFP_VERSION|$KFP_VERSION|g" "$here/smoke/pipeline.yaml" \
       | python3 -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))' > "$tmp/spec.json"
     run_id=""
     ran() {

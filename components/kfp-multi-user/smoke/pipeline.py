@@ -3,8 +3,9 @@
 One step writes an output artifact and the next reads it back, so a run
 exercises the launcher, the workflow controller and the namespace's own store
 credentials. Container components only, so nothing is installed at run time.
-The image is the placeholder HL_SMOKE_IMAGE, which verify.sh replaces with
-SMOKE_KUBECTL_IMAGE (versions.env), so no pin lives here (C3).
+The image is the placeholder HL_SMOKE_IMAGE and the SDK's version
+HL_KFP_VERSION, which verify.sh replaces with SMOKE_KUBECTL_IMAGE and
+KFP_VERSION (versions.env), so no pin lives here (C3).
 
 Regenerate pipeline.yaml with the kfp SDK at KFP_VERSION:
     python3 pipeline.py > pipeline.yaml
@@ -38,4 +39,5 @@ def smoke():
 if __name__ == "__main__":
     with tempfile.NamedTemporaryFile(suffix=".yaml") as f:
         compiler.Compiler().compile(smoke, f.name)
-        sys.stdout.write(open(f.name).read())
+        import kfp
+        sys.stdout.write(open(f.name).read().replace(f"kfp-{kfp.__version__}", "kfp-HL_KFP_VERSION"))

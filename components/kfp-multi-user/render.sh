@@ -2,8 +2,8 @@
 #
 # render.sh — regenerate components/kfp-multi-user/manifests/ (spec P4-2),
 # from the Kubeflow Community Distribution at KUBEFLOW_DIST_VERSION:
-# applications/pipeline/overlays, Kubeflow Pipelines (KFP 2.16.1 at 26.03.1)
-# in multi-user mode, with its bundled Argo workflow controller, MySQL,
+# applications/pipeline/overlays, Kubeflow Pipelines (KFP_VERSION) in
+# multi-user mode, with its bundled Argo workflow controller, MySQL,
 # SeaweedFS as the artifact store, and the Pipelines profile controller
 # (metacontroller), which gives every Profile namespace its own store
 # credentials and configuration.
@@ -23,8 +23,9 @@
 #     password). Both are dropped; install.sh makes them with random values,
 #     and MySQL takes its root password from `mysql-secret` instead of
 #     upstream's MYSQL_ALLOW_EMPTY_PASSWORD;
-#   - SeaweedFS runs SEAWEEDFS_IMAGE (4.51), as components/kfp does: 4.00
-#     breaks every Spark write (components/kfp/README.md);
+#   - SeaweedFS runs SEAWEEDFS_IMAGE, as components/kfp does: upstream's
+#     SEAWEEDFS_REPLACED_IMAGE breaks every Spark write
+#     (components/kfp/README.md);
 #   - nothing in git that a controller rewrites (C12): the aggregated
 #     kubeflow-pipelines-edit and -view roles' empty rules;
 #   - Argo CD keeps the two volumes and the CRDs (Delete=false) when the
@@ -94,7 +95,7 @@ mysql = container("mysql")
 assert mysql["env"] == [{"name": "MYSQL_ALLOW_EMPTY_PASSWORD", "value": "true"}], mysql["env"]
 mysql["env"] = [{"name": "MYSQL_ROOT_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "mysql-secret", "key": "password"}}}]
 
-# SeaweedFS 4.51.
+# SeaweedFS: SEAWEEDFS_IMAGE.
 sw = container("seaweedfs")
 assert sw["image"] == seaweedfs_upstream, sw["image"]
 sw["image"] = seaweedfs
@@ -159,7 +160,7 @@ PY
 mkdir -p "$here/manifests"
 { hl_rendered_header components/kfp-multi-user/render.sh "$src (the CRDs, kept by Argo CD when the Application is deleted)"; cat "$tmp/01-crds.yaml"; } > "$tmp/01.yaml"
 { hl_rendered_header components/kfp-multi-user/render.sh "$src (cluster-scoped, aggregated rules out of git)"; cat "$tmp/02-cluster.yaml"; } > "$tmp/02.yaml"
-{ hl_rendered_header components/kfp-multi-user/render.sh "$src (no Secrets: install.sh makes them; MySQL with a root password; SeaweedFS 4.51; volumes kept by Argo CD; ConfigMaps without the hash suffix)"; cat "$tmp/03-pipelines.yaml"; } > "$tmp/03.yaml"
+{ hl_rendered_header components/kfp-multi-user/render.sh "$src (no Secrets: install.sh makes them; MySQL with a root password; SEAWEEDFS_IMAGE; volumes kept by Argo CD; ConfigMaps without the hash suffix)"; cat "$tmp/03-pipelines.yaml"; } > "$tmp/03.yaml"
 mv "$tmp/01.yaml" "$here/manifests/01-crds.yaml"
 mv "$tmp/02.yaml" "$here/manifests/02-cluster.yaml"
 mv "$tmp/03.yaml" "$here/manifests/03-pipelines.yaml"

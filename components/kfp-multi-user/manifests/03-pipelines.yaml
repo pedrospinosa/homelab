@@ -1,4 +1,4 @@
-# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/pipeline/overlays (no Secrets: install.sh makes them; MySQL with a root password; SeaweedFS 4.51; volumes kept by Argo CD; ConfigMaps without the hash suffix). Do not edit.
+# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/pipeline/overlays (no Secrets: install.sh makes them; MySQL with a root password; SEAWEEDFS_IMAGE; volumes kept by Argo CD; ConfigMaps without the hash suffix). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
