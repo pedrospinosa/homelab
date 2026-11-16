@@ -6,6 +6,8 @@
 argocd
 cert-manager
 istio
+# Right after istio: until it lands the gateway authenticates nothing.
+oauth2-proxy
 # The standalone profiles.
 kfp
 trainer

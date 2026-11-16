@@ -213,6 +213,25 @@ hl_apply() {
   kc apply --server-side --field-manager="$HL_FIELD_MANAGER" "${force[@]}" "$@"
 }
 
+# hl_crds_established KUBECTL-GET-ARGS...: wait up to two minutes until every
+# CRD named (crd/NAME..., or -f FILE) is Established. In place of
+# `kubectl wait --for=condition=established`, which kubectl 1.36 can fail at
+# once on a CRD created a moment ago ("accessor error: <nil>"), before its
+# status has any conditions: seen in T2, it stopped Argo CD's install.
+hl_crds_established() {
+  local names n i left
+  names="$(kc get "$@" -o name)" || return 1
+  for (( i = 0; i < 60; i++ )); do
+    left=0
+    while read -r n; do
+      [[ "$(kc get "$n" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}' 2>/dev/null || true)" == True ]] || left=1
+    done <<<"$names"
+    (( left )) || return 0
+    sleep 2
+  done
+  return 1
+}
+
 # Put every Deployment and StatefulSet in the given manifests back to the
 # replicas its manifest declares, or to 1 (Kubernetes' default) when it
 # declares none.
@@ -657,6 +676,23 @@ hl_app_install() {
   err "$c: Argo CD did not sync ${commit:0:12} healthy in 15 min (now: ${st:-no status})"
   jq -r '.status.conditions[]? | "      \(.type): \(.message)"' <<<"$j" >&2 || true
   return 1
+}
+
+# hl_apps_after C: the components after C in this profile's install order
+# that have an Application, one per line. Exit 2 when one cannot be read, so
+# an error never reads as "none". For an uninstall that later components
+# depend on.
+hl_apps_after() {
+  local c after=0 rc
+  for c in $(hl_components); do
+    if (( after )); then
+      rc=0; hl_app_json "$c" >/dev/null || rc=$?
+      (( rc == 0 )) && printf '%s\n' "$c"
+      (( rc <= 1 )) || { err "gitops: cannot read Application $c"; return 2; }
+    fi
+    [[ "$c" == "$1" ]] && after=1
+  done
+  return 0
 }
 
 # hl_app_uninstall C: delete C's Application, which deletes what it applied

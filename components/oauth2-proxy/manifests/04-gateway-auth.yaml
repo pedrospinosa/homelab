@@ -1,0 +1,116 @@
+# Rendered by components/oauth2-proxy/render.sh from kubeflow/manifests @ 26.03.1 common/oauth2-proxy/overlays/m2m-dex-and-kind (istio-system: the gateway's authentication, with audiences, sync wave 1). Do not edit.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: istio-ingressgateway-oauth2-proxy
+  namespace: istio-system
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+spec:
+  action: CUSTOM
+  provider:
+    name: oauth2-proxy
+  rules:
+  - to:
+    - operation:
+        notPaths:
+        - /dex/*
+        - /dex/**
+        - /oauth2/*
+    when:
+    - key: request.headers[authorization]
+      notValues:
+      - '*'
+  selector:
+    matchLabels:
+      app: istio-ingressgateway
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: istio-ingressgateway-require-jwt
+  namespace: istio-system
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+spec:
+  action: DENY
+  rules:
+  - from:
+    - source:
+        notRequestPrincipals:
+        - '*'
+    to:
+    - operation:
+        notPaths:
+        - /dex/*
+        - /dex/**
+        - /oauth2/*
+  selector:
+    matchLabels:
+      app: istio-ingressgateway
+---
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata:
+  name: dex-jwt
+  namespace: istio-system
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+spec:
+  jwtRules:
+  - forwardOriginalToken: true
+    fromHeaders:
+    - name: Authorization
+      prefix: 'Bearer '
+    issuer: http://dex.auth.svc.cluster.local:5556/dex
+    outputClaimToHeaders:
+    - claim: email
+      header: kubeflow-userid
+    - claim: groups
+      header: kubeflow-groups
+    audiences:
+    - kubeflow-oidc-authservice
+  selector:
+    matchLabels:
+      app: istio-ingressgateway
+---
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata:
+  name: m2m-token-issuer
+  namespace: istio-system
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+spec:
+  jwtRules:
+  - forwardOriginalToken: true
+    fromHeaders:
+    - name: Authorization
+      prefix: 'Bearer '
+    issuer: https://kubernetes.default.svc.cluster.local
+    jwksUri: http://cluster-jwks-proxy.istio-system.svc.cluster.local/openid/v1/jwks
+    outputClaimToHeaders:
+    - claim: sub
+      header: kubeflow-userid
+    - claim: groups
+      header: kubeflow-groups
+    audiences:
+    - https://kubernetes.default.svc
+    - pipelines.kubeflow.org
+  - forwardOriginalToken: true
+    fromHeaders:
+    - name: Authorization
+      prefix: 'Bearer '
+    issuer: https://kubernetes.default.svc
+    jwksUri: http://cluster-jwks-proxy.istio-system.svc.cluster.local/openid/v1/jwks
+    outputClaimToHeaders:
+    - claim: sub
+      header: kubeflow-userid
+    - claim: groups
+      header: kubeflow-groups
+    audiences:
+    - https://kubernetes.default.svc
+    - pipelines.kubeflow.org
+  selector:
+    matchLabels:
+      app: istio-ingressgateway

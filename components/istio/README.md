@@ -26,15 +26,16 @@ privileged `istio-init` container, and that is what lets `kubeflow` enforce
 the restricted Pod Security standard; `verify --smoke` proves it with a pod
 there.
 
-## Nothing authenticates yet
+## Nothing authenticates without oauth2-proxy
 
 The distribution's `istio-ingressgateway` AuthorizationPolicy allows every
 request, and this overlay only *declares* oauth2-proxy as an extension
 provider in the mesh config. The CUSTOM policy that sends requests to it,
-and the RequestAuthentication that checks tokens, come with the oauth2-proxy
-component, which goes right after `istio` in `components/ORDER`. Until then
-nothing is routed through the gateway: it answers 404 to everything. No
-component may add a VirtualService before oauth2-proxy's policy is there.
+and the RequestAuthentications that check tokens, come with the oauth2-proxy
+component (`components/oauth2-proxy`), right after `istio` in
+`components/ORDER`. Without it the gateway answers 404 to everything, since
+nothing is routed; no component may add a VirtualService before it, and its
+`uninstall.sh` is refused while one exists.
 
 ## Our patches (render.sh)
 

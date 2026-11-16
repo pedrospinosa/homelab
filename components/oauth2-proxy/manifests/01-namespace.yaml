@@ -1,0 +1,7 @@
+# Rendered by components/oauth2-proxy/render.sh from kubeflow/manifests @ 26.03.1 common/oauth2-proxy/overlays/m2m-dex-and-kind (the namespace). Do not edit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+  name: oauth2-proxy

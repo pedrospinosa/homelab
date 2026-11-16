@@ -28,23 +28,19 @@ done
 # reading as "nothing there".
 later=()
 if hl_gitops; then
-  after=0
-  for c in $(hl_components); do
-    if (( after )); then
-      rc=0; hl_app_json "$c" >/dev/null || rc=$?
-      (( rc == 0 )) && later+=("Application argocd/$c")
-      (( rc <= 1 )) || die "istio: cannot read Application $c"
-    fi
-    [[ "$c" == istio ]] && after=1
-  done
+  apps="$(hl_apps_after istio)" || die "istio: cannot tell which later components are installed"
+  for c in $apps; do later+=("Application argocd/$c"); done
 fi
 for ns in kubeflow kubeflow-system; do
-  while read -r p; do [[ -n "$p" ]] && later+=("pod $ns/$p"); done \
-    < <(kc -n "$ns" get pods --ignore-not-found -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+  pods="$(kc -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')" \
+    || die "istio: cannot list pods in $ns"
+  while read -r p; do [[ -n "$p" ]] && later+=("pod $ns/$p"); done <<<"$pods"
 done
-if kc get crd virtualservices.networking.istio.io >/dev/null 2>&1; then
-  while read -r v; do [[ -n "$v" ]] && later+=("VirtualService $v"); done \
-    < <(kc get virtualservices.networking.istio.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')
+# No VirtualService CRD means none; any other error stops here.
+if vs="$(kc get virtualservices.networking.istio.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' 2>&1)"; then
+  while read -r v; do [[ -n "$v" ]] && later+=("VirtualService $v"); done <<<"$vs"
+elif ! grep -q "the server doesn't have a resource type" <<<"$vs"; then
+  die "istio: cannot list VirtualServices: $vs"
 fi
 if (( ${#later[@]} )); then
   err "istio: still in use; uninstall these first (later in components/ORDER):"

@@ -26,7 +26,7 @@ hl_restore_replicas "$here/manifests/02-kfp.yaml"
 
 info "kfp: cluster-scoped resources"
 hl_apply -f "$here/manifests/01-cluster-scoped.yaml" >/dev/null
-kc wait --for=condition=established --timeout=120s crd/applications.app.k8s.io >/dev/null
+hl_crds_established crd/applications.app.k8s.io || die "kfp: crd/applications.app.k8s.io was not established in 2 min"
 
 info "kfp: namespaced resources and overlays"
 if ! out="$(hl_apply -f "$here/manifests/02-kfp.yaml" 2>&1)"; then
