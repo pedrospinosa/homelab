@@ -19,7 +19,7 @@ hl_load_profile
 hl_require envsubst python3-yaml
 
 # shellcheck disable=SC2016   # the literal list envsubst substitutes
-vars='${CLUSTER_NAME} ${KIND_NODE_IMAGE} ${API_PORT} ${KFP_UI_PORT} ${S3_PORT} ${PORT_30888} ${ARGO_PORT} ${GATEWAY_HTTP_PORT} ${GATEWAY_HTTPS_PORT}'
+vars='${CLUSTER_NAME} ${KIND_NODE_IMAGE} ${API_PORT} ${KFP_UI_PORT} ${S3_PORT} ${PORT_30888} ${ARGO_PORT} ${GATEWAY_HTTP_PORT} ${GATEWAY_HTTPS_PORT} ${GATEWAY_NODE_HTTP_PORT} ${GATEWAY_NODE_HTTPS_PORT}'
 
 # Every port must be set by the profile, empty or not: an unset one (a typo,
 # a forgotten line) would otherwise drop a create-time mapping silently.
