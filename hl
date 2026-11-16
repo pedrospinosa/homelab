@@ -160,10 +160,15 @@ case "$verb" in
     info "deployments not fully available"
     kc get deploy -A --no-headers | awk '{ split($3, r, "/"); if (r[1] != r[2]) print }'
     echo
-    printf 'KFP UI     http://%s:%s  ' "$(hostname)" "$KFP_UI_PORT"
-    curl -fsS --max-time 5 -o /dev/null "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" && echo up || echo down
-    printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
-    curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
+    # A platform profile publishes neither; it is reached through the gateway.
+    if [[ -n "$KFP_UI_PORT" ]]; then
+      printf 'KFP UI     http://%s:%s  ' "$(hostname)" "$KFP_UI_PORT"
+      curl -fsS --max-time 5 -o /dev/null "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" && echo up || echo down
+    fi
+    if [[ -n "$S3_PORT" ]]; then
+      printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
+      curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
+    fi
     printf 'registry   localhost:%s\n' "$REGISTRY_PORT"
     printf 'context    %s\n' "$KCTX"
     ;;

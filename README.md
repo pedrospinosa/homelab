@@ -49,16 +49,17 @@ not: the rendered output is committed.
 
 Every verb that touches a cluster takes a profile, and none has a default.
 
-| | `homelab` | `test` |
-|---|---|---|
-| Cluster | `homelab`, the live one | `homelab-test`, disposable |
-| `down` | refused without `--yes-destroy-live` | `--yes` |
-| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` |
-| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` |
-| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` |
-| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` |
-| Ports 80 and 443 | bound, nothing behind them | not bound |
-| Registry | `localhost:5001`, shared | the same |
+| | `homelab` | `test` | `platform` (P4) | `platform-test` (P4) |
+|---|---|---|---|---|
+| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-kf`, multi-user, long-lived | `homelab-kf-test`, disposable |
+| `down` | refused without `--yes-destroy-live` | `--yes` | refused without `--yes-destroy-live` | `--yes` |
+| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | through the gateway | through the gateway |
+| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | not published | not published |
+| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | through the gateway | through the gateway |
+| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:26443` | `127.0.0.1:36443` |
+| Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | 8880, 8443 | 18880, 18443 |
+| Kubernetes, kind | 1.33.1, v0.29.0 (dagship's nightly) | the same | 1.36.1, v0.32.0 (what Kubeflow tests its distribution on) | the same |
+| Registry | `localhost:5001`, shared | the same | the same | the same |
 
 After a reboot, `homelab-kind.service` (installed from the host repository)
 runs `./hl -p homelab recover`; see [docs/kind.md](docs/kind.md#after-a-reboot).

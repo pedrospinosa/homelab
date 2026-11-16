@@ -485,3 +485,26 @@ pulled layer stay, and `docker system prune` is a decision to make on
 purpose. Never `netplan apply` anything while doing this — not that the
 cluster touches netplan, but the rule stands: this box has one link and it
 is Wi-Fi.
+
+## Two toolsets: the platform profiles
+
+The multi-user profiles (`platform`, `platform-test`, spec P4) run the kind,
+node image and kubectl that Kubeflow's Community Distribution is tested on at
+`KUBEFLOW_DIST_VERSION`, read from its
+`tests/install_KinD_create_KinD_cluster_install_kustomize.sh` at that tag: for
+26.03.1, kind v0.32.0 and Kubernetes 1.36.1. The standalone profiles keep
+dagship's nightly versions above. A profile chooses with `TOOLS=platform`,
+and `lib/common.sh` then takes the `PLATFORM_*` pins from `versions.env`.
+
+So two kinds and two kubectls are installed side by side in `~/.local/bin`,
+each under its version (`kind-<version>`, `kubectl-<version>`), and every
+script calls them through the `kind()` and `kubectl()` functions in
+`lib/common.sh`, never through whatever is first on `PATH`. kubectl has to
+follow the cluster: it supports one minor version of skew either way, and
+1.33 against 1.36 is three. The plain `kind` and `kubectl` already in
+`~/.local/bin` are left alone for interactive use.
+
+Checked on `platform-test` when this was set up (2026-11-16): the
+`ingress-ready` node label still applies through the same kubeadm patch, and
+containerd 2.3 on the 1.36 node image still reads the registry `config_path`,
+so pulls from `localhost:5001` work unchanged.

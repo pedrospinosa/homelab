@@ -43,6 +43,15 @@ hl_load_profile() {
   source "$HL_ROOT/profiles/common.env"
   # shellcheck source=/dev/null
   source "$HL_ROOT/profiles/$p.env"
+  # TOOLS=platform: the kind, node image and kubectl the Kubeflow distribution
+  # is tested on (versions.env), in place of the standalone profiles' ones.
+  if [[ "${TOOLS:-}" == platform ]]; then
+    KIND_VERSION="$PLATFORM_KIND_VERSION" KIND_SHA256="$PLATFORM_KIND_SHA256"
+    KIND_NODE_IMAGE="$PLATFORM_KIND_NODE_IMAGE"
+    KUBECTL_VERSION="$PLATFORM_KUBECTL_VERSION" KUBECTL_SHA256="$PLATFORM_KUBECTL_SHA256"
+  elif [[ -n "${TOOLS:-}" ]]; then
+    set +a; die "Profile '$p': unknown TOOLS='$TOOLS' (empty, or platform)."
+  fi
   set +a
   HL_PROFILE="$p"
   KCTX="kind-$CLUSTER_NAME"
@@ -76,6 +85,19 @@ hl_components() {
 }
 
 # --- kubectl -----------------------------------------------------------------
+
+# kind and kubectl are the profile's versions (TOOLS, above), installed side by
+# side as kind-<version> and kubectl-<version>, so every call in these
+# scripts goes through these two functions and never through whatever `kind`
+# or `kubectl` is first on PATH. Each fetches its binary on first use.
+kind() {
+  [[ -x "$HL_BIN_DIR/kind-$KIND_VERSION" ]] || hl_tool kind >&2
+  "$HL_BIN_DIR/kind-$KIND_VERSION" "$@"
+}
+kubectl() {
+  [[ -x "$HL_BIN_DIR/kubectl-$KUBECTL_VERSION" ]] || hl_tool kubectl >&2
+  "$HL_BIN_DIR/kubectl-$KUBECTL_VERSION" "$@"
+}
 
 # Every kubectl call names its cluster. With two clusters on one box, a
 # script that trusts the current context eventually acts on the wrong one.
@@ -243,13 +265,17 @@ hl_require() {
 # --- tools (D12, C2) ---------------------------------------------------------
 #
 # A tool is left alone only when its checksum matches the pin: the binary's
-# own for kind and kubectl, a stamp of the verified archive for the others.
+# own for kind and kubectl (each under its version: kind-<version>), a stamp of
+# the verified archive for the others.
 # So a re-run neither downloads again nor executes anything to ask its
 # version, and a mismatch is never installed.
 
 hl_tool() {
   local name="$1" url sha member="" bin stamp tmp
   bin="$HL_BIN_DIR/$name"
+  # kind and kubectl differ per profile (TOOLS), so they live under their
+  # version; the kind() and kubectl() functions above call them by it.
+  case "$name" in kind) bin+="-$KIND_VERSION" ;; kubectl) bin+="-$KUBECTL_VERSION" ;; esac
   stamp="$HL_BIN_DIR/.hl-$name.sha256"
   case "$name" in
     kind)        url="https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
