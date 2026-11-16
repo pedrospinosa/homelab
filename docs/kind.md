@@ -26,14 +26,14 @@ after the fact.
 
 **Why kind and not k3s.** axl's nightly cluster CI stands up KFP standalone
 on kind — `scripts/ci/kfp-env.sh` in that repo pins `KIND_VERSION=v0.29.0`
-and `KFP_VERSION=2.16.0`. A cluster here that matches the nightly is a
+and `KFP_VERSION=2.16.1`. A cluster here that matches the nightly is a
 cluster where a failure is a bug and not an environment difference. That
 pins kind's version too, and through it Kubernetes: kind v0.29.0 ships node
 images for 1.30 through 1.33, and this cluster uses the 1.33.1 image from
 that release ([release notes](https://github.com/kubernetes-sigs/kind/releases/tag/v0.29.0)).
-KFP 2.16.0's own CI runs on Kubernetes 1.34.0, with one job on 1.29.2, so
+KFP 2.16's own CI runs on Kubernetes 1.34.0, with one job on 1.29.2, so
 1.33 sits inside the range they test (`.github/workflows/e2e-test.yml` at
-tag 2.16.0).
+tags 2.16.0 and 2.16.1).
 
 ## The split: one root step, then no sudo
 

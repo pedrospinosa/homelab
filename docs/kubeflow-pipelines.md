@@ -17,25 +17,28 @@ kubectl -n kubeflow wait deploy --all --for=condition=Available --timeout=900s
 Two applies because the second contains an `Application` custom resource
 whose CRD the first creates — the order upstream's own README and axl's
 nightly script use. Both kustomizations reference
-`github.com/kubeflow/pipelines` at `ref=2.16.0`; kubectl's built-in
+`github.com/kubeflow/pipelines` at `ref=2.16.1`; kubectl's built-in
 kustomize fetches that with `git`, which is installed, and the KFP manifests
 themselves reference Argo's manifests the same way, so the apply needs
 network. Nothing upstream is vendored.
 
 ## What is installed
 
-KFP 2.16.0 standalone, `env/platform-agnostic`, namespace `kubeflow`. That
+KFP 2.16.1 standalone, `env/platform-agnostic`, namespace `kubeflow`. That
 brings the API server, the UI server, the persistence agent, the
 scheduled-workflow controller, MLMD, the visualization server,
 `cache-server` and `cache-deployer`, the bundled Argo workflow controller
 (v3.7.3, referenced remotely by the KFP manifests), MySQL 8.4, and seaweedfs
-as the object store: 4.51 here, overlaid on 2.16.0's 4.00 (see below).
+as the object store: 4.51 here, overlaid on KFP 2.16's 4.00 (see below).
 
-**Why 2.16.0.** axl pins `kfp==2.16.0` and the backend is tagged in
-lockstep with the SDK — `scripts/ci/kfp-env.sh` in axl says exactly that,
-and the release page for [2.16.0](https://github.com/kubeflow/pipelines/releases/tag/2.16.0)
-(published 2026-02-25) lists SDK, pipeline-spec and server-api at 2.16.0. If
-axl bumps its SDK, bump `KFP_VERSION` in `versions.env` and run `./hl render`.
+**Why 2.16.1.** dagship locks `kfp==2.16.1` and the backend is tagged in
+lockstep with the SDK — `scripts/ci/kfp-env.sh` in dagship says exactly that.
+It was 2.16.0 ([published](https://github.com/kubeflow/pipelines/releases/tag/2.16.0)
+2026-02-25) until 2026-11-15, when both moved to the
+[2.16.1](https://github.com/kubeflow/pipelines/releases/tag/2.16.1) patch
+release for its `metadata-writer` fix (see `components/kfp/README.md`). If
+dagship bumps its SDK, bump `KFP_VERSION` in `versions.env` and run
+`./hl render`.
 
 **seaweedfs, not MinIO.** 2.16.0 finished removing MinIO
 (`chore: Remove minio`, kubeflow/pipelines#12613). The object store is the
@@ -87,9 +90,9 @@ port would answer in-cluster and be silently unreachable from the host. The
 overlay adds an ingress rule admitting any source on 8333 — the same fix
 upstream's own `env/dev-kind` overlay applies. The UI server has no policy.
 
-### seaweedfs 4.51 instead of 2.16.0's 4.00
+### seaweedfs 4.51 instead of KFP 2.16's 4.00
 
-KFP 2.16.0 ships `chrislusf/seaweedfs:4.00`, and 4.00 breaks Hadoop's S3A
+KFP 2.16.0 and 2.16.1 ship `chrislusf/seaweedfs:4.00`, and 4.00 breaks Hadoop's S3A
 client, so every Spark write to the store failed (P3-2). Once S3A has
 written a directory marker `dir/` (it does on every `mkdirs`), 4.00 answers
 `HEAD dir`, without the slash, with 200 and `Content-Type:
@@ -131,6 +134,38 @@ keys in a different order from 4.00.
 
 There is no tested way back: a `git revert` would run 4.00 on a data
 directory 4.51 has written. To go back, restore the backup into a 4.00 pod.
+
+### Bumping KFP on the live cluster
+
+How 2.16.0 became 2.16.1 on 2026-11-15, and how the next patch bump goes.
+The API server, UI, persistence agent, scheduled-workflow controller, cache,
+metadata writer and envoy restart; MySQL, seaweedfs, the MLMD gRPC server
+and Argo do not, as long as their images do not change (`hl diff` says).
+
+1. dagship moves first: its nightly and SDK lock (`scripts/ci/kfp-env.sh`,
+   `uv.lock`), proven by a nightly dispatched on its branch. This cluster
+   follows; it never runs a KFP that dagship's nightly does not.
+2. No run active, and no recurring run due: the API server and the
+   persistence agent restart, so a submit in the gap fails.
+3. Back up MySQL, all of it (`mlpipeline`, `metadb`, `cachedb`):
+   `kubectl -n kubeflow exec deploy/mysql -- mysqldump -u root --all-databases --single-transaction --routines --events > mysql.sql`,
+   and note a row count or two to compare (`mlpipeline.run_details`,
+   `mlpipeline.pipelines`, `metadb.Execution`).
+4. Pull every new `kfp-*` image onto each node first
+   (`docker exec <node> crictl pull <image>`), including `kfp-driver` and
+   `kfp-launcher`, which nothing pulls until the first run after the bump.
+5. `./hl -p homelab diff`: only image tags and what the release notes name.
+6. `./hl -p homelab up`. `install.sh` waits for every rollout, so a pull
+   that fails stops it; `verify` asserts each Deployment is updated, not
+   only Available, and that the UI and API servers report `KFP_VERSION`.
+7. `./hl -p homelab verify --smoke`, `./hl -p homelab e2e`, the row counts
+   again, and `diff` clean.
+
+Runs submitted before the bump keep the driver and launcher images their
+Argo Workflow was created with, so retrying an old run uses the old ones.
+The way back is `git revert`, `./hl render`, `up`, as long as the release
+changed no database schema (2.16.1 changed none); otherwise, restore the
+dump.
 
 ### The artifact PVC
 
@@ -269,7 +304,7 @@ actual pod:    hello-homelab-lbvpf-system-container-impl-1217900086
 ```
 
 The two are equal only under Argo's *v1* pod naming. Argo 3.7.3 — the version
-KFP 2.16.0 bundles — defaults to v2 naming, which inserts the template name.
+KFP 2.16 bundles — defaults to v2 naming, which inserts the template name.
 So feeding the API's `pod_name` straight into the UI server's
 `/k8s/pod/logs?podname=…` bridge returns **HTTP 500 every time**, and the
 bridge's own archive fallback then builds a path containing `undefined`
@@ -288,7 +323,7 @@ from the fallback because they have no step log; axl filters them out anyway.
 This is deliberately **not** worked around here. Setting `POD_NAMES=v1` on
 the workflow controller would make the fast path work, but this cluster earns
 its keep by matching axl's nightly exactly, and hand-tuning the controller
-away from KFP 2.16.0's shipped configuration would trade that away for a
+away from KFP 2.16's shipped configuration would trade that away for a
 latency nicety. Same reasoning for the UI server's `ARGO_ARCHIVE_*`
 configuration, which is what produces the `undefined` path: axl does not use
 that route.
@@ -318,7 +353,7 @@ kubectl -n kubeflow get pods -l workflows.argoproj.io/workflow=<workflow> \
 
 ## Sources
 
-- [kubeflow/pipelines 2.16.0](https://github.com/kubeflow/pipelines/releases/tag/2.16.0) — release, and the `manifests/kustomize` tree at that tag: `env/platform-agnostic`, `cluster-scoped-resources`, `third-party/seaweedfs`, `third-party/argo/installs/namespace`, `base/pipeline/pipeline-runner-role.yaml`
+- [kubeflow/pipelines 2.16.1](https://github.com/kubeflow/pipelines/releases/tag/2.16.1) (and [2.16.0](https://github.com/kubeflow/pipelines/releases/tag/2.16.0) before it) — release, and the `manifests/kustomize` tree at that tag: `env/platform-agnostic`, `cluster-scoped-resources`, `third-party/seaweedfs`, `third-party/argo/installs/namespace`, `base/pipeline/pipeline-runner-role.yaml`
 - [KFP standalone install docs](https://www.kubeflow.org/docs/components/pipelines/operator-guides/installation/)
 - [axl-workflows](https://github.com/axl-platform/axl-workflows) — `scripts/ci/kfp-env.sh`, `scripts/ci/kfp-standalone-up.sh`, `axl/sdk/providers/kfp.py`, `tests/test_kfp_cluster_e2e.py`, `docs/compilers/kfp/axl-to-kfp.md`
 - [kind v0.24.0 release notes](https://github.com/kubernetes-sigs/kind/releases/tag/v0.24.0) — NetworkPolicy support

@@ -156,7 +156,9 @@ restarting its pod watch in a loop inside the process; the container stays
 up, so `kubectl get pods` shows no restarts, only its log growing by about a
 thousand lines a minute. It starts after about three days; see
 [components/kfp](components/kfp/README.md#what-has-gone-wrong-before). KFP
-2.16.1 fixes it; this cluster pins 2.16.0.
+2.16.1 fixes it, and both clusters moved to 2.16.1 the same day: live
+then measured 261 millicores and 2,763 MiB for all pods, its `kubeflow`
+namespace down from 1,010 millicores to 79.
 
 ## The line with the demo
 
