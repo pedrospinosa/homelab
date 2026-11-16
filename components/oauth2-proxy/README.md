@@ -99,14 +99,14 @@ over HTTPS; Dex is reached over plain HTTP inside the cluster.
 
 Generated in Python and handed to `kubectl create -f -` on stdin: never
 printed, never on a command line. Kept if present. `drift.sh` (part of
-`hl diff`) checks its shape, never its values. To rotate both secrets:
-delete it, run `up`, then restart oauth2-proxy (and, once it exists,
-reinstall Dex so it copies the new client secret):
+`hl diff`) checks its shape, never its values. When it creates the Secret
+while oauth2-proxy is running, `install.sh` restarts it, since its pods read
+the Secret only at start. To rotate both secrets, delete it and run `up`
+(once Dex exists, its install copies the new client secret):
 
 ```bash
 ~/.local/bin/kubectl-<platform kubectl version> --context kind-homelab-kf-test -n oauth2-proxy delete secret oauth2-proxy
 ./hl -p platform-test up
-~/.local/bin/kubectl-<platform kubectl version> --context kind-homelab-kf-test -n oauth2-proxy rollout restart deploy/oauth2-proxy
 ```
 
 Everyone signed in is signed out (their cookies no longer decrypt).

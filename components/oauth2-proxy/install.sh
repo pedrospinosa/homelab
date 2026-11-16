@@ -7,7 +7,8 @@
 # oauth2-proxy by, a random client secret Dex's install copies, and a random
 # cookie secret. Generated here, handed to kubectl on stdin, never printed or
 # put on a command line; kept if present, so re-running changes nothing.
-# drift.sh checks its shape.
+# Created anew (it was deleted, to rotate it), it restarts oauth2-proxy, whose
+# pods read it only at start. drift.sh checks its shape.
 #
 # On a GITOPS=1 profile the namespace is applied first, so the Secret can be
 # created before Argo CD syncs the rest (C13). Elsewhere the files are applied
@@ -35,6 +36,12 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
                            "cookie-secret": b64(secrets.token_hex(16))}}))' \
     | kc create -f - >/dev/null
   ok "oauth2-proxy: Secret oauth2-proxy created (random client and cookie secrets)"
+  # Running pods read the Secret at start: a replaced one needs new pods.
+  if kc -n oauth2-proxy get deploy oauth2-proxy >/dev/null 2>&1; then
+    kc -n oauth2-proxy rollout restart deploy/oauth2-proxy >/dev/null
+    kc -n oauth2-proxy rollout status deploy/oauth2-proxy --timeout=600s >/dev/null || die "oauth2-proxy: it did not finish restarting"
+    ok "oauth2-proxy: restarted onto the new Secret"
+  fi
 fi
 
 if hl_gitops; then
