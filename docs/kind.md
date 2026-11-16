@@ -505,13 +505,17 @@ API server issues service-account tokens as `https://kubernetes.default.svc`,
 which the distribution's oauth2-proxy and Istio expect of in-cluster tokens,
 and there is a second worker.
 
-**How the gateway gets 8443 and 8880.** kind maps the host ports to ports 443
-and 80 of the control-plane node, the node labelled `ingress-ready=true`: the
-pattern ingress-nginx's kind setup uses. Kubeflow's `istio-ingressgateway`
-has no host port of its own and runs anywhere, so the Istio component will
-pin it to that node (node selector on `ingress-ready`, a toleration for the
-control-plane taint) with `hostPort` 80 and 443. The alternative, a NodePort
-behind the mapping, would have had to be chosen here, before creation.
+**How the gateway gets 8443 and 8880.** kind maps the host ports to NodePorts
+30443 and 30880 on the control-plane node (`GATEWAY_NODE_HTTPS_PORT`,
+`GATEWAY_NODE_HTTP_PORT`), and the Istio component makes the gateway's
+Service a NodePort on those, so traffic reaches the gateway pod wherever it
+runs. P4-1 first planned the ingress-nginx pattern instead, the gateway pod
+taking the node's own 80 and 443 as `hostPort`; that cannot work, because
+`istio-system` enforces the restricted Pod Security standard, which forbids
+a hostPort, and relaxing it would weaken istiod too. The mapping is
+create-time, and it changed before any platform cluster depended on it
+(`platform-test` was recreated; `platform` did not exist). The standalone
+profiles keep the node's 80 and 443, as the live cluster was created (C5).
 
 Two kinds and two kubectls live side by side in `~/.local/bin`, each under its
 version (`kind-<version>`, `kubectl-<version>`), and every script calls them

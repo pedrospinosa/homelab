@@ -63,6 +63,17 @@ its Application OutOfSync, flagged "requires pruning". `hl_app_install` then
 names it and stops; delete it on purpose. That is the point of having
 pruning off at first: nothing disappears because a line went missing.
 
+## What Argo CD does not count as drift
+
+`argocd-cm` (patched in `render.sh`) tells Argo CD to ignore differences in
+fields owned by controllers that rewrite them on purpose: `pilot-discovery`
+(istiod: its validating webhook's `caBundle` and `failurePolicy`) and
+`clusterrole-aggregation-controller` (an aggregated ClusterRole's `rules`).
+This is C12's documented list for the GitOps profiles. A person's
+`kubectl edit` uses another field manager, so it still shows as drift and is
+still reverted by self-heal. A component that brings another such
+controller adds it here, with the reason.
+
 ## The repository credential
 
 `argocd-server` admits only the `argocd` namespace (render patches upstream's
