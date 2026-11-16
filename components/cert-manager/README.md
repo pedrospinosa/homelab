@@ -47,4 +47,7 @@ seconds (T8), so the negative cases for this layer are Argo CD's own
 
 ## What has gone wrong before
 
-Nothing yet.
+- **Its GitOps uninstall left the six CRDs** (found with Istio's, P4-2).
+  Upstream marks them `helm.sh/resource-policy: keep`, which Argo CD
+  honours, so deleting the Application kept them; `hl_app_uninstall` now
+  deletes what Argo CD keeps.

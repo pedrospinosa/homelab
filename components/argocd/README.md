@@ -26,7 +26,12 @@ today (Kubeflow 26.03.1's kind), and 1.37, theirs after the upgrade to
      still has one source (C6);
    - server-side apply, pruning off (P4-13);
    - a finalizer, so deleting the Application deletes what it applied: that
-     is the component's uninstall.
+     is the component's uninstall. Argo CD keeps what is marked to survive
+     its Application (`helm.sh/resource-policy: keep`, which upstream charts
+     put on their CRDs, and `Delete=false`), so a hand-deleted Application
+     cannot take every custom resource or a shared namespace with it;
+     `hl_app_uninstall` deletes those afterwards, from the component's
+     manifests.
 3. Argo CD reads **GitHub**, not this disk. So `hl_app_install` first checks
    that the revision is on GitHub at exactly this checkout's commit, with no
    uncommitted change under `components/`, and refuses otherwise: push first.

@@ -108,8 +108,10 @@ render rather than the cluster.
   that reaches the API server but not the gateway.
 - `uninstall.sh` refuses while anything later lives in the mesh: a later
   component's Application, a pod in either kubeflow namespace, or a
-  VirtualService. Then it deletes the Application (or the files) and the
-  two namespaces, asking first.
+  VirtualService. Then it deletes the Application (or the files), asking
+  first. Argo CD keeps the two namespaces (`Delete=false`) and Istio's CRDs
+  (upstream marks them `helm.sh/resource-policy: keep`) when the Application
+  goes, and `hl_app_uninstall` deletes them after it.
 
 A break in what git sets here is undone by Argo CD's self-heal (T8),
 including a Deployment scaled down, so the negative cases for this layer
@@ -136,3 +138,8 @@ are Argo CD's own.
   deleted every later component's objects with the namespaces; the README
   said the gateway authenticated through oauth2-proxy, which it does not
   yet. All fixed as described above.
+- **The GitOps uninstall left Istio's CRDs** (found re-testing the fixes).
+  Upstream's chart marks them `helm.sh/resource-policy: keep`, which Argo CD
+  honours; `kubectl delete -f` does not, so only the non-GitOps path removed
+  them. cert-manager's CRDs carry the same mark. `hl_app_uninstall` now
+  deletes what Argo CD keeps.

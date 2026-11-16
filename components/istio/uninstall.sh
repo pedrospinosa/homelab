@@ -4,9 +4,10 @@
 # while anything later lives in the mesh: a later component's Application, a
 # pod in either kubeflow namespace, or a VirtualService anywhere, since the
 # namespaces and Istio's CRDs would take them with them. On a GitOps profile
-# it deletes the Application (C13), which keeps the two namespaces
-# (Delete=false, so deleting the Application by hand cannot take later
-# components' objects), and then deletes them itself. Asks first unless told
+# it deletes the Application (C13); Argo CD keeps the two namespaces
+# (Delete=false) and Istio's CRDs (upstream's helm.sh/resource-policy: keep),
+# so deleting the Application by hand cannot take later components' objects,
+# and hl_app_uninstall then deletes those itself. Asks first unless told
 # otherwise.
 #
 #   uninstall.sh --yes                  on a disposable profile
@@ -59,8 +60,7 @@ elif (( ! yes && ! live )); then
 fi
 
 if hl_gitops; then
-  hl_app_uninstall istio
-  kc delete namespace kubeflow kubeflow-system --ignore-not-found --timeout=300s >/dev/null
+  hl_app_uninstall istio   # and the namespaces and CRDs Argo CD keeps
 else
   for f in 04-kubeflow.yaml 03-istio.yaml 02-istio-system.yaml 01-crds.yaml; do
     kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
