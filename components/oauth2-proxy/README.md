@@ -31,17 +31,32 @@ At the gateway, in Istio's order (CUSTOM, then DENY, then ALLOW):
    `m2m-token-issuer` (the cluster's service account issuer,
    `https://kubernetes.default.svc`, whose keys `cluster-jwks-proxy` serves
    to Istio over plain HTTP: kind's own endpoint is self-signed). A token
-   neither can verify is refused with 401.
+   neither can verify is refused with 401, and so is one minted for another
+   audience: Dex's must name oauth2-proxy's client, a service account's the
+   API server (`kubectl create token`'s default) or `pipelines.kubeflow.org`.
+   Istio checks signature, expiry and audience, not revocation: a service
+   account token stays good at the gateway until it expires, even if its
+   pod is gone. Kubeflow Pipelines asks the API server about each token
+   itself (a TokenReview), which does see that.
 3. The DENY policy `istio-ingressgateway-require-jwt` refuses anything
    without a verified token, so step 1's "yes" only counts because of the
    token it adds.
 4. Both RequestAuthentications write the token's identity into the
    `kubeflow-userid` and `kubeflow-groups` headers (Dex: email and groups; a
-   service account: `system:serviceaccount:<ns>:<name>`), overwriting any the
-   client sent. Kubeflow's apps read who is asking from there.
+   service account: `system:serviceaccount:<ns>:<name>`). What the client
+   sent under those names never arrives: Istio replaces `kubeflow-userid`
+   and drops `kubeflow-groups` even when the token has no groups claim (a
+   service account token never does). Checked by `verify --smoke` against
+   a backend that echoes what it receives; the review had asked. Kubeflow's
+   apps read who is asking from there.
 
 Exempt from 1 and 3: `/dex/` (the login itself, once Dex is there) and
 `/oauth2/` (oauth2-proxy's own pages, routed to it by its VirtualService).
+That is only safe while nothing else answers under them, and the
+dashboard's VirtualService routes all of `/`: with Dex absent, `/dex/...`
+would reach the dashboard unauthenticated. So Dex comes before the dashboard
+in `ORDER`, Dex's uninstall must refuse while anything routes `/`, and
+`verify` asserts an unknown path under each prefix is a 404.
 
 **Step 1 only happens on a routed path.** Envoy skips its external
 authorization check when no route matches the request, so a path nothing
@@ -60,7 +75,8 @@ keys, so a Dex token is refused. Service account tokens work.
 |---|---|
 | `manifests/01-namespace.yaml` | the `oauth2-proxy` namespace, Pod Security `restricted`. Alone, so `install.sh` can create the Secret in it before Argo CD syncs the rest |
 | `manifests/02-oauth2-proxy.yaml` | oauth2-proxy (two replicas, no Kubernetes permissions), its configuration, Service, the `/oauth2/` VirtualService on `kubeflow-gateway`, and NetworkPolicies admitting only the gateway and its own namespace |
-| `manifests/03-gateway-auth.yaml` | in `istio-system`: the two AuthorizationPolicies and two RequestAuthentications above, and `cluster-jwks-proxy` (`kubectl proxy`, GET on the issuer's two discovery paths only) |
+| `manifests/03-cluster-jwks-proxy.yaml` | in `istio-system`: `cluster-jwks-proxy` (`kubectl proxy`, GET on the issuer's two discovery paths only) |
+| `manifests/04-gateway-auth.yaml` | in `istio-system`: the two AuthorizationPolicies and two RequestAuthentications above. Sync wave 1: Argo CD applies them once everything else here is healthy |
 
 ## Our patches (render.sh)
 
@@ -81,7 +97,21 @@ render rather than the cluster.
    that repository publishes for free. `CLUSTER_JWKS_PROXY_IMAGE` is
    Kubernetes' own `registry.k8s.io/kubectl` at the platform kubectl's
    version, by digest. It runs as root by default, so the pod names user
-   65532 (Pod Security restricted).
+   65532 (Pod Security restricted). Its path filter is exactly the two
+   discovery paths: upstream's regex anchored each half at one end only.
+4. **Audiences** on both RequestAuthentications, which upstream leaves open
+   (above).
+5. **Sync wave 1** on the gateway's policies, so on a GitOps profile they
+   arrive once oauth2-proxy and `cluster-jwks-proxy` are healthy, as
+   `install.sh` orders them elsewhere. istiod fetches a
+   RequestAuthentication's keys when it arrives; if `cluster-jwks-proxy` is
+   not serving yet, it keeps a placeholder that refuses every service
+   account token until its next try, a minute later (found in T2: the first
+   `verify` after `up` refused a real token).
+
+oauth2-proxy's own image stays upstream's tag, `v7.15.2`, as every image the
+distribution names does: P4 runs what the distribution was tested with, and
+the upgrade (P4-10) moves them together.
 
 Not patched, for later rows: `FORCE_HTTPS=false` (the cookie is not marked
 `Secure`) until the gateway serves HTTPS (P4-5), and
@@ -118,20 +148,31 @@ Everyone signed in is signed out (their cookies no longer decrypt).
   applies oauth2-proxy, waits for it, then the gateway's policies, so the
   gateway never asks an oauth2-proxy that is not there yet.
 - `verify.sh` asks the gateway on the host's `GATEWAY_HTTP_PORT`, as a
-  peer would, on a path nothing routes: no credentials, or a Basic header,
-  get 403; a forged service account token (the cluster's issuer, a key it
-  never signed with) 401; a real one (`default/default`'s, ten minutes, kept
-  in a file) gets through to a 404. `/oauth2/` reaches oauth2-proxy. Plus
+  peer would, on a path nothing serves: no credentials, or a Basic header,
+  are refused; a forged service account token (the cluster's issuer, a key
+  it never signed with) or one for another audience gets 401; a real one
+  (`default/default`'s, ten minutes, kept in a file) gets through.
+  `/oauth2/` reaches oauth2-proxy, and an unknown path under `/dex/` or
+  `/oauth2/` is a 404. Plus
   the rollouts, the mesh's authorizer, both policies, and what the two
-  service accounts may not do (C7). `--smoke` adds a throwaway route and
-  sees oauth2-proxy's sign-in page on it (an API path: 401), and has a pod
-  elsewhere reach neither oauth2-proxy nor `cluster-jwks-proxy`.
+  service accounts may not do (C7). `--smoke` adds a throwaway route to a
+  backend that echoes its identity headers: without credentials it gets
+  oauth2-proxy's sign-in page (an API path: 401); with a real token and
+  forged `kubeflow-userid`/`kubeflow-groups`, the backend sees only the
+  token's identity. It also has a pod elsewhere reach neither oauth2-proxy
+  nor `cluster-jwks-proxy`.
 - `uninstall.sh` is refused while the gateway routes anything but
   `/oauth2/`, or a later component's Application exists: without this
   component the gateway lets everything through.
 
 ## What has gone wrong before
 
+- **The review's findings (before merge).** Tokens of any audience were
+  accepted; the jwks proxy's path filter was looser than it read; the
+  gateway's policies could arrive before oauth2-proxy on a GitOps sync;
+  `verify` assumed nothing would ever route its test path; an API error
+  could read as "no VirtualServices" in both this and istio's uninstall.
+  All fixed as described above.
 - **The first install looked like the CUSTOM policy did nothing.** Every
   request got `RBAC: access denied` and oauth2-proxy logged no check. Envoy
   skips external authorization when no route matches, and nothing was routed

@@ -14,16 +14,18 @@
 #                                   (only the gateway and its own namespace
 #                                   reach it), configuration, Deployment,
 #                                   Service, and the gateway's /oauth2/ route
-#   manifests/03-gateway-auth.yaml  in istio-system, what makes the gateway
+#   manifests/03-cluster-jwks-proxy.yaml
+#                                   in istio-system: cluster-jwks-proxy,
+#                                   which serves the cluster's signing keys
+#                                   to Istio over plain HTTP
+#   manifests/04-gateway-auth.yaml  in istio-system, what makes the gateway
 #                                   authenticate: the CUSTOM policy sending
 #                                   every request without an Authorization
 #                                   header to oauth2-proxy, the DENY policy
-#                                   refusing one without a verified JWT, the
-#                                   two RequestAuthentications that verify
-#                                   them (Dex's, and the cluster's service
-#                                   account tokens), and cluster-jwks-proxy,
-#                                   which serves the cluster's signing keys
-#                                   to Istio over plain HTTP
+#                                   refusing one without a verified JWT, and
+#                                   the two RequestAuthentications that
+#                                   verify them (Dex's, and the cluster's
+#                                   service account tokens)
 #
 # Built with the pinned kustomize from a checkout verified against
 # KUBEFLOW_DIST_COMMIT. Our patches, each asserting what it expects upstream
@@ -40,7 +42,18 @@
 #   - cluster-jwks-proxy runs CLUSTER_JWKS_PROXY_IMAGE, not
 #     bitnamisecure/kubectl:latest: an unpinned tag, and the only one that
 #     repository publishes for free. That image runs as root by default, so
-#     the pod names a non-root user (Pod Security restricted).
+#     the pod names a non-root user (Pod Security restricted). Its path
+#     filter is exactly the two discovery paths (upstream's regex anchors
+#     each half at one end only);
+#   - audiences on both RequestAuthentications, which upstream leaves open
+#     (any audience): Dex tokens for oauth2-proxy's client, service account
+#     tokens for the API server or Kubeflow Pipelines, so a token minted for
+#     some other party is not a gateway credential;
+#   - the gateway's policies (04) are sync wave 1, so on a GitOps profile
+#     Argo CD applies them once oauth2-proxy and cluster-jwks-proxy are
+#     healthy: istiod fetches a RequestAuthentication's keys when it
+#     arrives, and a failed fetch leaves a placeholder that refuses every
+#     token until its next try, a minute later.
 # Never touches a cluster; byte-identical when re-run.
 
 set -euo pipefail
@@ -110,8 +123,8 @@ assert used == set(generated), f"the Deployment's references changed upstream: {
 for d in docs:
     if d["kind"] == "ConfigMap":
         d["metadata"]["name"] = generated[d["metadata"]["name"]][1]
-others = [d for d in docs if d is not dep and any(n in json.dumps(d) for n in generated)]
-assert not others, f"something else refers to a generated name: {[o['metadata']['name'] for o in others]}"
+left = [d["kind"] + "/" + d["metadata"]["name"] for d in docs if any(n in json.dumps(d) for n in generated)]
+assert not left, f"a generated name is still referred to (envFrom? another object?): {left}"
 
 config = sorted((d["metadata"]["name"], d.get("data", {})) for d in docs if d["kind"] == "ConfigMap")
 digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
@@ -124,22 +137,48 @@ assert "command" not in c and c["args"][0] == "proxy", "cluster-jwks-proxy's com
 assert "securityContext" not in jwks, "cluster-jwks-proxy has a pod securityContext upstream now; review the patch"
 c["image"] = jwks_image
 jwks["securityContext"] = {"runAsNonRoot": True, "runAsUser": NONROOT, "runAsGroup": NONROOT}
+# Upstream's regex is ^(?:A)|(?:B)$: A anchored at the start only, B at the
+# end only, and an unescaped dot. Exactly the two discovery paths instead.
+paths = [a for a in c["args"] if a.startswith("--accept-paths=")]
+assert paths == ["--accept-paths=^(?:/openid/v1/jwks)|(?:/.well-known/openid-configuration)$"], paths
+c["args"][c["args"].index(paths[0])] = r"--accept-paths=^(?:/openid/v1/jwks|/\.well-known/openid-configuration)$"
 
-files = {"01-namespace.yaml": [], "02-oauth2-proxy.yaml": [], "03-gateway-auth.yaml": []}
+# Audiences: a token is only good at the gateway if it was minted for it.
+# Dex's ID tokens name the client (oauth2-proxy's client ID); a service
+# account token the API server (the default audience, the issuer) or
+# Kubeflow Pipelines (the audience its own token review checks).
+AUDIENCES = {"dex-jwt": ["kubeflow-oidc-authservice"],
+             "m2m-token-issuer": ["https://kubernetes.default.svc", "pipelines.kubeflow.org"]}
+for name, aud in AUDIENCES.items():
+    rules = one("RequestAuthentication", name)["spec"]["jwtRules"]
+    assert all("audiences" not in r for r in rules), f"{name} sets audiences upstream now; review the patch"
+    for r in rules:
+        r["audiences"] = list(aud)
+issuers = sorted(r["issuer"] for r in one("RequestAuthentication", "m2m-token-issuer")["spec"]["jwtRules"])
+assert issuers == ["https://kubernetes.default.svc", "https://kubernetes.default.svc.cluster.local"], issuers
+
+files = {"01-namespace.yaml": [], "02-oauth2-proxy.yaml": [], "03-cluster-jwks-proxy.yaml": [], "04-gateway-auth.yaml": []}
 for d in docs:
     if d["kind"] == "Namespace":
         assert d["metadata"]["name"] == "oauth2-proxy", d["metadata"]["name"]
         files["01-namespace.yaml"].append(d)
     elif d["metadata"].get("namespace") == "oauth2-proxy":
         files["02-oauth2-proxy.yaml"].append(d)
+    elif d["metadata"].get("namespace") == "istio-system" and d["apiVersion"].startswith("security.istio.io"):
+        files["04-gateway-auth.yaml"].append(d)
     elif d["metadata"].get("namespace") == "istio-system":
-        files["03-gateway-auth.yaml"].append(d)
+        assert d["metadata"]["name"] == "cluster-jwks-proxy", f"upstream added {d['kind']}/{d['metadata']['name']} to istio-system"
+        files["03-cluster-jwks-proxy.yaml"].append(d)
     else:
         raise AssertionError(f"upstream added a cluster-scoped {d['kind']}/{d['metadata']['name']}")
 assert len(files["01-namespace.yaml"]) == 1
-auth = sorted(d["kind"] + "/" + d["metadata"]["name"] for d in files["03-gateway-auth.yaml"] if d["apiVersion"].startswith("security.istio.io"))
+auth = sorted(d["kind"] + "/" + d["metadata"]["name"] for d in files["04-gateway-auth.yaml"])
 assert auth == ["AuthorizationPolicy/istio-ingressgateway-oauth2-proxy", "AuthorizationPolicy/istio-ingressgateway-require-jwt",
                 "RequestAuthentication/dex-jwt", "RequestAuthentication/m2m-token-issuer"], auth
+# Within the Application, the gateway's policies come after what they need is
+# healthy (Argo CD waits on each wave), as install.sh orders them without it.
+for d in files["04-gateway-auth.yaml"]:
+    d["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-wave"] = "1"
 for n, ds in files.items():
     save(n, ds)
 PY
@@ -147,10 +186,12 @@ PY
 mkdir -p "$here/manifests"
 { hl_rendered_header components/oauth2-proxy/render.sh "$src (the namespace)"; cat "$tmp/01-namespace.yaml"; } > "$tmp/01.yaml"
 { hl_rendered_header components/oauth2-proxy/render.sh "$src (oauth2-proxy; its Secret left to install.sh, ConfigMaps without the hash suffix)"; cat "$tmp/02-oauth2-proxy.yaml"; } > "$tmp/02.yaml"
-{ hl_rendered_header components/oauth2-proxy/render.sh "$src (istio-system: the gateway's authentication; cluster-jwks-proxy on a pinned kubectl)"; cat "$tmp/03-gateway-auth.yaml"; } > "$tmp/03.yaml"
+{ hl_rendered_header components/oauth2-proxy/render.sh "$src (istio-system: cluster-jwks-proxy on a pinned kubectl, exactly the two discovery paths)"; cat "$tmp/03-cluster-jwks-proxy.yaml"; } > "$tmp/03.yaml"
+{ hl_rendered_header components/oauth2-proxy/render.sh "$src (istio-system: the gateway's authentication, with audiences, sync wave 1)"; cat "$tmp/04-gateway-auth.yaml"; } > "$tmp/04.yaml"
 mv "$tmp/01.yaml" "$here/manifests/01-namespace.yaml"
 mv "$tmp/02.yaml" "$here/manifests/02-oauth2-proxy.yaml"
-mv "$tmp/03.yaml" "$here/manifests/03-gateway-auth.yaml"
-for f in 01-namespace.yaml 02-oauth2-proxy.yaml 03-gateway-auth.yaml; do
+mv "$tmp/03.yaml" "$here/manifests/03-cluster-jwks-proxy.yaml"
+mv "$tmp/04.yaml" "$here/manifests/04-gateway-auth.yaml"
+for f in 01-namespace.yaml 02-oauth2-proxy.yaml 03-cluster-jwks-proxy.yaml 04-gateway-auth.yaml; do
   ok "rendered manifests/$f ($(grep -c '^kind:' "$here/manifests/$f") objects)"
 done

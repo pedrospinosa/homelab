@@ -29,12 +29,13 @@ if hl_gitops; then
   apps="$(hl_apps_after oauth2-proxy)" || die "oauth2-proxy: cannot tell which later components are installed"
   for c in $apps; do later+=("Application argocd/$c"); done
 fi
-if kc get crd virtualservices.networking.istio.io >/dev/null 2>&1; then
-  vs="$(kc get virtualservices.networking.istio.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')" \
-    || die "oauth2-proxy: cannot list VirtualServices"
+# No VirtualService CRD (Istio gone) means none; any other error stops here.
+if vs="$(kc get virtualservices.networking.istio.io -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' 2>&1)"; then
   while read -r v; do
     [[ -n "$v" && "$v" != oauth2-proxy/oauth2-proxy ]] && later+=("VirtualService $v")
   done <<<"$vs"
+elif ! grep -q "the server doesn't have a resource type" <<<"$vs"; then
+  die "oauth2-proxy: cannot list VirtualServices: $vs"
 fi
 if (( ${#later[@]} )); then
   err "oauth2-proxy: the gateway still routes to these, which would be left open; uninstall them first (later in components/ORDER):"
@@ -52,7 +53,7 @@ fi
 if hl_gitops; then
   hl_app_uninstall oauth2-proxy
 else
-  for f in 03-gateway-auth.yaml 02-oauth2-proxy.yaml 01-namespace.yaml; do
+  for f in 04-gateway-auth.yaml 03-cluster-jwks-proxy.yaml 02-oauth2-proxy.yaml 01-namespace.yaml; do
     kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
   done
 fi

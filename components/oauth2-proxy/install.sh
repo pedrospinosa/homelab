@@ -12,8 +12,9 @@
 #
 # On a GITOPS=1 profile the namespace is applied first, so the Secret can be
 # created before Argo CD syncs the rest (C13). Elsewhere the files are applied
-# in order: oauth2-proxy rolls out before the gateway starts sending requests
-# to it.
+# in order: oauth2-proxy and cluster-jwks-proxy roll out before the gateway's
+# policies send requests to the one and make istiod fetch keys from the other
+# (a failed fetch refuses every token for a minute).
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -48,9 +49,10 @@ if hl_gitops; then
   hl_app_install oauth2-proxy
   exit
 fi
-hl_restore_replicas "$m/02-oauth2-proxy.yaml" "$m/03-gateway-auth.yaml"
+hl_restore_replicas "$m/02-oauth2-proxy.yaml" "$m/03-cluster-jwks-proxy.yaml"
 hl_apply -f "$m/02-oauth2-proxy.yaml" >/dev/null
+hl_apply -f "$m/03-cluster-jwks-proxy.yaml" >/dev/null
 kc -n oauth2-proxy rollout status deploy/oauth2-proxy --timeout=600s >/dev/null || die "oauth2-proxy: it did not finish rolling out"
-hl_apply -f "$m/03-gateway-auth.yaml" >/dev/null
 kc -n istio-system rollout status deploy/cluster-jwks-proxy --timeout=600s >/dev/null || die "oauth2-proxy: cluster-jwks-proxy did not finish rolling out"
+hl_apply -f "$m/04-gateway-auth.yaml" >/dev/null
 ok "oauth2-proxy: ready; the gateway authenticates every request"
