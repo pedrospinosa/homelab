@@ -15,11 +15,11 @@ oauth="$HL_GITHUB_OAUTH_DIR/github-oauth-$CLUSTER_NAME.env"
 
 [[ -r "$oauth" ]] || { printf '      no GitHub OAuth app at %s to compare with\n' "$oauth"; exit 1; }
 src="$(kc -n oauth2-proxy get secret oauth2-proxy -o json)" || { err "dex drift: cannot read oauth2-proxy's Secret"; exit 2; }
-desired="$(printf '%s' "$src" | python3 -I "$HL_ROOT/components/dex/secrets.py" "$oauth" "$PLATFORM_URL/dex/callback")" \
+desired="$(printf '%s' "$src" | python3 -I "$HL_ROOT/components/dex/secrets.py" "$oauth" "$PLATFORM_URL/dex")" \
   || { printf '      cannot build the Secrets install.sh would make\n'; exit 1; }
 ef="$(mktemp)"; trap 'rm -f "$ef"' EXIT
 rc=0
-for s in dex-oidc-client dex-github; do
+for s in dex-oidc-client dex-env; do
   if ! have="$(kc -n auth get secret "$s" -o json 2>"$ef")"; then
     if grep -q NotFound "$ef"; then printf '      Secret auth/%s: missing (install.sh creates it)\n' "$s"; rc=1; continue; fi
     err "dex drift: cannot read Secret auth/$s"; exit 2

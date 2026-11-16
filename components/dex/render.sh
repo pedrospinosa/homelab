@@ -22,10 +22,16 @@
 #     database with user@example.com, whose password hash is published.
 #     Ours disables the password database and has no static passwords; the
 #     dex-passwords Secret and the Deployment's reference to it go;
-#   - GitHub login (Q5): one connector, GitHub's, whose client ID, secret and
-#     callback URL Dex reads from its environment (the Secret dex-github,
-#     which install.sh makes from a file outside the repository and the
-#     profile's PLATFORM_URL). Who may log in is not Dex's to decide: the
+#   - GitHub login (Q5): one connector, GitHub's, whose client ID and secret
+#     Dex reads from its environment (the Secret dex-env, which install.sh
+#     makes from a file outside the repository);
+#   - the issuer is this cluster's PLATFORM_URL/dex (DEX_ISSUER, also in
+#     dex-env), not the in-cluster address: GitHub sends the browser back to
+#     the connector's callback, which Dex insists is under its issuer. Dex
+#     reads $VARS only in a connector's config, so the configuration is a
+#     template (config.yaml.tpl) that the image's entrypoint renders at
+#     start, which the Deployment now goes through. Secrets stay $VARS, out
+#     of the rendered file. Who may log in is not Dex's to decide: the
 #     GitHub connector can only restrict to organizations, so oauth2-proxy
 #     admits the emails on an untracked list (components/oauth2-proxy);
 #   - no Secret in git (D5): upstream generates dex-oidc-client with the
@@ -83,8 +89,9 @@ assert "connectors" not in up, "upstream ships connectors now; review the patch"
 (client,) = up["staticClients"]
 assert client == {"idEnv": "OIDC_CLIENT_ID", "redirectURIs": ["/oauth2/callback"],
                   "name": "Dex Login Application", "secretEnv": "OIDC_CLIENT_SECRET"}, client
+ISSUER_TPL = '{{ getenv "DEX_ISSUER" }}'
 config = {
-    "issuer": up["issuer"],
+    "issuer": ISSUER_TPL,
     "storage": up["storage"],
     "web": up["web"],
     "logger": dict(up["logger"], level="info"),
@@ -95,18 +102,30 @@ config = {
     "connectors": [{"type": "github", "id": "github", "name": "GitHub", "config": {
         "clientID": "$GITHUB_CLIENT_ID",
         "clientSecret": "$GITHUB_CLIENT_SECRET",
-        "redirectURI": "$DEX_GITHUB_REDIRECT_URI"}}],
+        "redirectURI": ISSUER_TPL + "/callback"}}],
 }
 assert set(up) == set(config) - {"connectors"} | {"staticPasswords"}, f"upstream's configuration has new keys: {sorted(set(up) - set(config))}"
-cm["data"]["config.yaml"] = yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
+# A template, which the image's entrypoint renders with gomplate at start:
+# Dex expands $VARS only inside a connector's config, and its issuer must be
+# this cluster's PLATFORM_URL/dex. Secrets stay $VARS, so the rendered file
+# holds none.
+del cm["data"]["config.yaml"]
+cm["data"]["config.yaml.tpl"] = yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
 
 dep = one("Deployment", "dex")
 pod = dep["spec"]["template"]
 (c,) = pod["spec"]["containers"]
 refs = [e["secretRef"]["name"] for e in c["envFrom"]]
 assert refs == ["dex-oidc-client", "dex-passwords"], refs
-c["envFrom"] = [{"secretRef": {"name": "dex-oidc-client"}}, {"secretRef": {"name": "dex-github"}}]
-digest = hashlib.sha256(cm["data"]["config.yaml"].encode()).hexdigest()
+c["envFrom"] = [{"secretRef": {"name": "dex-oidc-client"}}, {"secretRef": {"name": "dex-env"}}]
+# Through the image's entrypoint (which renders *.tpl), not around it.
+assert c["command"] == ["dex", "serve", "/etc/dex/cfg/config.yaml"] and "args" not in c, c["command"]
+del c["command"]
+c["args"] = ["dex", "serve", "/etc/dex/cfg/config.yaml.tpl"]
+(vol,) = [v for v in pod["spec"]["volumes"] if v["name"] == "config"]
+assert vol["configMap"]["items"] == [{"key": "config.yaml", "path": "config.yaml"}], vol
+vol["configMap"]["items"] = [{"key": "config.yaml.tpl", "path": "config.yaml.tpl"}]
+digest = hashlib.sha256(cm["data"]["config.yaml.tpl"].encode()).hexdigest()
 pod["metadata"].setdefault("annotations", {})["homelab.dagship.io/config-sha256"] = digest
 left = [d["kind"] + "/" + d["metadata"]["name"] for d in docs if "dex-passwords" in json.dumps(d)]
 assert not left, left

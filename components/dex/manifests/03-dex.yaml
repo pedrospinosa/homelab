@@ -38,7 +38,7 @@ subjects:
 ---
 apiVersion: v1
 data:
-  config.yaml: "issuer: http://dex.auth.svc.cluster.local:5556/dex\nstorage:\n  type: kubernetes\n  config:\n    inCluster: true\nweb:\n  http: 0.0.0.0:5556\nlogger:\n  level: info\n  format: text\noauth2:\n  skipApprovalScreen: true\nenablePasswordDB: false\nstaticClients:\n- idEnv: OIDC_CLIENT_ID\n  redirectURIs:\n  - /oauth2/callback\n  name: Dex Login Application\n  secretEnv: OIDC_CLIENT_SECRET\nconnectors:\n- type: github\n  id: github\n  name: GitHub\n  config:\n    clientID: $GITHUB_CLIENT_ID\n    clientSecret: $GITHUB_CLIENT_SECRET\n    redirectURI: $DEX_GITHUB_REDIRECT_URI\n"
+  config.yaml.tpl: "issuer: '{{ getenv \"DEX_ISSUER\" }}'\nstorage:\n  type: kubernetes\n  config:\n    inCluster: true\nweb:\n  http: 0.0.0.0:5556\nlogger:\n  level: info\n  format: text\noauth2:\n  skipApprovalScreen: true\nenablePasswordDB: false\nstaticClients:\n- idEnv: OIDC_CLIENT_ID\n  redirectURIs:\n  - /oauth2/callback\n  name: Dex Login Application\n  secretEnv: OIDC_CLIENT_SECRET\nconnectors:\n- type: github\n  id: github\n  name: GitHub\n  config:\n    clientID: $GITHUB_CLIENT_ID\n    clientSecret: $GITHUB_CLIENT_SECRET\n    redirectURI: '{{ getenv \"DEX_ISSUER\" }}/callback'\n"
 kind: ConfigMap
 metadata:
   name: dex
@@ -76,14 +76,10 @@ spec:
       labels:
         app: dex
       annotations:
-        homelab.dagship.io/config-sha256: c24d566c98bbd84dc704962f3b967f47b1430e55cc13a332a11a18c73570126e
+        homelab.dagship.io/config-sha256: 8a2e90b1b3ff47a6fa55da673caf9e8c432ed43894fd4b7895238d6157a69e7b
     spec:
       containers:
-      - command:
-        - dex
-        - serve
-        - /etc/dex/cfg/config.yaml
-        env:
+      - env:
         - name: KUBERNETES_POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -92,7 +88,7 @@ spec:
         - secretRef:
             name: dex-oidc-client
         - secretRef:
-            name: dex-github
+            name: dex-env
         image: ghcr.io/dexidp/dex:v2.45.1
         name: dex
         ports:
@@ -119,12 +115,16 @@ spec:
         volumeMounts:
         - mountPath: /etc/dex/cfg
           name: config
+        args:
+        - dex
+        - serve
+        - /etc/dex/cfg/config.yaml.tpl
       serviceAccountName: dex
       volumes:
       - configMap:
           items:
-          - key: config.yaml
-            path: config.yaml
+          - key: config.yaml.tpl
+            path: config.yaml.tpl
           name: dex
         name: config
 ---

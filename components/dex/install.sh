@@ -8,10 +8,11 @@
 # read them only at start. drift.sh compares them with their sources.
 #   dex-oidc-client  the client ID and secret oauth2-proxy logs in with,
 #                    copied from oauth2-proxy's own Secret, so the two agree
-#   dex-github       this cluster's GitHub OAuth app (GITHUB_CLIENT_ID and
+#   dex-env          this cluster's GitHub OAuth app (GITHUB_CLIENT_ID and
 #                    GITHUB_CLIENT_SECRET, from the file
 #                    $HL_GITHUB_OAUTH_DIR/github-oauth-$CLUSTER_NAME.env), and
-#                    the callback URL registered on it, PLATFORM_URL/dex/callback
+#                    Dex's issuer, DEX_ISSUER, PLATFORM_URL/dex (so GitHub's
+#                    callback is PLATFORM_URL/dex/callback)
 #
 # On a GITOPS=1 profile the namespace is applied first, so the Secrets exist
 # before Argo CD syncs the rest (C13). Elsewhere the files are applied in
@@ -30,10 +31,10 @@ oauth="$HL_GITHUB_OAUTH_DIR/github-oauth-$CLUSTER_NAME.env"
 src="$(kc -n oauth2-proxy get secret oauth2-proxy -o json)" || die "dex: cannot read oauth2-proxy's Secret (install oauth2-proxy first)"
 
 hl_apply -f "$m/01-namespace.yaml" >/dev/null
-desired="$(printf '%s' "$src" | python3 -I "$HL_ROOT/components/dex/secrets.py" "$oauth" "$PLATFORM_URL/dex/callback")" \
+desired="$(printf '%s' "$src" | python3 -I "$HL_ROOT/components/dex/secrets.py" "$oauth" "$PLATFORM_URL/dex")" \
   || die "dex: could not build its Secrets"
 restart=0
-for s in dex-oidc-client dex-github; do
+for s in dex-oidc-client dex-env; do
   want="$(printf '%s' "$desired" | jq -cS --arg n "$s" '.items[] | select(.metadata.name == $n) | .data' | sha256sum)"
   # Missing reads as different; an API error then stops the apply below.
   have="$(kc -n auth get secret "$s" -o json 2>/dev/null | jq -cS '.data' | sha256sum)" || have=""

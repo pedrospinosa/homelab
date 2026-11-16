@@ -62,7 +62,7 @@ spec:
     fromHeaders:
     - name: Authorization
       prefix: 'Bearer '
-    issuer: http://dex.auth.svc.cluster.local:5556/dex
+    issuer: http://homelab:18880/dex
     outputClaimToHeaders:
     - claim: email
       header: kubeflow-userid
@@ -70,6 +70,20 @@ spec:
       header: kubeflow-groups
     audiences:
     - kubeflow-oidc-authservice
+    jwksUri: http://dex.auth.svc.cluster.local:5556/dex/keys
+  - forwardOriginalToken: true
+    fromHeaders:
+    - name: Authorization
+      prefix: 'Bearer '
+    issuer: http://homelab:8880/dex
+    outputClaimToHeaders:
+    - claim: email
+      header: kubeflow-userid
+    - claim: groups
+      header: kubeflow-groups
+    audiences:
+    - kubeflow-oidc-authservice
+    jwksUri: http://dex.auth.svc.cluster.local:5556/dex/keys
   selector:
     matchLabels:
       app: istio-ingressgateway

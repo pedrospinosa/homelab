@@ -6,8 +6,8 @@
 #
 #   verify.sh           read-only: Dex rolled out under the restricted Pod
 #                       Security standard; its discovery document, through
-#                       the gateway, names the issuer oauth2-proxy and Istio
-#                       trust; the upstream default login does not exist
+#                       the gateway, names this cluster's issuer,
+#                       PLATFORM_URL/dex; the upstream default login does not exist
 #                       (P4-3: no password database, so neither the password
 #                       form nor user@example.com); a login started at
 #                       oauth2-proxy ends at GitHub's authorization page, for
@@ -28,7 +28,7 @@ hl_load_profile
 hl_require jq curl python3
 smoke=0
 case "${1:-}" in --smoke*) smoke=1 ;; "") ;; *) die "Unknown argument: $1" ;; esac
-ISSUER="http://dex.auth.svc.cluster.local:5556/dex"
+ISSUER="$PLATFORM_URL/dex"   # this cluster's (render.sh)
 GW="http://127.0.0.1:${GATEWAY_HTTP_PORT}"
 oauth="$HL_GITHUB_OAUTH_DIR/github-oauth-$CLUSTER_NAME.env"
 

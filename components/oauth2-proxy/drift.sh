@@ -40,4 +40,12 @@ fi
 if [[ "$(base64 -d <<<"$u" | sha256sum)" != "$(printf '%s\n' "$users" | sha256sum)" ]]; then
   printf '      Secret oauth2-proxy/oauth2-proxy-users: not the list at %s (run up)\n' "$HL_USERS"; rc=1
 fi
+# Dex's issuer on this cluster.
+if ! iss="$(kc -n oauth2-proxy get configmap oauth2-proxy-platform -o jsonpath='{.data.OIDC_ISSUER_URL}' 2>"$ef")"; then
+  if grep -q NotFound "$ef"; then printf '      ConfigMap oauth2-proxy/oauth2-proxy-platform: missing (install.sh creates it)\n'; exit 1; fi
+  err "oauth2-proxy drift: cannot read ConfigMap oauth2-proxy/oauth2-proxy-platform"; exit 2
+fi
+if [[ "$iss" != "$PLATFORM_URL/dex" ]]; then
+  printf '      ConfigMap oauth2-proxy/oauth2-proxy-platform: issuer %s, want %s/dex (run up)\n' "$iss" "$PLATFORM_URL"; rc=1
+fi
 exit "$rc"

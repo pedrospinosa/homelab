@@ -1,4 +1,4 @@
-# secrets.py OAUTH-FILE REDIRECT-URI < oauth2-proxy's Secret (JSON)
+# secrets.py OAUTH-FILE ISSUER < oauth2-proxy's Secret (JSON)
 #
 # Prints, as a JSON List, the two Secrets install.sh keeps in namespace auth.
 # Reads every value from stdin or the file, never from the command line, and
@@ -6,7 +6,7 @@
 # drift.sh, so both build exactly the same thing.
 import base64, json, re, sys
 
-oauth_file, redirect = sys.argv[1], sys.argv[2]
+oauth_file, issuer = sys.argv[1], sys.argv[2]
 src = json.load(sys.stdin)
 data = {k: base64.b64decode(v).decode() for k, v in src.get("data", {}).items()}
 for k in ("client-id", "client-secret"):
@@ -33,5 +33,5 @@ def secret(name, values):
 
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": [
     secret("dex-oidc-client", {"OIDC_CLIENT_ID": data["client-id"], "OIDC_CLIENT_SECRET": data["client-secret"]}),
-    secret("dex-github", dict(oauth, DEX_GITHUB_REDIRECT_URI=redirect)),
+    secret("dex-env", dict(oauth, DEX_ISSUER=issuer)),
 ]}))
