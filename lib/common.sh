@@ -531,9 +531,24 @@ hl_app_install() {
     info "$c: Application at $rev; $GITOPS_SYNC_HINT (now: ${st:-not compared yet})"
     return 0
   fi
+  local orphans
   for (( i = 0; i < 180; i++ )); do
     st="$(hl_app_status "$c")"
     [[ "$st" == "Synced Healthy $commit" ]] && { ok "$c: synced by Argo CD at ${commit:0:12}, healthy"; return 0; }
+    # Pruning is off (P4-13): what git no longer has stays, and keeps the
+    # Application OutOfSync. Once that is all that is left at this commit,
+    # waiting cannot help; say what to remove, on purpose.
+    if [[ "$st" == "OutOfSync "*" $commit" ]]; then
+      orphans="$(kc -n argocd get application "$c" -o json | jq -r '
+        [.status.resources[]? | select(.status == "OutOfSync")] as $o
+        | if ($o | length) > 0 and ($o | all(.requiresPruning == true))
+          then $o[] | "\(.kind)/\(.namespace // "")/\(.name)" else empty end')"
+      if [[ -n "$orphans" ]]; then
+        err "$c: synced at ${commit:0:12}, but these are no longer in git and pruning is off; delete them on purpose:"
+        printf '      %s\n' $orphans >&2
+        return 1
+      fi
+    fi
     sleep 5
   done
   err "$c: Argo CD did not sync ${commit:0:12} healthy in 15 min (now: ${st:-no status})"
