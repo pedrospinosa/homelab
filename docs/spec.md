@@ -187,7 +187,7 @@ Each `components/<name>/` has:
 |---|---|---|
 | `render.sh` | Regenerate `manifests/` from the pinned upstream. Write a "Rendered by ... @ version. Do not edit." header on each file. Give byte-identical output when run twice. | Touch a cluster. |
 | `manifests/` | Hold the exact YAML that is applied, numbered in apply order. Include our own patches, already merged in. | Be edited by hand. Contain a Secret we generate. |
-| `install.sh` | Apply `manifests/` with server-side apply, wait for each rollout, exit non-zero on failure. Be safe to run again. Create any Secret it needs if absent, and keep it if present. | Fetch manifests from the network. Prompt. |
+| `install.sh` | Apply `manifests/` with server-side apply, wait for each rollout, exit non-zero on failure. Be safe to run again. Create any Secret it needs if absent, and keep it if present; one copied from a source outside the repository (a file, another component's Secret) may instead follow that source on every run. | Fetch manifests from the network. Prompt. |
 | `verify.sh` | Print one `ok` or `FAIL` line per assertion and exit 1 if any failed. Be read-only unless given `--smoke`. | Leave anything behind. Smoke resources are labelled `homelab.dagship.io/smoke=true` and removed on exit. |
 | `uninstall.sh` | Remove what `install.sh` added. Ask first unless `--yes`. | Run against the live profile without `--yes-destroy-live`. |
 | `README.md` | Say what it is, which version, why that version, and what has gone wrong before. | |

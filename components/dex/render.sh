@@ -37,6 +37,11 @@
 #   - no Secret in git (D5): upstream generates dex-oidc-client with the
 #     published client secret. It is dropped; install.sh copies oauth2-proxy's
 #     client ID and secret into it, so the two always agree;
+#   - only the authorization code flow (responseTypes [code], grantTypes
+#     [authorization_code]), where upstream leaves Dex's defaults (implicit
+#     tokens, device flow, token exchange, refresh): a Dex token is then only
+#     ever minted for oauth2-proxy, which alone has the client secret and
+#     checks the list of who may log in;
 #   - the log level is info, not debug: Dex's debug log is no place for a
 #     login's details;
 #   - the configuration's hash is a pod-template annotation, so a changed
@@ -86,6 +91,8 @@ assert up["enablePasswordDB"] is True and [p["email"] for p in up["staticPasswor
 assert up["storage"] == {"type": "kubernetes", "config": {"inCluster": True}}, up["storage"]
 assert up["logger"]["level"] == "debug", up["logger"]
 assert "connectors" not in up, "upstream ships connectors now; review the patch"
+assert up["oauth2"] == {"skipApprovalScreen": True}, f"upstream's oauth2 settings changed: {up['oauth2']}"
+assert up["web"] == {"http": "0.0.0.0:5556"}, f"upstream's web settings changed: {up['web']}"
 (client,) = up["staticClients"]
 assert client == {"idEnv": "OIDC_CLIENT_ID", "redirectURIs": ["/oauth2/callback"],
                   "name": "Dex Login Application", "secretEnv": "OIDC_CLIENT_SECRET"}, client
@@ -95,7 +102,10 @@ config = {
     "storage": up["storage"],
     "web": up["web"],
     "logger": dict(up["logger"], level="info"),
-    "oauth2": up["oauth2"],
+    # Only the code flow, which needs oauth2-proxy's client secret: no implicit
+    # tokens, device flow, password or token-exchange grant, so oauth2-proxy,
+    # which checks the list, is the only way to a Dex token.
+    "oauth2": dict(up["oauth2"], responseTypes=["code"], grantTypes=["authorization_code"]),
     "enablePasswordDB": False,
     "staticClients": [client],
     # Dex expands $VARS in a connector's config from its environment.

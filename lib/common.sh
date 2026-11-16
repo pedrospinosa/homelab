@@ -679,23 +679,25 @@ hl_app_install() {
 }
 
 # hl_users: the emails on the list of who may log in (HL_USERS, P4-3), one
-# per line, lowercased, in the file's order; blank lines and # comments
+# per line, as written (a Profile names its owner exactly as Dex reports the
+# email, so case is kept), in the file's order; blank lines and # comments
 # skipped. Fails, naming the line, on anything that is not one email, on a
-# duplicate, or on an empty list; never prints the list on error.
+# duplicate (in any case), or on an empty list; never prints the list on
+# error.
 hl_users() {
   [[ -r "$HL_USERS" ]] || { err "no list of who may log in at $HL_USERS (P4-3; see profiles/users.example)"; return 1; }
   python3 -I - "$HL_USERS" <<'PY'
 import re, sys
 seen, out = set(), []
 for n, line in enumerate(open(sys.argv[1]), 1):
-    e = line.split("#", 1)[0].strip().lower()
+    e = line.split("#", 1)[0].strip()
     if not e:
         continue
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
         sys.exit(f"{sys.argv[1]}:{n}: not one email address")
-    if e in seen:
+    if e.lower() in seen:
         sys.exit(f"{sys.argv[1]}:{n}: listed twice")
-    seen.add(e); out.append(e)
+    seen.add(e.lower()); out.append(e)
 if not out:
     sys.exit(f"{sys.argv[1]}: nobody is listed")
 print("\n".join(out))

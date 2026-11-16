@@ -52,13 +52,14 @@ discovery() {
 }
 code() { curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
 # P4-3: Dex has no password database, so its password connector, where
-# upstream's user@example.com logged in, does not exist.
+# upstream's user@example.com logged in, does not exist (with it, this
+# request is a 302 to the password form), and a login offers GitHub alone.
 no_password_login() {
   local q="client_id=kubeflow-oidc-authservice&redirect_uri=%2Foauth2%2Fcallback&response_type=code&scope=openid+email&state=hl-verify"
   local got
   got="$(code "$GW/dex/auth/local?$q")"; [[ "$got" == 404 || "$got" == 400 ]] || { echo "GET local: $got"; return 1; }
-  got="$(code --data-urlencode login=user@example.com --data-urlencode password=12341234 "$GW/dex/auth/local/login?$q")"
-  [[ "$got" == 404 || "$got" == 400 ]] || { echo "POST local login: $got"; return 1; }
+  got="$(curl -s --noproxy '*' -o /dev/null -w '%{redirect_url}' --max-time 10 "$GW/dex/auth?$q")"
+  [[ "$got" == "$GW/dex/auth/github?"* ]] || { echo "GET auth: $got"; return 1; }
 }
 # A login, followed hop by hop from oauth2-proxy's start to the first URL
 # outside the gateway, which must be GitHub's authorization page for this

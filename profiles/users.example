@@ -1,7 +1,9 @@
 # Who may log in to the platform profiles (spec P4-3, P4-4): one email per
-# line, the primary verified email of the person's GitHub account (what Dex
-# reports). Each also gets a Profile (P4-4). Copy to ~/.config/homelab/users
+# line, the one Dex reports for the person's GitHub account: their public
+# profile email if they set one, otherwise their primary verified email.
+# Write it as GitHub has it: logging in ignores case, but each also gets a
+# Profile (P4-4) named exactly so. Copy to ~/.config/homelab/users
 # (HL_USERS); the real list never enters git. Blank lines and # comments are
-# ignored; case does not matter.
+# ignored.
 alice@example.org
 bob@example.org

@@ -14,10 +14,13 @@ hl_require jq python3
 oauth="$HL_GITHUB_OAUTH_DIR/github-oauth-$CLUSTER_NAME.env"
 
 [[ -r "$oauth" ]] || { printf '      no GitHub OAuth app at %s to compare with\n' "$oauth"; exit 1; }
-src="$(kc -n oauth2-proxy get secret oauth2-proxy -o json)" || { err "dex drift: cannot read oauth2-proxy's Secret"; exit 2; }
+ef="$(mktemp)"; trap 'rm -f "$ef"' EXIT
+if ! src="$(kc -n oauth2-proxy get secret oauth2-proxy -o json 2>"$ef")"; then
+  if grep -q NotFound "$ef"; then printf "      Secret oauth2-proxy/oauth2-proxy: missing, so Dex's client cannot match it (install oauth2-proxy)\n"; exit 1; fi
+  err "dex drift: cannot read oauth2-proxy's Secret"; exit 2
+fi
 desired="$(printf '%s' "$src" | python3 -I "$HL_ROOT/components/dex/secrets.py" "$oauth" "$PLATFORM_URL/dex")" \
   || { printf '      cannot build the Secrets install.sh would make\n'; exit 1; }
-ef="$(mktemp)"; trap 'rm -f "$ef"' EXIT
 rc=0
 for s in dex-oidc-client dex-env; do
   if ! have="$(kc -n auth get secret "$s" -o json 2>"$ef")"; then

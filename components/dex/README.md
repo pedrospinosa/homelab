@@ -15,7 +15,8 @@ emails on an untracked list get in. It goes right after `oauth2-proxy` in
 2. Dex has one connector, GitHub, so it goes straight to GitHub's
    authorization page for this cluster's OAuth app.
 3. GitHub sends the browser back to `PLATFORM_URL/dex/callback`. Dex reads
-   the person's GitHub login and primary verified email.
+   the person's GitHub login and email: their public profile email if they
+   set one, otherwise their primary verified email (Dex's GitHub connector).
 4. Dex sends the browser to `/oauth2/callback`. oauth2-proxy redeems the code
    with Dex inside the cluster, and **admits the email only if it is on the
    list** (`HL_USERS`, see components/oauth2-proxy). Then it sets its cookie.
@@ -24,8 +25,19 @@ emails on an untracked list get in. It goes right after `oauth2-proxy` in
 
 Dex cannot keep people out by itself: its GitHub connector can only restrict
 logins to organizations and teams. The list is enforced by oauth2-proxy,
-which is the only client that can redeem a Dex login (it alone has the client
-secret).
+which is the only way to a Dex token: Dex runs only the authorization code
+flow, and redeeming a code takes the client secret, which only oauth2-proxy
+has. oauth2-proxy checks the list at login and on every later request with
+its cookie, so taking someone off the list (and running `up`) ends their
+browser session at once.
+
+**The limit:** a request carrying a Dex token as `Authorization: Bearer`
+skips oauth2-proxy, and the gateway checks only the token's signature,
+issuer, audience and expiry. So a person taken off the list who had copied
+their token out of the browser keeps API access until it expires (Dex's ID
+tokens last 24 hours). Kubeflow's own authorization (Profiles, P4-4) is the
+second line: without a Profile or a contributor binding, a person reaches
+nothing.
 
 ## Dex's issuer is the browser's URL
 
@@ -82,7 +94,7 @@ GITHUB_CLIENT_SECRET=<the secret GitHub just showed>
 
 (`github-oauth-homelab-kf.env` for `platform`.) Also the list of who may
 log in: copy `profiles/users.example` to `~/.config/homelab/users`, mode 600,
-one email per line (each person's primary verified GitHub email). Then
+one email per line (see the file for which email). Then
 `./hl -p platform-test up`.
 
 `HL_GITHUB_OAUTH_DIR` and `HL_USERS` override both locations, for a test.
@@ -139,7 +151,8 @@ make now, by checksum.
   - Dex's discovery document, through the gateway, names this cluster's
     issuer.
   - **The upstream default login fails** (P4-3): the password connector does
-    not exist, so `user@example.com` cannot even be tried.
+    not exist, so `user@example.com` cannot even be tried, and a login
+    offers GitHub alone.
   - A login started at oauth2-proxy ends at GitHub's authorization page for
     this cluster's app and callback URL.
   - oauth2-proxy admits only the listed emails.
@@ -159,5 +172,10 @@ make now, by checksum.
   in-cluster issuer and set the callback URL by itself. Dex refused: "expected
   callback URL http://dex.auth.svc.cluster.local:5556/dex/callback did not
   match the URL in the config". Hence the issuer is `PLATFORM_URL/dex`, above.
+- **The review's findings (before merge).** Dex's grant and response types
+  were upstream's defaults; nothing checked that the gateway's Dex issuers
+  matched the profiles; the list was lowercased, which a Profile named by the
+  token's email would not match; the email Dex reports was misdescribed. All
+  fixed as described above. Recorded, not changed: the bearer-token limit.
 - **Dex does not expand `$VARS` in its issuer** (tested with the image: it
   served `$DEX_ISSUER` literally), only in connectors. Hence the template.

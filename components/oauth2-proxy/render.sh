@@ -86,7 +86,7 @@ kustomize build "$dist/$overlay" > "$tmp/all.yaml"
 # Each platform profile's Dex issuer, PLATFORM_URL/dex: Dex's issuer must be
 # the URL browsers reach it at (GitHub sends them back to it), so each
 # cluster's tokens name its own. Read, not sourced, from the profiles.
-grep -h '^PLATFORM_URL=' "$HL_ROOT"/profiles/*.env | sed -E 's/^PLATFORM_URL="([^"]+)"$/\1\/dex/' | sort -u > "$tmp/issuers"
+grep -h '^PLATFORM_URL=' "$HL_ROOT"/profiles/*.env | sed -E 's/^PLATFORM_URL="([^"]+)"$/\1\/dex/' | LC_ALL=C sort -u > "$tmp/issuers"
 [[ -s "$tmp/issuers" ]] || die "no profile sets PLATFORM_URL"
 
 python3 -I - "$tmp" "$CLUSTER_JWKS_PROXY_IMAGE" <<'PY'

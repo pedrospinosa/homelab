@@ -38,7 +38,7 @@ subjects:
 ---
 apiVersion: v1
 data:
-  config.yaml.tpl: "issuer: '{{ getenv \"DEX_ISSUER\" }}'\nstorage:\n  type: kubernetes\n  config:\n    inCluster: true\nweb:\n  http: 0.0.0.0:5556\nlogger:\n  level: info\n  format: text\noauth2:\n  skipApprovalScreen: true\nenablePasswordDB: false\nstaticClients:\n- idEnv: OIDC_CLIENT_ID\n  redirectURIs:\n  - /oauth2/callback\n  name: Dex Login Application\n  secretEnv: OIDC_CLIENT_SECRET\nconnectors:\n- type: github\n  id: github\n  name: GitHub\n  config:\n    clientID: $GITHUB_CLIENT_ID\n    clientSecret: $GITHUB_CLIENT_SECRET\n    redirectURI: '{{ getenv \"DEX_ISSUER\" }}/callback'\n"
+  config.yaml.tpl: "issuer: '{{ getenv \"DEX_ISSUER\" }}'\nstorage:\n  type: kubernetes\n  config:\n    inCluster: true\nweb:\n  http: 0.0.0.0:5556\nlogger:\n  level: info\n  format: text\noauth2:\n  skipApprovalScreen: true\n  responseTypes:\n  - code\n  grantTypes:\n  - authorization_code\nenablePasswordDB: false\nstaticClients:\n- idEnv: OIDC_CLIENT_ID\n  redirectURIs:\n  - /oauth2/callback\n  name: Dex Login Application\n  secretEnv: OIDC_CLIENT_SECRET\nconnectors:\n- type: github\n  id: github\n  name: GitHub\n  config:\n    clientID: $GITHUB_CLIENT_ID\n    clientSecret: $GITHUB_CLIENT_SECRET\n    redirectURI: '{{ getenv \"DEX_ISSUER\" }}/callback'\n"
 kind: ConfigMap
 metadata:
   name: dex
@@ -76,7 +76,7 @@ spec:
       labels:
         app: dex
       annotations:
-        homelab.dagship.io/config-sha256: 8a2e90b1b3ff47a6fa55da673caf9e8c432ed43894fd4b7895238d6157a69e7b
+        homelab.dagship.io/config-sha256: 8783dca460e0b3ab37cd77468b2e8bcc1a0616fbfd055bf85016f5019a82bd79
     spec:
       containers:
       - env:
