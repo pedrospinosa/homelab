@@ -233,7 +233,11 @@ YAML
   identity() {
     real_token || return 1
     { cat "$real"; printf 'kubeflow-userid: admin@example.com\nkubeflow-groups: admins\n'; } > "$spoofed"
-    local got; got="$(body "/$pod/" "$spoofed")"
+    local got i
+    for (( i = 0; i < 30; i++ )); do  # until the gateway has the backend's endpoint (503 before)
+      got="$(body "/$pod/" "$spoofed")"
+      [[ "$got" != "no healthy upstream" ]] && break; sleep 2
+    done
     [[ "$got" == "kubeflow-userid: system:serviceaccount:default:default" ]] || { echo "$got"; return 1; }
   }
   hl_check "smoke: refused: identity headers a client sends with its token never reach the backend" identity
