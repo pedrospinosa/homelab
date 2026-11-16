@@ -16,9 +16,8 @@ hl_restore_replicas "$m/03-operator.yaml"
 
 hl_apply -f "$m/01-namespace.yaml" >/dev/null
 hl_apply -f "$m/02-crds.yaml" >/dev/null
-kc wait --for=condition=established --timeout=120s \
-  crd/sparkapplications.sparkoperator.k8s.io crd/scheduledsparkapplications.sparkoperator.k8s.io \
-  crd/sparkconnects.sparkoperator.k8s.io >/dev/null
+hl_crds_established crd/sparkapplications.sparkoperator.k8s.io crd/scheduledsparkapplications.sparkoperator.k8s.io \
+  crd/sparkconnects.sparkoperator.k8s.io || die "spark-operator: its CRDs were not established in 2 min"
 
 hl_apply -f "$m/03-operator.yaml" >/dev/null
 kc -n spark-operator rollout status deploy/spark-operator-controller --timeout=300s >/dev/null

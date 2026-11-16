@@ -12,9 +12,9 @@
 #                       credentials that are not a bearer token, or a path
 #                       that climbs out of an exempt prefix (/oauth2/..),
 #                       are refused (401 or 403), a forged service account
-#                       token or one for another audience gets 401, a real
-#                       one gets through; /oauth2/ reaches oauth2-proxy, and
-#                       nothing else answers under /dex/ or /oauth2/; refusals of
+#                       token gets 401 and one for another audience 403, a
+#                       real one gets through; /oauth2/ reaches oauth2-proxy,
+#                       and nothing else answers under /dex/ or /oauth2/; refusals of
 #                       what its service accounts hold (C7); on a GitOps
 #                       profile, that Argo CD has synced this commit and
 #                       finds it healthy. The token is the `default` service
@@ -105,10 +105,12 @@ real_token() {  # real_token [AUDIENCE]
   printf 'Authorization: Bearer %s\n' "$t" > "$real"
 }
 # The exempt prefixes reach nothing but their owners: an unknown path under
-# each, without credentials, is a 404 from Dex or oauth2-proxy, or from no
-# route at all. A catch-all route (the dashboard's `/`) taking /dex/ while
+# /dex/ is a 404 (Dex's, or no route), and one under /oauth2/ oauth2-proxy's
+# sign-in page. A catch-all route (the dashboard's `/`) taking /dex/ while
 # Dex is absent would answer it, unauthenticated.
-exempt_owned() { is 404 "/dex$NOWHERE" && is 404 "/oauth2$NOWHERE"; }
+exempt_owned() {
+  is 404 "/dex$NOWHERE" && is 403 "/oauth2$NOWHERE" && body "/oauth2$NOWHERE" | grep -q 'Sign in with Dex'
+}
 
 hl_check "oauth2-proxy rolled out, two replicas" rolled_out oauth2-proxy deploy oauth2-proxy
 hl_check "cluster-jwks-proxy rolled out" rolled_out istio-system deploy cluster-jwks-proxy
@@ -121,11 +123,14 @@ hl_check "refused: credentials that are not a bearer token (403)" is 403 "$NOWHE
 climbs() { refused "/oauth2/..$NOWHERE" && refused "/dex/..$NOWHERE"; }
 hl_check "refused: a path that climbs out of /oauth2/ or /dex/" climbs
 hl_check "refused: a forged service account token (401)" is 401 "$NOWHERE" "$forged"
-elsewhere() { real_token hl-verify-elsewhere && is 401 "$NOWHERE" "$real"; }
-hl_check "refused: a service account token minted for another audience (401)" elsewhere
+elsewhere() {
+  real_token hl-verify-elsewhere && is 403 "$NOWHERE" "$real" \
+    && [[ "$(body "$NOWHERE" "$real")" == "Audiences in Jwt are not allowed" ]]
+}
+hl_check "refused: a service account token minted for another audience (403, audiences not allowed)" elsewhere
 passes() { real_token && ! refused "$NOWHERE" "$real"; }
 hl_check "a service account token gets through" passes
-hl_check "/dex/ and /oauth2/ serve nothing but Dex and oauth2-proxy (unknown paths: 404)" exempt_owned
+hl_check "/dex/ and /oauth2/ serve nothing but Dex and oauth2-proxy (unknown paths: 404, the sign-in page)" exempt_owned
 hl_check "/oauth2/ reaches oauth2-proxy without credentials" is 200 /oauth2/sign_in
 # C7: what each service account holds, and what it does not.
 PROXY="system:serviceaccount:oauth2-proxy:oauth2-proxy"

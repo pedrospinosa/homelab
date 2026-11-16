@@ -19,7 +19,7 @@ if hl_gitops; then
 fi
 hl_restore_replicas "$m/03-istio.yaml"
 hl_apply -f "$m/01-crds.yaml" >/dev/null
-kc wait --for=condition=established --timeout=120s -f "$m/01-crds.yaml" >/dev/null
+hl_crds_established -f "$m/01-crds.yaml" || die "istio: its CRDs were not established in 2 min"
 hl_apply -f "$m/02-istio-system.yaml" >/dev/null
 hl_apply -f "$m/03-istio.yaml" >/dev/null
 for d in istiod istio-ingressgateway; do

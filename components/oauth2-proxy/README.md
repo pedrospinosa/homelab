@@ -31,8 +31,8 @@ At the gateway, in Istio's order (CUSTOM, then DENY, then ALLOW):
    `m2m-token-issuer` (the cluster's service account issuer,
    `https://kubernetes.default.svc`, whose keys `cluster-jwks-proxy` serves
    to Istio over plain HTTP: kind's own endpoint is self-signed). A token
-   neither can verify is refused with 401, and so is one minted for another
-   audience: Dex's must name oauth2-proxy's client, a service account's the
+   neither can verify is refused with 401, and one minted for another
+   audience with 403 (`Audiences in Jwt are not allowed`): Dex's must name oauth2-proxy's client, a service account's the
    API server (`kubectl create token`'s default) or `pipelines.kubeflow.org`.
    Istio checks signature, expiry and audience, not revocation: a service
    account token stays good at the gateway until it expires, even if its
@@ -56,7 +56,8 @@ That is only safe while nothing else answers under them, and the
 dashboard's VirtualService routes all of `/`: with Dex absent, `/dex/...`
 would reach the dashboard unauthenticated. So Dex comes before the dashboard
 in `ORDER`, Dex's uninstall must refuse while anything routes `/`, and
-`verify` asserts an unknown path under each prefix is a 404.
+`verify` asserts an unknown path under `/dex/` is a 404 and one under
+`/oauth2/` oauth2-proxy's sign-in page.
 
 **Step 1 only happens on a routed path.** Envoy skips its external
 authorization check when no route matches the request, so a path nothing
@@ -150,10 +151,10 @@ Everyone signed in is signed out (their cookies no longer decrypt).
 - `verify.sh` asks the gateway on the host's `GATEWAY_HTTP_PORT`, as a
   peer would, on a path nothing serves: no credentials, or a Basic header,
   are refused; a forged service account token (the cluster's issuer, a key
-  it never signed with) or one for another audience gets 401; a real one
+  it never signed with) gets 401, one for another audience 403; a real one
   (`default/default`'s, ten minutes, kept in a file) gets through.
-  `/oauth2/` reaches oauth2-proxy, and an unknown path under `/dex/` or
-  `/oauth2/` is a 404. Plus
+  `/oauth2/` reaches oauth2-proxy, and nothing but Dex and oauth2-proxy
+  answers under `/dex/` and `/oauth2/`. Plus
   the rollouts, the mesh's authorizer, both policies, and what the two
   service accounts may not do (C7). `--smoke` adds a throwaway route to a
   backend that echoes its identity headers: without credentials it gets
@@ -167,6 +168,11 @@ Everyone signed in is signed out (their cookies no longer decrypt).
 
 ## What has gone wrong before
 
+- **A first `up` from nothing failed in Argo CD's install.** `kubectl wait
+  --for=condition=established` on CRDs created a moment earlier failed at
+  once (`accessor error: <nil>`, kubectl 1.36) instead of waiting; Argo CD
+  was left half-installed and every sync after it timed out. Every
+  component now waits with `hl_crds_established`, which polls.
 - **The review's findings (before merge).** Tokens of any audience were
   accepted; the jwks proxy's path filter was looser than it read; the
   gateway's policies could arrive before oauth2-proxy on a GitOps sync;

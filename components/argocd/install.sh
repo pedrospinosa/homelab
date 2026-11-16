@@ -21,8 +21,8 @@ m="$HL_ROOT/components/argocd/manifests"
 hl_restore_replicas "$m/03-argocd.yaml"
 hl_apply -f "$m/01-namespace.yaml" >/dev/null
 hl_apply -f "$m/02-crds.yaml" >/dev/null
-kc wait --for=condition=established --timeout=120s \
-  crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io >/dev/null
+hl_crds_established crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io \
+  || die "argocd: its CRDs were not established in 2 min"
 hl_apply -f "$m/03-argocd.yaml" >/dev/null
 
 if kc -n argocd get secret repo-homelab >/dev/null 2>&1; then

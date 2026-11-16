@@ -213,6 +213,25 @@ hl_apply() {
   kc apply --server-side --field-manager="$HL_FIELD_MANAGER" "${force[@]}" "$@"
 }
 
+# hl_crds_established KUBECTL-GET-ARGS...: wait up to two minutes until every
+# CRD named (crd/NAME..., or -f FILE) is Established. In place of
+# `kubectl wait --for=condition=established`, which kubectl 1.36 can fail at
+# once on a CRD created a moment ago ("accessor error: <nil>"), before its
+# status has any conditions: seen in T2, it stopped Argo CD's install.
+hl_crds_established() {
+  local names n i left
+  names="$(kc get "$@" -o name)" || return 1
+  for (( i = 0; i < 60; i++ )); do
+    left=0
+    while read -r n; do
+      [[ "$(kc get "$n" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}' 2>/dev/null || true)" == True ]] || left=1
+    done <<<"$names"
+    (( left )) || return 0
+    sleep 2
+  done
+  return 1
+}
+
 # Put every Deployment and StatefulSet in the given manifests back to the
 # replicas its manifest declares, or to 1 (Kubernetes' default) when it
 # declares none.
