@@ -142,9 +142,11 @@ ALLOWED = ["/api/workgroup/exists", "/api/workgroup/env-info", "/api/workgroup/g
            "/api/activities/", "/api/dashboard-links", "/api/dashboard-settings"]
 vs = one("VirtualService", "dashboard")
 (route,) = vs["spec"]["http"]
-assert route["match"] == [{"uri": {"prefix": "/"}}], vs["spec"]["http"]
+assert route["match"] == [{"uri": {"prefix": "/"}}] and route["rewrite"] == {"uri": "/"}, vs["spec"]["http"]
 vs["spec"]["http"] = [
-    dict(json.loads(json.dumps(route)), name="api", match=[{"uri": {"prefix": p}, "ignoreUriCase": True} for p in ALLOWED]),
+    # Without upstream's rewrite to `/`, which replaces the matched prefix.
+    {"name": "api", "match": [{"uri": {"prefix": p}, "ignoreUriCase": True} for p in ALLOWED],
+     "route": json.loads(json.dumps(route["route"]))},
     {"name": "api-refused",
      "match": [{"uri": {"exact": "/api"}, "ignoreUriCase": True}, {"uri": {"prefix": "/api/"}, "ignoreUriCase": True}],
      "directResponse": {"status": 403, "body": {"string": "refused by the platform (components/dashboard)"}}},

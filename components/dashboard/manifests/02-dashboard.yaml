@@ -853,7 +853,8 @@ spec:
   hosts:
   - '*'
   http:
-  - match:
+  - name: api
+    match:
     - uri:
         prefix: /api/workgroup/exists
       ignoreUriCase: true
@@ -878,14 +879,11 @@ spec:
     - uri:
         prefix: /api/dashboard-settings
       ignoreUriCase: true
-    rewrite:
-      uri: /
     route:
     - destination:
         host: dashboard.kubeflow.svc.cluster.local
         port:
           number: 80
-    name: api
   - name: api-refused
     match:
     - uri:
