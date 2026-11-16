@@ -531,7 +531,7 @@ hl_app_install() {
     info "$c: Application at $rev; $GITOPS_SYNC_HINT (now: ${st:-not compared yet})"
     return 0
   fi
-  local orphans
+  local orphans o
   for (( i = 0; i < 180; i++ )); do
     st="$(hl_app_status "$c")"
     [[ "$st" == "Synced Healthy $commit" ]] && { ok "$c: synced by Argo CD at ${commit:0:12}, healthy"; return 0; }
@@ -545,7 +545,7 @@ hl_app_install() {
           then $o[] | "\(.kind)/\(.namespace // "")/\(.name)" else empty end')"
       if [[ -n "$orphans" ]]; then
         err "$c: synced at ${commit:0:12}, but these are no longer in git and pruning is off; delete them on purpose:"
-        printf '      %s\n' $orphans >&2
+        while IFS= read -r o; do printf '      %s\n' "$o" >&2; done <<<"$orphans"
         return 1
       fi
     fi
