@@ -223,7 +223,10 @@ YAML
         sleep 4
       done
       [[ "$s" == COMPLETED ]] || { echo "state '$s' after 20 min"; kc -n "$A" get pods -o wide 2>&1 | tail -4; return 1; }
-      kc -n "$A" logs hl-smoke-spark-pi-driver | grep -q '^Pi is roughly 3\.1'
+      # Read whole, then searched: grep -q stopping early would kill the
+      # read with SIGPIPE and fail the pipeline (pipefail).
+      kc -n "$A" logs hl-smoke-spark-pi-driver > "$tmp/pi.log" || { echo "cannot read the driver's log"; return 1; }
+      grep -q '^Pi is roughly 3\.1' "$tmp/pi.log" || { echo "the driver's log has no 'Pi is roughly 3.1'"; tail -5 "$tmp/pi.log"; return 1; }
     }
     hl_check "smoke: A's default-editor runs spark-pi in A to COMPLETED, driver and executor as A's default-editor" pi
     if (( HL_LAST_OK )); then
@@ -247,7 +250,9 @@ YAML
       grep -qF "ValidatingAdmissionPolicy 'homelab-sparkapplication-guard'" <<<"$out" || { echo "refused, but not by the guard: $(tail -1 <<<"$out" | cut -c1-300)"; return 1; }
       [[ -z "$(kc -n "$A" get "$SA/hl-smoke-spark-away" --ignore-not-found -o name)" ]] || { echo "the SparkApplication exists"; return 1; }
       sleep 10
-      [[ -z "$(kc -n "$B" get pods -o name)" ]] || { echo "pods in B: $(kc -n "$B" get pods -o name | tr '\n' ' ')"; return 1; }
+      # Spark's pods only: B has its own (Kubeflow Pipelines' artifact UI).
+      [[ -z "$(kc -n "$B" get pods -l sparkoperator.k8s.io/launched-by-spark-operator -o name)" && -z "$(kc -n "$B" get pods -l spark-app-name -o name)" ]] \
+        || { echo "Spark pods in B: $(kc -n "$B" get pods -l spark-app-name -o name | tr '\n' ' ')"; return 1; }
     }
     hl_check "smoke: refused: A's default-editor creating a SparkApplication whose driver would start in B (spark.kubernetes.namespace); nothing was made in B" elsewhere
     changed() {
