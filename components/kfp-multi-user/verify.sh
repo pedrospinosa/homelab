@@ -271,6 +271,8 @@ YAML
           && put "$A" "private-artifacts/$A/hl-smoke" && get "$A" "private-artifacts/$A/hl-smoke" \
           && put "$A" "private/$A/hl-smoke-gone" && s3 "$A" delete-object --bucket "$BUCKET" --key "private/$A/hl-smoke-gone" >/dev/null \
           && ! get "$A" "private/$A/hl-smoke-gone" \
+          && put "$A" "private/$A/hl-smoke-gone" && s3 "$A" delete-object --bucket "$BUCKET" --key "private/$A/hl-smoke-gone" >/dev/null \
+          && ! get "$A" "private/$A/hl-smoke-gone" \
           && put "$B" "private/$B/hl-smoke" && put "$B" "private-artifacts/$B/hl-smoke" || return 1
         # Listed: the object just written, a moment later at most.
         local i
