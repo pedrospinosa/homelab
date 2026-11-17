@@ -21,6 +21,7 @@ def merge(into, more):
 def main(cases_file, namespace, outdir):
     doc = yaml.safe_load(open(cases_file))
     names = [c["name"] for c in doc["cases"]]
+    assert len(names) == doc["cases_count"], f"{len(names)} cases, the file says {doc['cases_count']}"
     assert len(names) == len(set(names)), "two cases share a name"
     n = 0
     for case in doc["cases"]:

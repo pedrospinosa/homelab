@@ -62,7 +62,7 @@ guard_in_place() {
 # the case names. A refusal by anything else (the operator's own webhook, a
 # schema) does not count.
 guard_cases() {
-  local n kind name refuse out rc bad=0 count=0
+  local n kind name refuse out rc bad=0 count=0 want
   mkdir "$tmp/cases"
   python3 -I "$here/guard_cases.py" "$here/guard-cases.yaml" default "$tmp/cases" > "$tmp/cases.index" || return 1
   while IFS=$'\t' read -r n kind name refuse; do
@@ -76,7 +76,9 @@ guard_cases() {
       bad=$(( bad + 1 )); printf 'refused, but not by the guard for this (%s): %s: %s\n' "$kind" "$name" "$(tail -1 <<<"$out" | cut -c1-300)"
     fi
   done < "$tmp/cases.index"
-  (( count >= 80 )) || { echo "only $count cases were read"; return 1; }
+  # Two manifests per case (both kinds), every case of the file.
+  want=$(( 2 * $(python3 -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["cases_count"])' "$here/guard-cases.yaml") ))
+  (( count == want )) || { echo "$count cases were sent, not $want"; return 1; }
   (( bad == 0 ))
 }
 # allowed SUBJECT NAMESPACE / refused SUBJECT NAMESPACE: what

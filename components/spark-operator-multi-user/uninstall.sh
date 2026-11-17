@@ -14,7 +14,7 @@ source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
 m="$HL_ROOT/components/spark-operator-multi-user/manifests"
 
-yes=0 live=0
+yes=0 live=0 rc=1
 for a in "$@"; do
   case "$a" in --yes) yes=1 ;; --yes-destroy-live) live=1 ;; *) die "Unknown argument: $a" ;; esac
 done
@@ -42,12 +42,27 @@ elif (( ! yes && ! live )); then
   [[ "$go" =~ ^[yY]([eE][sS])?$ ]] || die "Left in place."
 fi
 
+# On GitOps, Argo CD would put back what is deleted below (self-heal):
+# its automated sync goes off first.
+if hl_gitops && (( rc == 0 )); then
+  kc -n argocd patch application spark-operator-multi-user --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null \
+    || die "spark-operator-multi-user: could not turn off its Application's automated sync; nothing was removed"
+fi
 # The applications first, while the operator that owns their pods (and
-# removes their finalizer) still runs.
+# removes their finalizer) still runs. Deleting one waits for the object;
+# its driver and executors go after, so wait for those pods too.
 if kc get crd sparkapplications.sparkoperator.k8s.io >/dev/null 2>&1; then
   kc delete scheduledsparkapplications,sparkapplications,sparkconnects --all -A --wait=true --timeout=300s >/dev/null \
     || die "spark-operator-multi-user: could not delete the SparkApplications; nothing else was removed"
+  for (( i = 0; i < 100; i++ )); do
+    [[ -z "$(kc get pods -A -l sparkoperator.k8s.io/launched-by-spark-operator=true -o name 2>/dev/null)" ]] && break
+    sleep 3
+  done
+  (( i < 100 )) || die "spark-operator-multi-user: a SparkApplication's pods were still terminating after 5 min; nothing else was removed"
 fi
+# The operator stops before its guard can go: with no controller, nothing
+# submits; with no webhook, its own fail-closed webhooks refuse new ones.
+kc -n kubeflow scale deploy spark-operator-controller spark-operator-webhook --replicas=0 >/dev/null 2>&1 || true
 if hl_gitops; then
   hl_app_uninstall spark-operator-multi-user
 else

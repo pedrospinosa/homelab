@@ -23,7 +23,7 @@ spec:
     expression: request.operation == 'CREATE' || object.spec != oldObject.spec
   variables:
   - name: refused
-    expression: 'has(object.spec.sparkConf) ? object.spec.sparkConf.filter(k, !k.matches(r''^spark\.(sql|hadoop|executor|driver|dynamicAllocation|shuffle|memory|network|rpc|task|scheduler|speculation|kryo|kryoserializer|eventLog|ui|io|rdd|locality|broadcast|storage|python|pyspark|executorEnv|streaming|cleaner|files|reducer|stage|excludeOnFailure|decommission|databricks|delta|checkpoint|default|metrics)\.[A-Za-z0-9._-]+$|^spark\.(serializer|speculation|plugins|extraListeners)$|^spark\.kubernetes\.(executor\.deleteOnTermination|executor\.request\.cores|executor\.limit\.cores|driver\.request\.cores|driver\.limit\.cores|memoryOverheadFactor|local\.dirs\.tmpfs|allocation\.batch\.size|allocation\.batch\.delay|allocation\.executor\.timeout|driver\.reusePersistentVolumeClaim|driver\.ownPersistentVolumeClaim|driver\.waitToReusePersistentVolumeClaim)$'')) : []'
+    expression: 'has(object.spec.sparkConf) ? object.spec.sparkConf.filter(k, !k.matches(r''^spark\.(sql|hadoop|executor|driver|dynamicAllocation|shuffle|memory|network|rpc|task|scheduler|speculation|kryo|kryoserializer|eventLog|ui|io|rdd|locality|broadcast|storage|python|pyspark|executorEnv|streaming|cleaner|files|reducer|stage|excludeOnFailure|decommission|databricks|delta|checkpoint|default|metrics)\.[A-Za-z0-9._-]+$|^spark\.(serializer|speculation|plugins|extraListeners)$|^spark\.kubernetes\.(executor\.deleteOnTermination|executor\.request\.cores|executor\.limit\.cores|driver\.request\.cores|driver\.limit\.cores|memoryOverheadFactor|local\.dirs\.tmpfs|allocation\.batch\.size|allocation\.batch\.delay|allocation\.executor\.timeout|driver\.reusePersistentVolumeClaim|driver\.ownPersistentVolumeClaim|driver\.waitToReusePersistentVolumeClaim)$'') || k.matches(r''^spark\.driver\.(extraClassPath|defaultExtraClassPath|extraLibraryPath|extraJavaOptions|defaultJavaOptions)$'')) : []'
   validations:
   - expression: has(object.spec.mode) && object.spec.mode == 'cluster'
     message: 'mode must be cluster: client runs the driver inside the operator'
@@ -45,6 +45,9 @@ spec:
     reason: Forbidden
   - expression: (!has(object.spec.deps) || !has(object.spec.deps.packages) || size(object.spec.deps.packages) == 0) && (!has(object.spec.deps) || !has(object.spec.deps.excludePackages) || size(object.spec.deps.excludePackages) == 0) && (!has(object.spec.deps) || !has(object.spec.deps.repositories) || size(object.spec.deps.repositories) == 0)
     message: 'deps.packages, deps.excludePackages and deps.repositories are refused: spark-submit downloads the packages into the operator and puts them on its own classpath. Put the jars in the image, or name them in deps.jars'
+    reason: Forbidden
+  - expression: '!has(object.spec.mainClass) || (object.spec.mainClass.matches(r''^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$'') && !object.spec.mainClass.matches(r''^org\.apache\.spark\.(repl|deploy|launcher|sql\.hive\.thriftserver|sql\.connect|sql\.application)\.''))'
+    message: 'mainClass must be one Java class name, not one of Spark''s own shells or servers (org.apache.spark.repl, .deploy, .launcher, .sql.hive.thriftserver, .sql.connect, .sql.application): for those, spark-submit reads `arguments` as its own options, inside the operator'
     reason: Forbidden
   - expression: '!has(object.spec.proxyUser) || object.spec.proxyUser == '''''
     message: 'proxyUser is refused: it is who spark-submit acts as inside the operator'
@@ -101,7 +104,8 @@ spec:
     expression: request.operation == 'CREATE' || object.spec != oldObject.spec
   variables:
   - name: refused
-    expression: 'has(object.spec.template.sparkConf) ? object.spec.template.sparkConf.filter(k, !k.matches(r''^spark\.(sql|hadoop|executor|driver|dynamicAllocation|shuffle|memory|network|rpc|task|scheduler|speculation|kryo|kryoserializer|eventLog|ui|io|rdd|locality|broadcast|storage|python|pyspark|executorEnv|streaming|cleaner|files|reducer|stage|excludeOnFailure|decommission|databricks|delta|checkpoint|default|metrics)\.[A-Za-z0-9._-]+$|^spark\.(serializer|speculation|plugins|extraListeners)$|^spark\.kubernetes\.(executor\.deleteOnTermination|executor\.request\.cores|executor\.limit\.cores|driver\.request\.cores|driver\.limit\.cores|memoryOverheadFactor|local\.dirs\.tmpfs|allocation\.batch\.size|allocation\.batch\.delay|allocation\.executor\.timeout|driver\.reusePersistentVolumeClaim|driver\.ownPersistentVolumeClaim|driver\.waitToReusePersistentVolumeClaim)$'')) : []'
+    expression: 'has(object.spec.template.sparkConf) ? object.spec.template.sparkConf.filter(k, !k.matches(r''^spark\.(sql|hadoop|executor|driver|dynamicAllocation|shuffle|memory|network|rpc|task|scheduler|speculation|kryo|kryoserializer|eventLog|ui|io|rdd|locality|broadcast|storage|python|pyspark|executorEnv|streaming|cleaner|files|reducer|stage|excludeOnFailure|decommission|databricks|delta|checkpoint|default|metrics)\.[A-Za-z0-9._-]+$|^spark\.(serializer|speculation|plugins|extraListeners)$|^spark\.kubernetes\.(executor\.deleteOnTermination|executor\.request\.cores|executor\.limit\.cores|driver\.request\.cores|driver\.limit\.cores|memoryOverheadFactor|local\.dirs\.tmpfs|allocation\.batch\.size|allocation\.batch\.delay|allocation\.executor\.timeout|driver\.reusePersistentVolumeClaim|driver\.ownPersistentVolumeClaim|driver\.waitToReusePersistentVolumeClaim)$'') || k.matches(r''^spark\.driver\.(extraClassPath|defaultExtraClassPath|extraLibraryPath|extraJavaOptions|defaultJavaOptions)$''))
+      : []'
   validations:
   - expression: has(object.spec.template.mode) && object.spec.template.mode == 'cluster'
     message: 'mode must be cluster: client runs the driver inside the operator'
@@ -123,6 +127,9 @@ spec:
     reason: Forbidden
   - expression: (!has(object.spec.template.deps) || !has(object.spec.template.deps.packages) || size(object.spec.template.deps.packages) == 0) && (!has(object.spec.template.deps) || !has(object.spec.template.deps.excludePackages) || size(object.spec.template.deps.excludePackages) == 0) && (!has(object.spec.template.deps) || !has(object.spec.template.deps.repositories) || size(object.spec.template.deps.repositories) == 0)
     message: 'deps.packages, deps.excludePackages and deps.repositories are refused: spark-submit downloads the packages into the operator and puts them on its own classpath. Put the jars in the image, or name them in deps.jars'
+    reason: Forbidden
+  - expression: '!has(object.spec.template.mainClass) || (object.spec.template.mainClass.matches(r''^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$'') && !object.spec.template.mainClass.matches(r''^org\.apache\.spark\.(repl|deploy|launcher|sql\.hive\.thriftserver|sql\.connect|sql\.application)\.''))'
+    message: 'mainClass must be one Java class name, not one of Spark''s own shells or servers (org.apache.spark.repl, .deploy, .launcher, .sql.hive.thriftserver, .sql.connect, .sql.application): for those, spark-submit reads `arguments` as its own options, inside the operator'
     reason: Forbidden
   - expression: '!has(object.spec.template.proxyUser) || object.spec.template.proxyUser == '''''
     message: 'proxyUser is refused: it is who spark-submit acts as inside the operator'

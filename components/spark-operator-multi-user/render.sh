@@ -78,6 +78,29 @@ def one(kind, name):
     return found[0]
 
 # The version is the distribution's, and both Deployments are the operator.
+ARGS = {
+    "spark-operator-controller": [
+        "controller", "start", "--zap-log-level=info", "--zap-encoder=console", '--namespaces=""',
+        "--controller-threads=10", "--enable-ui-service=true", "--enable-metrics=true",
+        "--metrics-bind-address=:8080", "--metrics-endpoint=/metrics", "--metrics-prefix=",
+        "--metrics-labels=app_type", "--metrics-job-start-latency-buckets=30,60,90,120,150,180,210,240,270,300",
+        "--leader-election=true", "--leader-election-lock-name=spark-operator-controller-lock",
+        "--leader-election-lock-namespace=kubeflow", "--leader-election-lease-duration=15s",
+        "--leader-election-renew-deadline=10s", "--leader-election-retry-period=2s",
+        "--workqueue-ratelimiter-bucket-qps=50", "--workqueue-ratelimiter-bucket-size=500",
+        "--workqueue-ratelimiter-max-delay=6h", "--driver-pod-creation-grace-period=10s",
+        "--max-tracked-executor-per-app=1000", "--scheduled-spark-application-timestamp-precision=nanos",
+        "--feature-gates=PartialRestart=false,LoadSparkDefaults=false"],
+    "spark-operator-webhook": [
+        "webhook", "start", "--zap-log-level=info", "--zap-encoder=console", '--namespaces=""',
+        "--webhook-secret-name=spark-operator-webhook-certs", "--webhook-secret-namespace=kubeflow",
+        "--webhook-svc-name=spark-operator-webhook-svc", "--webhook-svc-namespace=kubeflow",
+        "--webhook-port=9443", "--mutating-webhook-name=spark-operator-webhook",
+        "--validating-webhook-name=spark-operator-webhook", "--enable-metrics=true",
+        "--metrics-bind-address=:8080", "--metrics-endpoint=/metrics", "--metrics-prefix=",
+        "--metrics-labels=app_type", "--leader-election=true", "--leader-election-lock-name=spark-operator-webhook-lock",
+        "--leader-election-lock-namespace=kubeflow"],
+}
 want = f"ghcr.io/kubeflow/spark-operator/controller:{version}"
 for name in ("spark-operator-controller", "spark-operator-webhook"):
     pod = one("Deployment", name)["spec"]["template"]
@@ -88,6 +111,9 @@ for name in ("spark-operator-controller", "spark-operator-webhook"):
     assert pod["metadata"]["labels"].get("sidecar.istio.io/inject") == "false", f"{name} is no longer labelled out of the mesh"
     # It watches every namespace: a Profile's namespace is made later.
     assert '--namespaces=""' in c["args"], f"{name} no longer watches every namespace"
+    # Every argument, read: a new flag (an ingress URL format, a batch
+    # scheduler) would make objects from fields the guard does not check.
+    assert c["args"] == ARGS[name], f"{name}'s arguments changed: {sorted(set(c['args']) ^ set(ARGS[name]))}"
 
 CLUSTER = {"CustomResourceDefinition", "ClusterRole", "ClusterRoleBinding",
            "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"}
@@ -113,8 +139,12 @@ assert not any("aggregationRule" in d for d in docs if d["kind"] == "ClusterRole
 edit = one("ClusterRole", "kubeflow-spark-edit")
 assert edit["metadata"]["labels"].get("rbac.authorization.kubeflow.org/aggregate-to-kubeflow-edit") == "true"
 assert one("ClusterRole", "kubeflow-spark-view")["metadata"]["labels"].get("rbac.authorization.kubeflow.org/aggregate-to-kubeflow-view") == "true"
+GRANTED = {"sparkapplications", "scheduledsparkapplications", "sparkapplications/status", "scheduledsparkapplications/status"}
 for role in ("kubeflow-spark-edit", "kubeflow-spark-view", "kubeflow-spark-admin"):
     for rule in one("ClusterRole", role).get("rules") or []:
+        assert rule.get("apiGroups") == ["sparkoperator.k8s.io"], f"{role} now grants another API group: {rule.get('apiGroups')}"
+        assert "*" not in rule["verbs"] and not rule.get("resourceNames") and not rule.get("nonResourceURLs"), f"{role} now has a wildcard or a name rule"
+        assert set(rule["resources"]) <= GRANTED, f"{role} now grants {sorted(set(rule['resources']) - GRANTED)}"
         for r in rule["resources"]:
             if r.endswith("/status"):
                 assert set(rule["verbs"]) <= {"get", "list", "watch"}, f"{role} now writes {r}"
@@ -150,6 +180,21 @@ for where, sp in (("SparkApplication", app), ("ScheduledSparkApplication's templ
         t = p[who]["properties"]
         assert t["template"].get("x-kubernetes-preserve-unknown-fields") is True, f"{where}: {who}.template is now typed"
         assert t["labels"]["additionalProperties"] == {"type": "string"}, f"{where}: {who}.labels changed"
+    # Their fields too: each becomes a fixed-prefix --conf of the driver's
+    # or executors' own; a new one is read before it is let through.
+    pod = {"affinity", "annotations", "configMaps", "coreLimit", "coreRequest", "cores", "dnsConfig", "env",
+           "envFrom", "envSecretKeyRefs", "envVars", "gpu", "hostAliases", "hostNetwork", "image", "initContainers",
+           "javaOptions", "labels", "lifecycle", "memory", "memoryLimit", "memoryOverhead", "nodeSelector",
+           "podSecurityContext", "ports", "priorityClassName", "schedulerName", "secrets", "securityContext",
+           "serviceAccount", "shareProcessNamespace", "sidecars", "template", "terminationGracePeriodSeconds",
+           "tolerations", "volumeMounts"}
+    fields = {"driver": pod | {"kubernetesMaster", "podName", "serviceAnnotations", "serviceLabels"},
+              "executor": pod | {"deleteOnTermination", "instances"}}
+    for who, want in fields.items():
+        got = set(p[who]["properties"])
+        assert got == want, f"{where}: {who} fields changed: {sorted(got ^ want)}"
+    for f in p["deps"]["properties"].values():
+        assert f == {**f, "type": "array", "items": {"type": "string"}}, f"{where}: a deps list is no longer a list of strings"
     # Every field of the spec has been read for what spark-submit does with
     # it; a new one is read before it is let through.
     known = {"arguments", "batchScheduler", "batchSchedulerOptions", "deps", "driver", "driverIngressOptions",
@@ -176,6 +221,17 @@ esc = lambda names: "|".join(n.replace(".", r"\.") for n in names)
 CONF = (rf"^spark\.({esc(FAMILIES)})\.[A-Za-z0-9._-]+$"
         rf"|^spark\.({esc(EXACT)})$"
         rf"|^spark\.kubernetes\.({esc(KUBERNETES)})$")
+# Of the driver family, what Spark's launcher reads for spark-submit's own
+# JVM, inside the operator (SparkSubmitCommandBuilder, Spark 4.0): its
+# classpath and Java options. driver.javaOptions is the field for those.
+DRIVER_JVM = r"^spark\.driver\.(extraClassPath|defaultExtraClassPath|extraLibraryPath|extraJavaOptions|defaultJavaOptions)$"
+# A main class of Spark's own launcher-facing packages: for some (the shells,
+# the SQL CLI, the Thrift and Connect servers) the launcher parses the
+# person's `arguments` as spark-submit options (specialClasses, Spark 4.0;
+# the list moves with the Spark in the operator's image, so the packages are
+# refused whole).
+CLASS = r"^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$"
+SPARK_OWN = r"^org\.apache\.spark\.(repl|deploy|launcher|sql\.hive\.thriftserver|sql\.connect|sql\.application)\."
 DEP = r"^(local|https?)://[^,]+$"
 MAIN = r"^[a-z][a-z0-9+.-]*://"
 MESH = "sidecar.istio.io/inject"
@@ -199,6 +255,8 @@ def rules(S):
         {"expression": " && ".join(f"(!has({S}.deps) || !has({S}.deps.{f}) || size({S}.deps.{f}) == 0)"
                                    for f in ("packages", "excludePackages", "repositories")),
          "message": "deps.packages, deps.excludePackages and deps.repositories are refused: spark-submit downloads the packages into the operator and puts them on its own classpath. Put the jars in the image, or name them in deps.jars"},
+        {"expression": f"!has({S}.mainClass) || ({S}.mainClass.matches(r'{CLASS}') && !{S}.mainClass.matches(r'{SPARK_OWN}'))",
+         "message": "mainClass must be one Java class name, not one of Spark's own shells or servers (org.apache.spark.repl, .deploy, .launcher, .sql.hive.thriftserver, .sql.connect, .sql.application): for those, spark-submit reads `arguments` as its own options, inside the operator"},
         {"expression": f"!has({S}.proxyUser) || {S}.proxyUser == ''",
          "message": "proxyUser is refused: it is who spark-submit acts as inside the operator"},
         {"expression": "size(variables.refused) == 0",
@@ -230,7 +288,7 @@ def guard(name, resource, S):
              "matchConditions": [{"name": "spec-is-new", "expression": "request.operation == 'CREATE' || object.spec != oldObject.spec"}],
              # The sparkConf names that are not on the list.
              "variables": [{"name": "refused",
-                            "expression": f"has({S}.sparkConf) ? {S}.sparkConf.filter(k, !k.matches(r'{CONF}')) : []"}],
+                            "expression": f"has({S}.sparkConf) ? {S}.sparkConf.filter(k, !k.matches(r'{CONF}') || k.matches(r'{DRIVER_JVM}')) : []"}],
              "validations": rules(S)}},
         {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding",
          "metadata": {"name": name, "annotations": dict(wave)},

@@ -69,7 +69,15 @@ objects (one for `SparkApplication`, one for `ScheduledSparkApplication`'s
 template) that **allow a known-safe set and refuse the rest**, for everyone,
 before any SparkApplication is accepted:
 
-- `mode` must be `cluster`;
+- `mode` must be `cluster`. The operator's webhook writes it into a
+  SparkApplication that leaves it out, but not into a ScheduledSparkApplication's
+  template, so a schedule must spell it out;
+- `mainClass`, when given, must be one Java class name outside Spark's own
+  launcher-facing packages (`org.apache.spark.repl`, `.deploy`, `.launcher`,
+  `.sql.hive.thriftserver`, `.sql.connect`, `.sql.application`). For Spark's
+  shells and servers, the launcher reads the person's `arguments` as
+  spark-submit options, inside the operator (found by the independent
+  review). Spark's examples (`org.apache.spark.examples.*`) stay allowed;
 - `mainApplicationFile` must be a URL the driver fetches (`local://` for a
   path in the image, or `s3a://`, `https://`…), not a path read from the
   operator's disk;
@@ -80,7 +88,11 @@ before any SparkApplication is accepted:
   own pods read (whole families like `spark.sql.*`, `spark.hadoop.*`,
   `spark.executor.*`, and the few `spark.kubernetes.*` that size the
   person's own driver and executors). The list is in `render.sh`; the
-  refusal names the keys that are not on it.
+  refusal names the keys that are not on it. Of the `spark.driver.*` family,
+  the keys Spark's launcher reads for spark-submit's own JVM are refused even
+  in cluster mode: `extraClassPath`, `defaultExtraClassPath`,
+  `extraLibraryPath`, `extraJavaOptions`, `defaultJavaOptions` (use the
+  `driver.javaOptions` field);
 - a driver/executor pod template must not name a namespace;
 - the driver and the executors must carry `sidecar.istio.io/inject: "false"`
   (see below).
@@ -97,6 +109,20 @@ fail closed (`failurePolicy: Fail`): if the policy is missing or its
 expressions do not compile, a SparkApplication is refused, not waved through.
 A policy only re-checks a SparkApplication whose `spec` changes, so the
 operator's own updates (a finalizer, a status) are not re-validated.
+
+`render.sh` also fails if upstream changes what the guard was written
+against: any field of the spec, of `driver` or of `executor`; the
+controller's and the webhook's arguments (a new flag, such as an ingress URL
+format or a batch scheduler, would turn an unchecked field into objects the
+operator makes); and the roles (no wildcard, no other API group, no resource
+beyond SparkApplications, ScheduledSparkApplications and their status, and
+only reads of a status).
+
+What the guard leaves to another component: a pod template or `volumes` can
+still ask for a host path, a privileged container or the host network.
+Those are refused by Pod Security `baseline`, which `components/dashboard`
+enforces on every Profile namespace; a person with `kubeflow-edit` can make
+such a pod directly anyway, so the operator adds nothing there.
 
 ## SparkApplication pods are outside the mesh
 
@@ -121,7 +147,7 @@ exact-match requirement rejects).
 | `manifests/03-cluster.yaml` | The ClusterRoles, their bindings, the webhook configurations. |
 | `manifests/04-operator.yaml` | In `kubeflow`: the controller and the webhook. |
 | `install.sh` | GitOps: the Application, then waits for Argo CD; else the files in order (guard first). Then checks the webhook's certificate and the guard are in place. |
-| `uninstall.sh` | Deletes the SparkApplications first (the operator removes their pods), then the operator, then the guard last. Lists what will be deleted and asks, unless told otherwise. |
+| `uninstall.sh` | Turns off the Application's automated sync (GitOps), deletes the SparkApplications and waits for their driver and executor pods to be gone, stops the operator, then removes it, its CRDs, and the guard last. Lists what will be deleted and asks, unless told otherwise. |
 | `verify.sh` | Read-only, and `--smoke`. See its header. |
 | `guard-cases.yaml` | What the guard allows and refuses, one row per case. |
 | `guard_cases.py` | Renders the cases as manifests for `verify.sh`'s dry runs. |

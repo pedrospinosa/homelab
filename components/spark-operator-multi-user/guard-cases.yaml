@@ -7,6 +7,10 @@
 #   drop    paths removed from the result, each a list of keys
 #   refuse  a piece of the refusal the API server must give; without it the
 #           case must be accepted
+#
+# `cases_count` is the number of cases below: guard_cases.py refuses any other
+# count, so a case is never dropped without this number changing with it.
+cases_count: 55
 base:
   type: Scala
   mode: cluster
@@ -14,7 +18,10 @@ base:
   sparkVersion: 4.0.0   # not a pin: nothing runs a case
   mainClass: org.apache.spark.examples.SparkPi
   mainApplicationFile: local:///opt/spark/examples/jars/spark-examples.jar
-  arguments: ["--conf", "spark.kubernetes.namespace=kube-system"]   # after the file: the program's own
+  # For an ordinary main class these come after the application file, so
+  # they are the program's own; for Spark's shells and servers they would be
+  # spark-submit's (the mainClass cases below).
+  arguments: ["--conf", "spark.kubernetes.namespace=kube-system"]
   sparkConf:
     spark.hadoop.fs.s3a.endpoint: http://seaweedfs.kubeflow:8333
     spark.hadoop.fs.s3a.bucket.my-bucket.path.style.access: "true"
@@ -136,6 +143,45 @@ cases:
 - name: a proxy user
   spec: {proxyUser: root}
   refuse: proxyUser is refused
+# --- refused: a main class that makes `arguments` spark-submit's options ---
+- name: the Scala shell as the main class
+  spec: {mainClass: org.apache.spark.repl.Main}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the Connect shell as the main class
+  spec: {mainClass: org.apache.spark.sql.application.ConnectRepl}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the SQL CLI as the main class
+  spec: {mainClass: org.apache.spark.sql.hive.thriftserver.SparkSQLCLIDriver}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the Thrift server as the main class
+  spec: {mainClass: org.apache.spark.sql.hive.thriftserver.HiveThriftServer2}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the Connect server as the main class
+  spec: {mainClass: org.apache.spark.sql.connect.service.SparkConnectServer}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: Spark's own submit class as the main class
+  spec: {mainClass: org.apache.spark.deploy.SparkSubmit}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: an option as the main class
+  spec: {mainClass: "--conf"}
+  refuse: "mainClass must be one Java class name"
+- name: two words as the main class
+  spec: {mainClass: "a.B --deploy-mode client"}
+  refuse: "mainClass must be one Java class name"
+# --- refused: what spark-submit's own JVM reads ----------------------------------
+- name: a classpath for spark-submit itself
+  spec: {sparkConf: {spark.driver.defaultExtraClassPath: /tmp/x.jar}}
+  refuse: spark.driver.defaultExtraClassPath
+- name: the driver's JVM settings as sparkConf
+  spec: {sparkConf: {spark.driver.extraClassPath: /x, spark.driver.extraLibraryPath: /x, spark.driver.extraJavaOptions: -Dx=1, spark.driver.defaultJavaOptions: -Dx=1}}
+  refuse: "spark.driver.defaultJavaOptions, spark.driver.extraClassPath, spark.driver.extraJavaOptions, spark.driver.extraLibraryPath"
+- name: a main class of the user's own
+  spec: {mainClass: com.example.jobs.Train$Main}
+- name: no main class (Python)
+  spec: {type: Python, mainApplicationFile: "local:///opt/app.py"}
+  drop: [[mainClass]]
+- name: other driver settings
+  spec: {sparkConf: {spark.driver.maxResultSize: 1g, spark.driver.cores: "1"}}
 - name: feature steps
   spec: {sparkConf: {spark.kubernetes.driver.pod.featureSteps: x.Y}}
   refuse: spark.kubernetes.driver.pod.featureSteps
