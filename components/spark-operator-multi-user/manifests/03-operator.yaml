@@ -1,0 +1,364 @@
+# Rendered by components/spark-operator-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/spark/spark-operator/overlays/kubeflow (kubeflow). Do not edit.
+apiVersion: v1
+automountServiceAccountToken: true
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/component: controller
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-controller
+  namespace: kubeflow
+---
+apiVersion: v1
+automountServiceAccountToken: true
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/component: webhook
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-webhook
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/component: controller
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-controller
+  namespace: kubeflow
+rules:
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+- apiGroups:
+  - coordination.k8s.io
+  resourceNames:
+  - spark-operator-controller-lock
+  resources:
+  - leases
+  verbs:
+  - get
+  - update
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - create
+  - update
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/component: webhook
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-webhook
+  namespace: kubeflow
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - secrets
+  verbs:
+  - create
+- apiGroups:
+  - ''
+  resourceNames:
+  - spark-operator-webhook-certs
+  resources:
+  - secrets
+  verbs:
+  - get
+  - update
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+- apiGroups:
+  - coordination.k8s.io
+  resourceNames:
+  - spark-operator-webhook-lock
+  resources:
+  - leases
+  verbs:
+  - get
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/component: controller
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-controller
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: spark-operator-controller
+subjects:
+- kind: ServiceAccount
+  name: spark-operator-controller
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/component: webhook
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-webhook
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: spark-operator-webhook
+subjects:
+- kind: ServiceAccount
+  name: spark-operator-webhook
+  namespace: kubeflow
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/component: webhook
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-webhook-svc
+  namespace: kubeflow
+spec:
+  ports:
+  - name: webhook
+    port: 9443
+    targetPort: webhook
+  selector:
+    app.kubernetes.io/component: webhook
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/name: spark-operator
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/component: controller
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-controller
+  namespace: kubeflow
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: controller
+      app.kubernetes.io/instance: spark-operator
+      app.kubernetes.io/name: spark-operator
+  template:
+    metadata:
+      annotations:
+        prometheus.io/path: /metrics
+        prometheus.io/port: '8080'
+        prometheus.io/scrape: 'true'
+      labels:
+        app.kubernetes.io/component: controller
+        app.kubernetes.io/instance: spark-operator
+        app.kubernetes.io/name: spark-operator
+        sidecar.istio.io/inject: 'false'
+    spec:
+      automountServiceAccountToken: true
+      containers:
+      - args:
+        - controller
+        - start
+        - --zap-log-level=info
+        - --zap-encoder=console
+        - --namespaces=""
+        - --controller-threads=10
+        - --enable-ui-service=true
+        - --enable-metrics=true
+        - --metrics-bind-address=:8080
+        - --metrics-endpoint=/metrics
+        - --metrics-prefix=
+        - --metrics-labels=app_type
+        - --metrics-job-start-latency-buckets=30,60,90,120,150,180,210,240,270,300
+        - --leader-election=true
+        - --leader-election-lock-name=spark-operator-controller-lock
+        - --leader-election-lock-namespace=kubeflow
+        - --leader-election-lease-duration=15s
+        - --leader-election-renew-deadline=10s
+        - --leader-election-retry-period=2s
+        - --workqueue-ratelimiter-bucket-qps=50
+        - --workqueue-ratelimiter-bucket-size=500
+        - --workqueue-ratelimiter-max-delay=6h
+        - --driver-pod-creation-grace-period=10s
+        - --max-tracked-executor-per-app=1000
+        - --scheduled-spark-application-timestamp-precision=nanos
+        - --feature-gates=PartialRestart=false,LoadSparkDefaults=false
+        image: ghcr.io/kubeflow/spark-operator/controller:2.5.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+            scheme: HTTP
+        name: spark-operator-controller
+        ports:
+        - containerPort: 8080
+          name: metrics
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+            scheme: HTTP
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          privileged: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+          readOnly: false
+      securityContext:
+        fsGroup: 185
+      serviceAccountName: spark-operator-controller
+      volumes:
+      - emptyDir:
+          sizeLimit: 1Gi
+        name: tmp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/component: webhook
+    app.kubernetes.io/instance: spark-operator
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: spark-operator
+    app.kubernetes.io/version: 2.5.0
+    helm.sh/chart: spark-operator-2.5.0
+  name: spark-operator-webhook
+  namespace: kubeflow
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: webhook
+      app.kubernetes.io/instance: spark-operator
+      app.kubernetes.io/name: spark-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: webhook
+        app.kubernetes.io/instance: spark-operator
+        app.kubernetes.io/name: spark-operator
+        sidecar.istio.io/inject: 'false'
+    spec:
+      automountServiceAccountToken: true
+      containers:
+      - args:
+        - webhook
+        - start
+        - --zap-log-level=info
+        - --zap-encoder=console
+        - --namespaces=""
+        - --webhook-secret-name=spark-operator-webhook-certs
+        - --webhook-secret-namespace=kubeflow
+        - --webhook-svc-name=spark-operator-webhook-svc
+        - --webhook-svc-namespace=kubeflow
+        - --webhook-port=9443
+        - --mutating-webhook-name=spark-operator-webhook
+        - --validating-webhook-name=spark-operator-webhook
+        - --enable-metrics=true
+        - --metrics-bind-address=:8080
+        - --metrics-endpoint=/metrics
+        - --metrics-prefix=
+        - --metrics-labels=app_type
+        - --leader-election=true
+        - --leader-election-lock-name=spark-operator-webhook-lock
+        - --leader-election-lock-namespace=kubeflow
+        image: ghcr.io/kubeflow/spark-operator/controller:2.5.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+            scheme: HTTP
+        name: spark-operator-webhook
+        ports:
+        - containerPort: 9443
+          name: webhook
+        - containerPort: 8080
+          name: metrics
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+            scheme: HTTP
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          privileged: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /etc/k8s-webhook-server/serving-certs
+          name: serving-certs
+          readOnly: false
+          subPath: serving-certs
+      securityContext:
+        fsGroup: 185
+      serviceAccountName: spark-operator-webhook
+      volumes:
+      - emptyDir:
+          sizeLimit: 500Mi
+        name: serving-certs
