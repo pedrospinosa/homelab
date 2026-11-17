@@ -136,9 +136,24 @@ YAML
     hl_check "smoke: refused: the editor's privileged pod (Pod Security baseline, as a Profile's namespace)" privileged
     hl_check "smoke: refused: the editor's Service with externalIPs (DenyServiceExternalIPs)" external_ips
     # An Ingress of class istio, which the editor may create, does not route
-    # the gateway (mesh ingressControllerMode OFF, components/istio).
+    # the gateway (mesh ingressControllerMode OFF, components/istio). Asked
+    # with a token, so the request gets past authentication: the path's
+    # answer is the same before and after (404 while nothing routes it, the
+    # dashboard's page once it routes `/`), where the Ingress, to a Service
+    # without endpoints, would make it a 503.
     ingress_ignored() {
-      kc --as="$E" -n "$ns" create -f - >/dev/null <<YAML || return 1
+      local hdr before got rc=0
+      hdr="$(mktemp)"
+      at() { curl -s --noproxy '*' --max-time 10 -H "@$hdr" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${GATEWAY_HTTP_PORT}/$ns/"; }
+      printf 'Authorization: Bearer %s\n' "$(kc -n default create token default --duration=10m)" > "$hdr" || rc=1
+      before="$(at)"
+      kc --as="$E" -n "$ns" create -f - >/dev/null <<YAML || rc=1
+apiVersion: v1
+kind: Service
+metadata: {name: hl-smoke-ingress}
+spec:
+  ports: [{port: 80}]
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -150,13 +165,13 @@ spec:
       paths:
       - path: /$ns/
         pathType: Prefix
-        backend: {service: {name: kubernetes, port: {number: 443}}}
+        backend: {service: {name: hl-smoke-ingress, port: {number: 80}}}
 YAML
-      sleep 15   # longer than istiod takes to push a route
-      local got
-      got="$(curl -s --noproxy '*' --max-time 10 "http://127.0.0.1:${GATEWAY_HTTP_PORT}/$ns/")"
-      [[ "$got" == "RBAC: access denied" ]] || { echo "$got"; return 1; }
-      kc --as="$E" -n "$ns" delete ingress hl-smoke-ingress --wait=true >/dev/null
+      (( rc == 0 )) && sleep 15   # longer than istiod takes to push a route
+      got="$(at)"
+      rm -f "$hdr"
+      kc --as="$E" -n "$ns" delete ingress,service hl-smoke-ingress --ignore-not-found --wait=true >/dev/null
+      (( rc == 0 )) && [[ "$before" =~ ^(200|404)$ && "$got" == "$before" ]] || { echo "before $before, with the Ingress $got"; return 1; }
     }
     hl_check "smoke: refused: an Ingress the editor creates does not route the gateway" ingress_ignored
   fi

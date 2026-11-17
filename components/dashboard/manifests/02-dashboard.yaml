@@ -1,0 +1,1091 @@
+# Rendered by components/dashboard/render.sh from kubeflow/manifests @ 26.03.1 applications/dashboard/overlays/istio (the API an allow list at its route, no /kfam/ route, webhook closed to pods, CRDs kept by Argo CD, Pipelines in the menu, no caBundle or aggregated rules, ConfigMaps without the hash suffix). Do not edit.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-service-account
+  namespace: kubeflow
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-controller-service-account
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+rules:
+- apiGroups:
+  - ''
+  - app.k8s.io
+  resources:
+  - applications
+  - pods
+  - pods/log
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-leader-election-role
+  namespace: kubeflow
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - events
+  - namespaces
+  - nodes
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-cluster-role
+rules:
+- apiGroups:
+  - kubeflow.org
+  resources:
+  - poddefaults
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+---
+aggregationRule:
+  clusterRoleSelectors:
+  - matchLabels:
+      rbac.authorization.kubeflow.org/aggregate-to-kubeflow-poddefaults-admin: 'true'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-admin: 'true'
+  name: poddefaults-webhook-kubeflow-poddefaults-admin
+---
+aggregationRule:
+  clusterRoleSelectors:
+  - matchLabels:
+      rbac.authorization.kubeflow.org/aggregate-to-kubeflow-poddefaults-edit: 'true'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-edit: 'true'
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-poddefaults-admin: 'true'
+  name: poddefaults-webhook-kubeflow-poddefaults-edit
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-poddefaults-edit: 'true'
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-view: 'true'
+  name: poddefaults-webhook-kubeflow-poddefaults-view
+rules:
+- apiGroups:
+  - kubeflow.org
+  resources:
+  - poddefaults
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-profile-editor-role
+rules:
+- apiGroups:
+  - kubeflow.org
+  resources:
+  - profiles
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - kubeflow.org
+  resources:
+  - profiles/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-profile-viewer-role
+rules:
+- apiGroups:
+  - kubeflow.org
+  resources:
+  - profiles
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - kubeflow.org
+  resources:
+  - profiles/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dashboard
+subjects:
+- kind: ServiceAccount
+  name: dashboard
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-leader-election-rolebinding
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: profiles-leader-election-role
+subjects:
+- kind: ServiceAccount
+  name: profiles-controller-service-account
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dashboard
+subjects:
+- kind: ServiceAccount
+  name: dashboard
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-cluster-role-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: poddefaults-webhook-cluster-role
+subjects:
+- kind: ServiceAccount
+  name: poddefaults-webhook-service-account
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-cluster-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: profiles-controller-service-account
+  namespace: kubeflow
+---
+apiVersion: v1
+data:
+  links: "{\n    \"menuLinks\": [\n        {\n            \"icon\": \"kubeflow:pipeline-centered\",\n            \"items\": [\n                {\n                    \"link\": \"/pipeline/#/pipelines\",\n                    \"text\": \"Pipelines\",\n                    \"type\": \"item\"\n                },\n                {\n                    \"link\": \"/pipeline/#/experiments\",\n                    \"text\": \"Experiments\",\n                    \"type\": \"item\"\n                },\n                {\n                    \"link\": \"/pipeline/#/runs\",\n                    \"text\": \"Runs\",\n                    \"type\": \"item\"\n                },\n                {\n                    \"link\": \"/pipeline/#/recurringruns\",\n                    \"text\": \"Recurring Runs\",\n                    \"type\": \"item\"\n                },\n                {\n                    \"link\": \"/pipeline/#/artifacts\",\n                    \"text\": \"Artifacts\",\n                \
+    \    \"type\": \"item\"\n                },\n                {\n                    \"link\": \"/pipeline/#/executions\",\n                    \"text\": \"Executions\",\n                    \"type\": \"item\"\n                }\n            ],\n            \"text\": \"Pipelines\",\n            \"type\": \"section\"\n        }\n    ],\n    \"externalLinks\": [],\n    \"documentationItems\": [\n        {\n            \"desc\": \"The Kubeflow website\",\n            \"link\": \"https://www.kubeflow.org/\",\n            \"text\": \"Kubeflow Website\"\n        },\n        {\n            \"desc\": \"Documentation for Kubeflow Pipelines\",\n            \"link\": \"https://www.kubeflow.org/docs/components/pipelines/\",\n            \"text\": \"Kubeflow Pipelines Documentation\"\n        }\n    ],\n    \"quickLinks\": [\n        {\n            \"desc\": \"Kubeflow Pipelines\",\n            \"link\": \"/pipeline/#/pipelines\",\n            \"text\": \"Upload a Pipeline\"\n        },\n        {\n\
+    \            \"desc\": \"Pipelines\",\n            \"link\": \"/pipeline/#/runs\",\n            \"text\": \"View Pipeline Runs\"\n        }\n    ]\n}"
+  settings: "{\n  \"DASHBOARD_FORCE_IFRAME\": true\n}"
+kind: ConfigMap
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard-config
+  namespace: kubeflow
+---
+apiVersion: v1
+data:
+  COLLECT_METRICS: 'true'
+  REGISTRATION_FLOW: 'false'
+  USERID_HEADER: kubeflow-userid
+  USERID_PREFIX: ''
+kind: ConfigMap
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard-parameters
+  namespace: kubeflow
+---
+apiVersion: v1
+data:
+  ADMIN: ''
+  ISTIO_INGRESS_GATEWAY_PRINCIPAL: cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+  KFP_UI_PRINCIPAL: cluster.local/ns/kubeflow/sa/ml-pipeline-ui
+  NOTEBOOK_CONTROLLER_PRINCIPAL: cluster.local/ns/kubeflow/sa/notebook-controller-service-account
+  USERID_HEADER: kubeflow-userid
+  USERID_PREFIX: ''
+  WORKLOAD_IDENTITY: ''
+kind: ConfigMap
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-config
+  namespace: kubeflow
+---
+apiVersion: v1
+data:
+  namespace-labels.yaml: '# Below is a list of labels to set on Profile Namespaces
+
+    #
+
+    # FORMAT:
+
+    # - ADD a Namespace label:    `key: "value"`
+
+    # - REMOVE a Namespace label: `key: ""`
+
+    #
+
+    # WARNING:
+
+    # - The controller will NOT overwrite a label if one with same key already exists.
+
+    # - To override the value of a previously applied label:
+
+    #    1. REMOVE the label: `key: ""`
+
+    #    2. Apply new ConfigMap
+
+    #    3. RE-ADD the label: `key: "value"`
+
+    #    4. Apply new ConfigMap
+
+    #
+
+    app.kubernetes.io/part-of: "kubeflow-profile"
+
+    katib.kubeflow.org/metrics-collector-injection: "enabled"
+
+    pipelines.kubeflow.org/enabled: "true"
+
+    serving.kubeflow.org/inferenceservice: "enabled"
+
+    # Enforce Pod Security Standards in all Profile namespaces.
+
+    pod-security.kubernetes.io/enforce: "baseline"'
+kind: ConfigMap
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-namespace-labels-data
+  namespace: kubeflow
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+spec:
+  ports:
+  - port: 80
+    protocol: TCP
+    targetPort: 8082
+  selector:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  sessionAffinity: None
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-service
+  namespace: kubeflow
+spec:
+  ports:
+  - name: https-webhook
+    port: 443
+    targetPort: https-webhook
+  selector:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-kfam
+  namespace: kubeflow
+spec:
+  ports:
+  - name: http-kfam
+    port: 8081
+    protocol: TCP
+    targetPort: 8081
+  selector:
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: kubeflow-dashboard
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kubeflow-dashboard
+      app.kubernetes.io/component: dashboard
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: centraldashboard
+      app.kubernetes.io/part-of: kubeflow-dashboard
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: dashboard
+        homelab.dagship.io/config-sha256: a80939ad89aec52d3c0427e5f95f4662bec2b79260dc28abb19028dd96712afb
+      labels:
+        app: kubeflow-dashboard
+        app.kubernetes.io/component: dashboard
+        app.kubernetes.io/managed-by: kustomize
+        app.kubernetes.io/name: centraldashboard
+        app.kubernetes.io/part-of: kubeflow-dashboard
+        sidecar.istio.io/inject: 'true'
+    spec:
+      containers:
+      - env:
+        - name: PROFILES_KFAM_SERVICE_HOST
+          value: profiles-kfam.kubeflow
+        - name: DASHBOARD_CONFIGMAP
+          value: dashboard-config
+        - name: LOGOUT_URL
+          value: /oauth2/sign_out
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        envFrom:
+        - configMapRef:
+            name: dashboard-parameters
+        image: ghcr.io/kubeflow/dashboard/dashboard:v2.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8082
+          initialDelaySeconds: 15
+          periodSeconds: 30
+        name: dashboard
+        ports:
+        - containerPort: 8082
+          name: http
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8082
+          initialDelaySeconds: 15
+          periodSeconds: 30
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+      serviceAccountName: dashboard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-deployment
+  namespace: kubeflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: poddefaults
+      app.kubernetes.io/component: poddefaults
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: poddefaults-webhook
+      app.kubernetes.io/part-of: kubeflow-dashboard
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: poddefaults-webhook
+      labels:
+        app: poddefaults
+        app.kubernetes.io/component: poddefaults
+        app.kubernetes.io/managed-by: kustomize
+        app.kubernetes.io/name: poddefaults-webhook
+        app.kubernetes.io/part-of: kubeflow-dashboard
+        sidecar.istio.io/inject: 'false'
+    spec:
+      containers:
+      - args:
+        - --tlsCertFile=/etc/webhook/certs/tls.crt
+        - --tlsKeyFile=/etc/webhook/certs/tls.key
+        image: ghcr.io/kubeflow/dashboard/poddefaults-webhook:v2.0.0
+        name: poddefaults-webhook
+        ports:
+        - containerPort: 4443
+          name: https-webhook
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 65532
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /etc/webhook/certs
+          name: webhook-cert
+          readOnly: true
+      serviceAccountName: poddefaults-webhook-service-account
+      volumes:
+      - name: webhook-cert
+        secret:
+          defaultMode: 420
+          secretName: poddefaults-webhook-certs
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: profile-controller
+    app.kubernetes.io/component: controller-manager
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-deployment
+  namespace: kubeflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: profile-controller
+      app.kubernetes.io/component: controller-manager
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: profile-controller
+      app.kubernetes.io/part-of: kubeflow-dashboard
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: manager
+        homelab.dagship.io/config-sha256: 5c423e1cc13c125bc4bb7b93fbf9675c4ba431ef203f67958214c17530a9eee3
+      labels:
+        app: profile-controller
+        app.kubernetes.io/component: controller-manager
+        app.kubernetes.io/managed-by: kustomize
+        app.kubernetes.io/name: profile-controller
+        app.kubernetes.io/part-of: kubeflow-dashboard
+        sidecar.istio.io/inject: 'true'
+    spec:
+      containers:
+      - command:
+        - /access-management
+        - -cluster-admin
+        - $(ADMIN)
+        - -userid-header
+        - $(USERID_HEADER)
+        - -userid-prefix
+        - $(USERID_PREFIX)
+        envFrom:
+        - configMapRef:
+            name: profiles-config
+        image: ghcr.io/kubeflow/dashboard/access-management:v2.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /metrics
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 30
+        name: access-management
+        ports:
+        - containerPort: 8081
+          name: http-kfam
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /metrics
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 30
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+      - args:
+        - --leader-elect
+        - --health-probe-bind-address=:9876
+        - --metrics-bind-address=0
+        command:
+        - /manager
+        - -userid-header
+        - $(USERID_HEADER)
+        - -userid-prefix
+        - $(USERID_PREFIX)
+        - -workload-identity
+        - $(WORKLOAD_IDENTITY)
+        envFrom:
+        - configMapRef:
+            name: profiles-config
+        image: ghcr.io/kubeflow/dashboard/profile-controller:v2.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 9876
+          initialDelaySeconds: 15
+          periodSeconds: 30
+        name: manager
+        ports:
+        - containerPort: 9876
+          name: http
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 9876
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /etc/profile-controller
+          name: namespace-labels
+          readOnly: true
+      serviceAccountName: profiles-controller-service-account
+      volumes:
+      - configMap:
+          name: profiles-namespace-labels-data
+        name: namespace-labels
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-cert
+  namespace: kubeflow
+spec:
+  commonName: poddefaults-webhook-service.kubeflow.svc
+  dnsNames:
+  - poddefaults-webhook-service.kubeflow.svc
+  - poddefaults-webhook-service.kubeflow.svc.cluster.local
+  isCA: true
+  issuerRef:
+    kind: Issuer
+    name: poddefaults-webhook-selfsigned-issuer
+  secretName: poddefaults-webhook-certs
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-selfsigned-issuer
+  namespace: kubeflow
+spec:
+  selfSigned: {}
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+spec:
+  gateways:
+  - kubeflow-gateway
+  hosts:
+  - '*'
+  http:
+  - name: api
+    match:
+    - uri:
+        prefix: /api/workgroup/exists
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/env-info
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/get-contributors/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/add-contributor/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/remove-contributor/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/activities/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/dashboard-links
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/dashboard-settings
+      ignoreUriCase: true
+    route:
+    - destination:
+        host: dashboard.kubeflow.svc.cluster.local
+        port:
+          number: 80
+  - name: api-refused
+    match:
+    - uri:
+        exact: /api
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/
+      ignoreUriCase: true
+    directResponse:
+      status: 403
+      body:
+        string: refused by the platform (components/dashboard)
+  - match:
+    - uri:
+        prefix: /
+    rewrite:
+      uri: /
+    route:
+    - destination:
+        host: dashboard.kubeflow.svc.cluster.local
+        port:
+          number: 80
+    name: pages
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+          - istio-system
+    - podSelector: {}
+  podSelector:
+    matchLabels:
+      app: kubeflow-dashboard
+      app.kubernetes.io/component: dashboard
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: centraldashboard
+      app.kubernetes.io/part-of: kubeflow-dashboard
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults
+  namespace: kubeflow
+spec:
+  ingress:
+  - from:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.244.0.0/16
+    ports:
+    - port: https-webhook
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app: poddefaults
+      app.kubernetes.io/component: poddefaults
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: poddefaults-webhook
+      app.kubernetes.io/part-of: kubeflow-dashboard
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-kfam
+  namespace: kubeflow
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+          - istio-system
+    - namespaceSelector:
+        matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+          - kubeflow
+    ports:
+    - port: http-kfam
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app: profile-controller
+      app.kubernetes.io/component: controller-manager
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: profile-controller
+      app.kubernetes.io/part-of: kubeflow-dashboard
+  policyTypes:
+  - Ingress
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  labels:
+    app.kubernetes.io/component: dashboard
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: centraldashboard
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: dashboard
+  namespace: kubeflow
+spec:
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals:
+        - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+  selector:
+    matchLabels:
+      app: kubeflow-dashboard
+      app.kubernetes.io/component: dashboard
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: centraldashboard
+      app.kubernetes.io/part-of: kubeflow-dashboard
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: profile-controller
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: profiles-kfam
+  namespace: kubeflow
+spec:
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals:
+        - cluster.local/ns/kubeflow/sa/dashboard
+  selector:
+    matchLabels:
+      app: profile-controller
+      app.kubernetes.io/component: controller-manager
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: profile-controller
+      app.kubernetes.io/part-of: kubeflow-dashboard
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  annotations:
+    cert-manager.io/inject-ca-from: kubeflow/poddefaults-webhook-cert
+  labels:
+    app: poddefaults
+    app.kubernetes.io/component: poddefaults
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: poddefaults-webhook
+    app.kubernetes.io/part-of: kubeflow-dashboard
+  name: poddefaults-webhook-mutating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1beta1
+  - v1
+  clientConfig:
+    service:
+      name: poddefaults-webhook-service
+      namespace: kubeflow
+      path: /apply-poddefault
+  failurePolicy: Fail
+  name: poddefaults-webhook-deployment.kubeflow.org
+  namespaceSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: kubeflow-profile
+  rules:
+  - apiGroups:
+    - ''
+    apiVersions:
+    - v1
+    operations:
+    - CREATE
+    resources:
+    - pods
+  sideEffects: None

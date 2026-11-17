@@ -21,6 +21,9 @@ hl_load_profile
 hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up first."
 ns="$KFP_NAMESPACE"
 
+# The first listed person's Profile (components/dashboard/profiles.py).
+dash_first() { hl_users | head -n 1 | python3 -I "$HL_ROOT/components/dashboard/profiles.py" | jq -r '.items[0].metadata.name'; }
+
 # name | component | expected FAIL line (substring) | command that breaks it
 CASES=(
   "kfp-ui|kfp|every deployment in $ns Available|kc -n $ns scale deploy ml-pipeline-ui --replicas=0"
@@ -39,6 +42,11 @@ CASES=(
   "mlflow-down|mlflow|Deployment mlflow Available|kc -n mlflow scale deploy mlflow --replicas=0"
   "mlflow-secret|mlflow|Secret mlflow-s3 holds KFP's S3 credentials|kc -n mlflow delete secret mlflow-s3"
   "mlflow-nodeport|mlflow|NodePort mlflow-nodeport is 30888|kc -n mlflow delete svc mlflow-nodeport"
+  # The dashboard's Profiles (P4-4), which install.sh makes and Argo CD does
+  # not heal: one re-owned by hand, and one's namespace relaxed below Pod
+  # Security baseline (the Profile controller never puts that label back).
+  "dashboard-owner|dashboard|each listed person has their Profile|kc patch profile \"\$(dash_first)\" --type merge -p '{\"spec\":{\"owner\":{\"kind\":\"User\",\"name\":\"hl-negative@example.invalid\"}}}'"
+  "dashboard-pss|dashboard|Pod Security baseline or stricter|kc label namespace \"\$(dash_first)\" pod-security.kubernetes.io/enforce=privileged --overwrite"
   # Argo CD itself (P4-12): what it cannot heal on its own. A break in a
   # component it applies is undone by its self-heal (T8), not by `hl up`.
   "argocd-repo-secret|argocd|repository Secret repo-homelab holds the deploy key|kc -n argocd delete secret repo-homelab"

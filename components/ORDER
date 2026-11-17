@@ -12,6 +12,8 @@ oauth2-proxy
 dex
 # What a Profile binds its owner and contributors to.
 kubeflow-roles
+# The dashboard routes `/`, and makes a Profile per listed person.
+dashboard
 # The standalone profiles.
 kfp
 trainer
