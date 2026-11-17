@@ -32,8 +32,10 @@ def read(inp: dsl.Input[dsl.Artifact]):
 
 @dsl.pipeline(name="hl-smoke")
 def smoke():
-    w = write()
-    read(inp=w.outputs["out"])
+    # Not cached: each run must write under its own run id, and verify
+    # deletes what it wrote, which a later cache hit would point at.
+    w = write().set_caching_options(False)
+    read(inp=w.outputs["out"]).set_caching_options(False)
 
 
 if __name__ == "__main__":

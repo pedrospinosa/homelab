@@ -43,8 +43,7 @@ root:
   dag:
     tasks:
       read:
-        cachingOptions:
-          enableCache: true
+        cachingOptions: {}
         componentRef:
           name: comp-read
         dependentTasks:
@@ -58,8 +57,7 @@ root:
         taskInfo:
           name: read
       write:
-        cachingOptions:
-          enableCache: true
+        cachingOptions: {}
         componentRef:
           name: comp-write
         taskInfo:
