@@ -19,7 +19,10 @@ integration's own chart (`render.sh` says what it checks and changes).
 | A pipeline step | `http://istio-ingressgateway.istio-system/mlflow`, with its service account's token (`Authorization: Bearer`) and `MLFLOW_WORKSPACE` set to its namespace |
 
 There is no other way in: the server's AuthorizationPolicy admits only the
-ingress gateway's mesh identity.
+ingress gateway's mesh identity (enforced by its sidecar, which `verify.sh`
+checks is there), and its NetworkPolicy admits only the gateway's pods to
+its port. `verify.sh --smoke` calls it directly from a pod in a Profile
+namespace with a forged identity, in the mesh and out of it: refused.
 
 ## How a request is decided
 
@@ -32,8 +35,13 @@ ingress gateway's mesh identity.
    request without one is refused.
 3. MLflow asks Kubernetes (a SubjectAccessReview) whether that user may do
    the request's verb on `experiments`, `registeredmodels` or `datasets` of
-   `mlflow.kubeflow.org`, in that namespace. Artifact reads and writes
-   through MLflow are decided as reads and writes of their experiment.
+   `mlflow.kubeflow.org`, in that namespace. Runs, experiments and artifact
+   paths are scoped to the request's workspace by MLflow itself: an artifact
+   path is always under `workspaces/<that namespace>/`, and one naming
+   another workspace is refused.
+4. The route drops `kubeflow-groups` on its way to MLflow. No group is bound
+   to anything in MLflow, and a group name that a future login connector
+   let through (`system:...`) would be believed by Kubernetes.
 
 | Who | In their namespace | Anywhere else |
 |---|---|---|
@@ -46,12 +54,26 @@ Those come from `kubeflow-mlflow-edit` and `kubeflow-mlflow-view` (ours, in
 `kubeflow-view` (`components/kubeflow-roles`), which a Profile binds in its
 own namespace.
 
+## Model versions
+
+A model version's source must be MLflow's own (`models:`, `runs:` or
+`mlflow-artifacts:`; `MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX`).
+MLflow would otherwise accept a raw `s3://` source and read it with its own
+store key, which reaches every namespace's artifacts: a person could
+register a version pointing at another's run and download it (found by the
+independent review, confirmed in MLflow 3.17's source). `verify.sh --smoke`
+tries that and its variants.
+
 ## Artifacts
 
 MLflow proxies every artifact to `s3://mlpipeline/mlflow-multi-user/` with
 credentials of its own: the Secret `mlflow-multi-user-s3` (random, made by
-`install.sh`, kept), and a SeaweedFS user `mlflow-multi-user` holding that
-key alone, allowed that prefix alone. Not `artifacts/` or `shared/`, which
+`install.sh`, kept), and a SeaweedFS user `mlflow_multi_user` holding that
+key alone, given that prefix alone. Its name has an underscore so that no
+namespace can have it: the Pipelines profile controller gives each
+namespace a store user of the namespace's name. The bucket's own policy,
+which Pipelines sets for every key, also lets it list `artifacts/` and
+`shared/`. Not `artifacts/` or `shared/`, which
 every namespace's own store user may read: a person's own key would reach
 every namespace's MLflow artifacts around MLflow. `verify.sh --smoke` reads
 and lists the prefix with a person's key, and is refused.
@@ -61,16 +83,34 @@ MLflowConfig CRD and a Secret `mlflow-artifact-connection` in that
 namespace). That is not installed here, and the server's ClusterRole is
 trimmed to match: it reads no Secrets in other namespaces.
 
+## What is accepted
+
+- **Revocation takes up to five minutes.** MLflow caches each access
+  decision for 300 s, so a removed contributor keeps access that long.
+- **A namespace made again under a deleted one's name gets its MLflow
+  data.** Its experiments and artifacts are keyed by the namespace's name.
+  Deleting a Profile does not purge them.
+- **Who has a Profile can be learned.** A workspace that is not a Profile
+  namespace answers 404 before authorization, an existing one 403.
+- **`uninstall.sh` deletes the artifacts with the database.** A new database
+  numbers experiments from 1 again, so old artifacts would surface in the
+  next install's experiments.
+- Large artifacts are staged whole in the server's `/tmp`, 4 GiB. An
+  artifact larger than that evicts the server; `verify.sh --smoke` sends
+  200 MiB.
+- The image's transitive dependencies (Flask, SQLAlchemy, the Kubernetes
+  client) are resolved by pip at build time, as in `images/mlflow`.
+
 ## Files
 
 | Path | What |
 |---|---|
 | `render.sh` | Regenerates `manifests/` from the integration's chart, checked against `MLFLOW_K8S_CHART_SHA256`. Asserts what it expects the chart to make, reads the server's arguments and environment whole, trims its ClusterRole, and writes our roles. |
 | `manifests/01-roles.yaml` | Ours: `kubeflow-mlflow-edit` / `-view`. |
-| `manifests/02-cluster.yaml` | The server's ClusterRoles (namespaces, SubjectAccessReviews, rules reviews by constrained impersonation) and their bindings. |
+| `manifests/02-cluster.yaml` | The server's ClusterRole (namespaces, SubjectAccessReviews, the absent MLflowConfig CRD) and its binding. The chart's impersonation role is dropped: it serves name-scoped grants, and the roles here are workspace-wide. |
 | `manifests/03-mlflow.yaml` | In `kubeflow`: the server (SQLite on its PVC, one replica), its Service and NetworkPolicy, its Istio route (`/mlflow/` on `kubeflow-gateway`), DestinationRule and AuthorizationPolicy. |
 | `install.sh` | The Secret and the store user, then the Application (GitOps) or the files, then waits for the server. |
-| `uninstall.sh` | Removes it, its database volume, the Secret and the store user. The artifacts stay. |
+| `uninstall.sh` | Removes it, its database volume and its artifacts, the Secret and the store user. |
 | `verify.sh` | Read-only, and `--smoke`. See its header. |
 | `smoke/mlflow_smoke.py` | The smoke test's MLflow calls, through the gateway, with Python's standard library. |
 

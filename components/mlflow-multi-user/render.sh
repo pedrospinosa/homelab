@@ -36,7 +36,21 @@
 #     mlflow-artifact-connection: those serve the optional MLflowConfig CRD
 #     (a namespace's own artifact root), which is not installed here, and
 #     the integration reads them only when an MLflowConfig exists;
-#   - only the ingress gateway's identity is admitted;
+#   - only the ingress gateway reaches it: the AuthorizationPolicy admits
+#     its mesh identity alone, and the NetworkPolicy its pods alone (the
+#     chart's admits every pod of every namespace, which leaves the
+#     sidecar as the only wall);
+#   - its route drops kubeflow-groups: no group is bound to anything in
+#     MLflow, and a group a future login connector let through (system:...)
+#     would be believed by Kubernetes;
+#   - a model version's source must be MLflow's own (models:, runs:,
+#     mlflow-artifacts:): a raw s3:// source is read with the server's key,
+#     which reaches every namespace's artifacts (found by the independent
+#     review);
+#   - no impersonation (the chart's mlflow-sar-scope): it serves name-scoped
+#     grants, and the roles here are workspace-wide;
+#   - /tmp, where the server stages every artifact it proxies, holds 4 GiB
+#     (the chart's 128 MiB evicts the server on the first larger model);
 #   - nothing in git that holds a credential: the S3 key is the Secret
 #     mlflow-multi-user-s3, which install.sh makes (C8, C12).
 # Never touches a cluster; byte-identical when re-run.
@@ -89,6 +103,7 @@ print(yaml.safe_dump({
     "env": [
         {"name": "MLFLOW_K8S_AUTH_REMOTE_USER_HEADER", "value": "kubeflow-userid"},
         {"name": "MLFLOW_K8S_AUTH_REMOTE_GROUPS_HEADER", "value": "kubeflow-groups"},
+        {"name": "MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX", "value": "^(models|runs|mlflow-artifacts):/"},
         {"name": "MLFLOW_S3_ENDPOINT_URL", "value": "http://seaweedfs.kubeflow:8333"},
         {"name": "AWS_DEFAULT_REGION", "value": "us-east-1"},
         {"name": "AWS_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "mlflow-multi-user-s3", "key": "accesskey"}}},
@@ -97,7 +112,10 @@ print(yaml.safe_dump({
     "storage": {"enabled": True, "size": "5Gi"},
     "istio": {
         "enabled": True,
-        "virtualService": {"enabled": True, "gateways": ["kubeflow/kubeflow-gateway"], "hosts": ["*"]},
+        "virtualService": {"enabled": True, "gateways": ["kubeflow/kubeflow-gateway"], "hosts": ["*"], "http": [{
+            "match": [{"uri": {"prefix": "/mlflow/"}}, {"uri": {"exact": "/mlflow"}}],
+            "headers": {"request": {"remove": ["kubeflow-groups"]}},
+            "route": [{"destination": {"host": "mlflow.kubeflow.svc.cluster.local", "port": {"number": 5000}}}]}]},
         "authorizationPolicy": {"enabled": True, "action": "ALLOW", "rules": [
             {"from": [{"source": {"principals": ["cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"]}}]}]},
         "destinationRule": {"enabled": True},
@@ -148,13 +166,18 @@ want = ["server", "--serve-artifacts", "--artifacts-destination=s3://mlpipeline/
         "--allowed-hosts", args[args.index("--allowed-hosts") + 1], "--static-prefix=/mlflow"]
 assert args == want, f"the server's arguments changed: {args}"
 allowed = args[args.index("--allowed-hosts") + 1].split(",")
-for h in hosts:
-    assert h in allowed, f"{h} is not an allowed host"
+gw = "istio-ingressgateway.istio-system"
+want_hosts = ["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "localhost:*", "127.0.0.1:*", "[[]::1]:*", "0.0.0.0:*", "192.168.*", "10.*"] \
+    + [f"172.{i}.*" for i in range(16, 32)] + ["fc00:*", "fd00:*"] \
+    + [h + p for h in ("mlflow", "mlflow.kubeflow", "mlflow.kubeflow.svc", "mlflow.kubeflow.svc.cluster.local") for p in ("", ":*")] \
+    + hosts + [h + p for h in (gw, gw + ".svc", gw + ".svc.cluster.local") for p in ("", ":*")]
+assert allowed == want_hosts, f"the Host allow-list changed: {sorted(set(allowed) ^ set(want_hosts))}"
 env = {e["name"]: e for e in c["env"]}
 assert sorted(env) == sorted(["MLFLOW_DISABLE_TELEMETRY", "MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "MLFLOW_BACKEND_STORE_URI",
     "MLFLOW_K8S_AUTH_AUTHORIZATION_MODE", "MLFLOW_K8S_WORKSPACE_LABEL_SELECTOR", "MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE",
     "MLFLOW_K8S_AUTH_REMOTE_USER_HEADER", "MLFLOW_K8S_AUTH_REMOTE_GROUPS_HEADER", "MLFLOW_S3_ENDPOINT_URL",
-    "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "MLFLOW_SERVER_CORS_ALLOWED_ORIGINS"]), \
+    "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "MLFLOW_SERVER_CORS_ALLOWED_ORIGINS",
+    "MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX"]), \
     f"the server's environment changed: {sorted(env)}"
 assert env["MLFLOW_SERVER_CORS_ALLOWED_ORIGINS"]["value"] == os.environ["HL_ORIGINS"], env["MLFLOW_SERVER_CORS_ALLOWED_ORIGINS"]
 for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
@@ -162,9 +185,43 @@ for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
 for k, v in (("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "false"), ("MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE", "false"),
              ("MLFLOW_K8S_AUTH_AUTHORIZATION_MODE", "subject_access_review"), ("MLFLOW_K8S_AUTH_REMOTE_USER_HEADER", "kubeflow-userid"),
              ("MLFLOW_K8S_AUTH_REMOTE_GROUPS_HEADER", "kubeflow-groups"), ("MLFLOW_DISABLE_TELEMETRY", "true"),
-             ("MLFLOW_K8S_WORKSPACE_LABEL_SELECTOR", "app.kubernetes.io/part-of=kubeflow-profile")):
+             ("MLFLOW_K8S_WORKSPACE_LABEL_SELECTOR", "app.kubernetes.io/part-of=kubeflow-profile"),
+             ("MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX", "^(models|runs|mlflow-artifacts):/")):
     assert env[k].get("value") == v, f"{k} is {env[k]}"
 assert "MLFLOW_K8S_DEFAULT_WORKSPACE" not in env, "a request without a workspace must be refused, not given one"
+
+# /tmp: every artifact the server proxies is staged there, whole.
+vols = {v["name"]: v for v in pod["spec"]["volumes"]}
+assert vols["tmp"] == {"name": "tmp", "emptyDir": {"sizeLimit": "128Mi"}}, vols["tmp"]
+vols["tmp"]["emptyDir"]["sizeLimit"] = "4Gi"
+assert vols["mlflow-storage"]["persistentVolumeClaim"]["claimName"] == "mlflow", vols["mlflow-storage"]
+assert sorted(vols) == ["mlflow-storage", "tmp"], sorted(vols)
+mounts = {m["mountPath"]: m["name"] for m in c["volumeMounts"]}
+assert mounts == {"/tmp": "tmp", "/mlflow": "mlflow-storage"}, mounts
+# The first start migrates the database: give it time before liveness counts.
+assert "startupProbe" not in c
+c["startupProbe"] = {**c["livenessProbe"], "initialDelaySeconds": 0, "periodSeconds": 5, "failureThreshold": 60}
+sc = c["securityContext"]
+assert sc.get("allowPrivilegeEscalation") is False and sc.get("readOnlyRootFilesystem") is True and sc["capabilities"]["drop"] == ["ALL"], sc
+svc = one("Service", "mlflow")["spec"]
+assert svc.get("type", "ClusterIP") == "ClusterIP" and [p["port"] for p in svc["ports"]] == [5000], svc
+
+# Only the gateway's pods reach it on the network.
+np = one("NetworkPolicy", "mlflow")["spec"]
+assert np["policyTypes"] == ["Ingress", "Egress"], np["policyTypes"]
+assert np["ingress"] == [{"ports": [{"protocol": "TCP", "port": p} for p in (5000, 15020, 15021, 15090)],
+                          "from": [{"podSelector": {}}, {"namespaceSelector": {}}]}], np["ingress"]
+# MLflow's own port from the gateway's pods alone; the sidecar's (the
+# kubelet's probes, rewritten to 15020, and its readiness and metrics) as
+# upstream has them.
+np["ingress"] = [
+    {"ports": [{"protocol": "TCP", "port": 5000}],
+     "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "istio-system"}},
+               "podSelector": {"matchLabels": {"app": "istio-ingressgateway"}}}]},
+    {"ports": [{"protocol": "TCP", "port": p} for p in (15020, 15021, 15090)],
+     "from": [{"podSelector": {}}, {"namespaceSelector": {}}]},
+]
+assert np["podSelector"]["matchLabels"] == {k: pod["metadata"]["labels"][k] for k in np["podSelector"]["matchLabels"]}, "the NetworkPolicy no longer selects the server"
 
 # Only the gateway's identity reaches it.
 ap = one("AuthorizationPolicy", "mlflow")["spec"]
@@ -173,6 +230,9 @@ assert ap["action"] == "ALLOW" and ap["rules"] == [{"from": [{"source": {"princi
 assert ap["selector"]["matchLabels"] == {k: pod["metadata"]["labels"][k] for k in ap["selector"]["matchLabels"]}, "the policy no longer selects the server"
 vs = one("VirtualService", "mlflow")["spec"]
 assert vs["gateways"] == ["kubeflow/kubeflow-gateway"], vs["gateways"]
+assert vs["http"] == [{"match": [{"uri": {"prefix": "/mlflow/"}}, {"uri": {"exact": "/mlflow"}}],
+                       "headers": {"request": {"remove": ["kubeflow-groups"]}},
+                       "route": [{"destination": {"host": "mlflow.kubeflow.svc.cluster.local", "port": {"number": 5000}}}]}], vs["http"]
 
 # The server's cluster-wide rights.
 def rules(name):
@@ -190,6 +250,7 @@ assert rules("mlflow-sar-scope") == [
     (("authentication.k8s.io",), ("users", "groups"), (), ("impersonate:user-info",)),
     (("authorization.k8s.io",), ("selfsubjectrulesreviews",), (), ("impersonate-on:user-info:create",)),
 ], f"the server's impersonation changed: {rules('mlflow-sar-scope')}"
+docs = [d for d in docs if d["metadata"]["name"] != "mlflow-sar-scope"]
 assert not any(d["kind"] in ("Secret", "CustomResourceDefinition") for d in docs)
 
 # Ours: what a Profile's people (and its default-editor) may do in MLflow,

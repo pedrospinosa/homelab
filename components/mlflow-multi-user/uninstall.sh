@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #
 # uninstall.sh — remove MLflow from a platform profile, its database volume
-# included: every experiment, run and registered model is lost; the
-# artifacts stay in the store under mlflow-multi-user/. Also removes what
+# included: every experiment, run and registered model is lost, and with
+# them their artifacts under mlflow-multi-user/ in the store (a new database
+# numbers experiments from 1 again, so old artifacts would land in the next
+# install's experiments). Also removes what
 # install.sh made outside the manifests: the Secret mlflow-multi-user-s3 and
 # the store user that holds its key, so that key stops working. Asks first
 # unless told otherwise. On a GitOps profile it deletes the Application (C13).
@@ -56,7 +58,10 @@ fi
 kc -n "$ns" wait --for=delete pvc/mlflow --timeout=300s >/dev/null 2>&1 || true
 [[ -z "$(kc -n "$ns" get pvc mlflow --ignore-not-found -o name)" ]] || die "mlflow-multi-user: its database volume is still there"
 if kc -n "$ns" get deploy seaweedfs >/dev/null 2>&1; then
-  kfp_store_user_delete mlflow-multi-user || die "mlflow-multi-user: cannot delete its store user"
+  kfp_store_user_delete mlflow_multi_user || die "mlflow-multi-user: cannot delete its store user"
+  printf 'fs.rm -r /buckets/mlpipeline/mlflow-multi-user\n' | kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1 || true
+  [[ -z "$(printf 'fs.ls /buckets/mlpipeline/mlflow-multi-user\n' | kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell 2>/dev/null | grep -v '^>' | tr -d '[:space:]')" ]] \
+    || die "mlflow-multi-user: its artifacts are still in the store under mlflow-multi-user/"
 fi
 kc -n "$ns" delete secret mlflow-multi-user-s3 --ignore-not-found >/dev/null
-ok "mlflow-multi-user removed from $CLUSTER_NAME (its artifacts stay in the store under mlflow-multi-user/)"
+ok "mlflow-multi-user removed from $CLUSTER_NAME, its database and artifacts included"

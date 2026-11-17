@@ -24,9 +24,15 @@
 #                       after making an experiment of the same name), and
 #                       cannot write into A's run; A's view-only contributor
 #                       reads and cannot write; a request without a
-#                       workspace is refused; a pod in A that calls the
-#                       server directly, with a forged identity, is refused;
-#                       A's own store key cannot read MLflow's prefix
+#                       workspace is refused; A lists its artifacts and B
+#                       cannot; B cannot register a model version reading A's
+#                       artifacts; 200 MiB goes through and back without the
+#                       server being evicted; pods in A that call the server
+#                       directly, with a forged identity, are refused, in the
+#                       mesh and out of it; A's own store key cannot read
+#                       MLflow's prefix; and from a pod in A, as its
+#                       default-editor, the MLflow client works through the
+#                       gateway's in-cluster address
 #
 # Tokens live in a private temporary directory and are sent only as headers.
 # Smoke objects carry homelab.dagship.io/smoke=true and are deleted on exit.
@@ -70,16 +76,37 @@ store_user() {
   kc -n "$ns" exec deploy/seaweedfs -c seaweedfs -- sh -c 'echo s3.configure | weed shell' 2>/dev/null | HL_KEEP="$ak" python3 -I -c '
 import json, os, sys
 t = sys.stdin.read(); c = json.loads(t[t.find("{"):t.rfind("}") + 1])
-u = [i for i in c.get("identities", []) if i.get("name") == "mlflow-multi-user"]
-if len(u) != 1: sys.exit("no store user mlflow-multi-user")
+u = [i for i in c.get("identities", []) if i.get("name") == "mlflow_multi_user"]
+if len(u) != 1: sys.exit("no store user mlflow_multi_user")
 keys = [cr["accessKey"] for cr in u[0].get("credentials", [])]
 if keys != [os.environ["HL_KEEP"]]: sys.exit("its keys are not the Secret'"'"'s one (%d keys)" % len(keys))
 acts = sorted(u[0].get("actions", []))
-want = sorted(a + ":mlpipeline/mlflow-multi-user/*" for a in ("Read", "Write", "List", "Tagging"))
+want = sorted(a + ":mlpipeline/mlflow-multi-user/*" for a in ("Read", "Write", "List"))
 if acts != want: sys.exit("its actions: %s" % acts)'
 }
-no_secret_reads() {
-  kc get clusterrole mlflow -o json | jq -e '[.rules[] | select(.resources | index("secrets"))] | length == 0' >/dev/null
+# The server's own service account, both ways (C7): what the integration
+# needs, and none of what would let a compromised server reach further.
+SERVER=system:serviceaccount:kubeflow:mlflow
+server_rights() {
+  local bad=() n
+  hl_can "$SERVER" list namespaces || bad+=("cannot list namespaces")
+  hl_can "$SERVER" create subjectaccessreviews.authorization.k8s.io || bad+=("cannot create subjectaccessreviews")
+  hl_cannot "$SERVER" get secrets --all-namespaces || bad+=("reads Secrets in every namespace")
+  for n in kubeflow default; do hl_cannot "$SERVER" get secrets -n "$n" || bad+=("reads Secrets in $n"); done
+  hl_cannot "$SERVER" impersonate users || bad+=("impersonates users")
+  hl_cannot "$SERVER" impersonate groups || bad+=("impersonates groups")
+  hl_cannot "$SERVER" impersonate serviceaccounts || bad+=("impersonates service accounts")
+  hl_cannot "$SERVER" create pods -n kubeflow || bad+=("creates pods")
+  (( ${#bad[@]} == 0 )) || { printf '%s\n' "${bad[@]}"; return 1; }
+}
+# Its policy only walls it while its sidecar runs.
+sidecar() {
+  kc -n "$ns" get pods -l app.kubernetes.io/name=mlflow,app.kubernetes.io/component=server -o json | jq -e '
+    (.items | length) == 1 and all(.items[]; ([(.spec.initContainers // [])[], .spec.containers[] | .name] | index("istio-proxy")) != null)' >/dev/null
+}
+network_wall() {
+  kc -n "$ns" get networkpolicy mlflow -o json | jq -e '.spec.ingress[] | select(.ports == [{"protocol": "TCP", "port": 5000}])
+    | .from == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "istio-system"}}, "podSelector": {"matchLabels": {"app": "istio-ingressgateway"}}}]' >/dev/null
 }
 gateway_only() {
   kc -n "$ns" get authorizationpolicy.security.istio.io mlflow -o json | jq -e --arg p "$GATEWAY_SA" '
@@ -119,9 +146,11 @@ health() {
 hl_check "MLflow server Available" available
 hl_check "it runs images/mlflow-kubeflow at this commit's pins" our_image
 hl_check "Secret mlflow-multi-user-s3 has both keys" secret_keys
-hl_check "store user mlflow-multi-user holds the Secret's key alone, and is allowed mlpipeline/mlflow-multi-user/ alone" store_user
-hl_check "the server's ClusterRole reads no Secrets (no per-namespace artifact credentials)" no_secret_reads
-hl_check "only the ingress gateway reaches the server (AuthorizationPolicy mlflow, by mesh identity)" gateway_only
+hl_check "store user mlflow_multi_user holds the Secret's key alone, and is given mlpipeline/mlflow-multi-user/ alone" store_user
+hl_check "the server's service account lists namespaces and asks access reviews, and is refused Secrets, impersonation and pods" server_rights
+hl_check "only the ingress gateway reaches the server: AuthorizationPolicy mlflow admits its mesh identity alone" gateway_only
+hl_check "... and the server runs its sidecar, which enforces that policy" sidecar
+hl_check "... and NetworkPolicy mlflow admits the gateway's pods alone to port 5000" network_wall
 hl_check "no MLflowConfig CRD (a namespace cannot point MLflow at storage of its own)" no_config_crd
 
 names=""
@@ -216,80 +245,133 @@ YAML
     hl_check "smoke: refused: B's default-editor reading A's experiment, run or artifact, or writing into A's run, asking in A or in B (also once B has an experiment of the same name); B's own works" step others
     hl_check "smoke: A's view-only contributor reads A's run and artifact, and is refused making an experiment or an artifact" step viewer
     hl_check "smoke: refused: a request without a workspace" step unscoped
+    hl_check "smoke: A lists its run's artifacts through MLflow; B is refused them, in either workspace" step list
+    hl_check "smoke: refused: B registering a model version that would read A's artifacts (an s3:// source, A's run's artifact root, a runs: URI of A's run); A registers its own and reads it back" step model
+    # The server stages a proxied artifact whole in /tmp: a big one must not
+    # evict it.
+    big() {
+      local before after
+      before="$(kc -n "$ns" get pods -l app.kubernetes.io/name=mlflow,app.kubernetes.io/component=server -o jsonpath='{.items[0].metadata.uid} {.items[0].status.containerStatuses[?(@.name=="mlflow")].restartCount}')"
+      step big || return 1
+      after="$(kc -n "$ns" get pods -l app.kubernetes.io/name=mlflow,app.kubernetes.io/component=server -o jsonpath='{.items[0].metadata.uid} {.items[0].status.containerStatuses[?(@.name=="mlflow")].restartCount}')"
+      [[ "$before" == "$after" ]] || { echo "the server was replaced or restarted: $before -> $after"; return 1; }
+    }
+    hl_check "smoke: A uploads 200 MiB through MLflow and reads it back; the server is neither restarted nor evicted" big
 
-    # Around the gateway: a pod in A (in the mesh, so it has an identity)
-    # calls the server directly, claiming to be A's default-editor.
-    direct() {
-      local i ph got
-      kc -n "$A" create -f - >/dev/null <<YAML || return 1
-apiVersion: v1
-kind: Pod
-metadata: {name: hl-smoke-direct, labels: {${HL_SMOKE_LABEL}: "true"}}
-spec:
-  restartPolicy: Never
-  automountServiceAccountToken: false
-  activeDeadlineSeconds: 180
-  securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}
-  containers:
-  - name: main
-    image: $SMOKE_KUBECTL_IMAGE
-    command: [sh, -c, 'sleep 5; echo "GOT=\$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 -H "kubeflow-userid: system:serviceaccount:$A:default-editor" -H "X-MLFLOW-WORKSPACE: $A" -H "Content-Type: application/json" -d "{}" http://mlflow.kubeflow:5000/mlflow/api/2.0/mlflow/experiments/search)"']
-    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-YAML
-      for (( i = 0; i < 90; i++ )); do
-        ph="$(kc -n "$A" get pod hl-smoke-direct -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    # run_pod NAME SCRIPT [MESH] [SA] [IMAGE]: a pod in A that runs SCRIPT
+    # once; its log in $tmp/NAME.log. MESH false takes it out of the mesh.
+    run_pod() {
+      local name="$1" script="$2" mesh="${3:-true}" sa="${4:-}" image="${5:-$SMOKE_KUBECTL_IMAGE}" i ph
+      kc -n "$A" delete pod "$name" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+      HL_NAME="$name" HL_SCRIPT="$script" HL_MESH="$mesh" HL_SA="$sa" HL_IMAGE="$image" HL_LABEL="$HL_SMOKE_LABEL" python3 -I -c '
+import json, os
+spec = {"restartPolicy": "Never", "activeDeadlineSeconds": 300,
+        "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+        "containers": [{"name": "main", "image": os.environ["HL_IMAGE"], "command": ["sh", "-c", os.environ["HL_SCRIPT"]],
+                        "env": [{"name": "HOME", "value": "/tmp"}],
+                        "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}]}
+if os.environ["HL_SA"]:
+    spec["serviceAccountName"] = os.environ["HL_SA"]
+else:
+    spec["automountServiceAccountToken"] = False
+labels = {os.environ["HL_LABEL"]: "true"}
+if os.environ["HL_MESH"] == "false":
+    labels["sidecar.istio.io/inject"] = "false"
+print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": os.environ["HL_NAME"], "labels": labels}, "spec": spec}))' \
+        | kc -n "$A" create -f - >/dev/null || return 1
+      for (( i = 0; i < 150; i++ )); do
+        ph="$(kc -n "$A" get pod "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
         [[ "$ph" == Succeeded || "$ph" == Failed ]] && break
         sleep 2
       done
-      got="$(kc -n "$A" logs hl-smoke-direct -c main 2>/dev/null | sed -n 's/^GOT=//p')"
-      # 403 from the server's sidecar (Istio's RBAC); an answer in the 2xx
-      # range would mean the forged identity was believed.
-      [[ "$got" == 403 ]] || { echo "the server's answer to a direct call: '${got:-none}' (phase $ph)"; return 1; }
+      kc -n "$A" logs "$name" -c main > "$tmp/$name.log" 2>/dev/null || true
+      [[ "$ph" == Succeeded ]] || { echo "pod $name: phase ${ph:-none}: $(tail -3 "$tmp/$name.log")"; return 1; }
     }
-    hl_check "smoke: refused: a pod in A calling the server directly (not through the gateway) with a forged kubeflow-userid" direct
 
-    # Around MLflow: A's own store credentials and MLflow's prefix.
+    # Around the gateway: pods in A call the server directly, claiming to be
+    # A's default-editor. In the mesh (a mesh identity, not the gateway's),
+    # Istio answers 403 RBAC: access denied; out of it (no identity at all),
+    # the same or no answer. A 2xx would mean the forged identity was believed.
+    # shellcheck disable=SC2016   # expanded in the pod, not here
+    forge='code=$(curl -s -o /tmp/body -w "%{http_code}" --max-time 10 -H "kubeflow-userid: system:serviceaccount:'"$A"':default-editor" -H "X-MLFLOW-WORKSPACE: '"$A"'" -H "Content-Type: application/json" -d "{}" http://mlflow.kubeflow:5000/mlflow/api/2.0/mlflow/experiments/search); echo "GOT=$code"; echo "BODY=$(head -c 100 /tmp/body 2>/dev/null)"'
+    direct() {
+      local got body
+      run_pod hl-smoke-direct "sleep 5; $forge" || return 1
+      got="$(sed -n 's/^GOT=//p' "$tmp/hl-smoke-direct.log")"; body="$(sed -n 's/^BODY=//p' "$tmp/hl-smoke-direct.log")"
+      [[ "$got" == 403 && "$body" == "RBAC: access denied" ]] || { echo "in the mesh: $got '$body'"; return 1; }
+      run_pod hl-smoke-direct-plain "$forge" false || return 1
+      got="$(sed -n 's/^GOT=//p' "$tmp/hl-smoke-direct-plain.log")"
+      [[ "$got" == 403 || "$got" == 000 ]] || { echo "out of the mesh: $got"; return 1; }
+    }
+    hl_check "smoke: refused: pods in A calling the server directly with a forged kubeflow-userid, in the mesh (Istio: RBAC: access denied) and out of it" direct
+
+    # Around MLflow: A's own store key and MLflow's prefix. The object is
+    # first found where MLflow put it (the control), then asked for with A's key.
     s3_walled() {
-      local key i ph got
+      local key got
       key="$(python3 -I -c 'import json, sys; print("mlflow-multi-user/" + json.load(open(sys.argv[1]))["art_a"] + "/hello.txt")' "$tmp/state.json")" || return 1
-      kc -n "$A" create -f - >/dev/null <<YAML || return 1
-apiVersion: v1
-kind: Pod
-metadata: {name: hl-smoke-s3, labels: {${HL_SMOKE_LABEL}: "true", sidecar.istio.io/inject: "false"}}
-spec:
-  restartPolicy: Never
-  automountServiceAccountToken: false
-  activeDeadlineSeconds: 180
-  securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}
-  containers:
-  - name: main
-    image: $SMOKE_KUBECTL_IMAGE
-    env:
-    - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: mlpipeline-minio-artifact, key: accesskey}}}
-    - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: mlpipeline-minio-artifact, key: secretkey}}}
-    - {name: AWS_DEFAULT_REGION, value: us-east-1}
-    - {name: HOME, value: /tmp}
-    command: [sh, -c]
-    args:
-    - |
-      s3() { aws --endpoint-url http://seaweedfs.kubeflow:8333 s3api "\$@" >/dev/null 2>&1 && echo yes || echo no; }
-      echo "OWN=\$(s3 list-objects-v2 --bucket mlpipeline --prefix private-artifacts/$A/)"
-      echo "GET=\$(s3 get-object --bucket mlpipeline --key '$key' /tmp/x)"
-      echo "LIST=\$(aws --endpoint-url http://seaweedfs.kubeflow:8333 s3api list-objects-v2 --bucket mlpipeline --prefix mlflow-multi-user/ --query KeyCount --output text 2>/dev/null || echo denied)"
-    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-YAML
-      for (( i = 0; i < 90; i++ )); do
+      printf 'fs.ls -l /buckets/mlpipeline/%s\n' "$key" | kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell 2>/dev/null | grep -q 'hello.txt' \
+        || { echo "MLflow's artifact is not at $key, so a refusal there would prove nothing"; return 1; }
+      cat > "$tmp/s3.sh" <<SH
+s3() { aws --endpoint-url http://seaweedfs.kubeflow:8333 s3api "\$@" >/dev/null 2>&1 && echo yes || echo no; }
+echo "OWN=\$(s3 list-objects-v2 --bucket mlpipeline --prefix private-artifacts/$A/)"
+echo "GET=\$(s3 get-object --bucket mlpipeline --key '$key' /tmp/x)"
+echo "LIST=\$(s3 list-objects-v2 --bucket mlpipeline --prefix mlflow-multi-user/)"
+SH
+      HL_S3="$(cat "$tmp/s3.sh")" run_pod_s3 || return 1
+      got="$(cat "$tmp/hl-smoke-s3.log")"
+      grep -qx 'OWN=yes' <<<"$got" || { echo "A's store key does not even list A's own prefix, so its refusals prove nothing: $got"; return 1; }
+      grep -qx 'GET=no' <<<"$got" || { echo "A's store key read MLflow's object: $got"; return 1; }
+      grep -qx 'LIST=no' <<<"$got" || { echo "A's store key lists MLflow's prefix: $got"; return 1; }
+    }
+    # The same pod, with A's store credentials in its environment.
+    run_pod_s3() {
+      local i ph
+      kc -n "$A" delete pod hl-smoke-s3 --ignore-not-found --wait=true >/dev/null 2>&1 || true
+      HL_SCRIPT="$HL_S3" HL_IMAGE="$SMOKE_KUBECTL_IMAGE" HL_LABEL="$HL_SMOKE_LABEL" python3 -I -c '
+import json, os
+ref = lambda k: {"valueFrom": {"secretKeyRef": {"name": "mlpipeline-minio-artifact", "key": k}}}
+print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "hl-smoke-s3", "labels": {os.environ["HL_LABEL"]: "true", "sidecar.istio.io/inject": "false"}},
+  "spec": {"restartPolicy": "Never", "activeDeadlineSeconds": 300, "automountServiceAccountToken": False,
+    "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+    "containers": [{"name": "main", "image": os.environ["HL_IMAGE"], "command": ["sh", "-c", os.environ["HL_SCRIPT"]],
+      "env": [{"name": "AWS_ACCESS_KEY_ID", **ref("accesskey")}, {"name": "AWS_SECRET_ACCESS_KEY", **ref("secretkey")},
+              {"name": "AWS_DEFAULT_REGION", "value": "us-east-1"}, {"name": "HOME", "value": "/tmp"}],
+      "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}}]}}))' \
+        | kc -n "$A" create -f - >/dev/null || return 1
+      for (( i = 0; i < 150; i++ )); do
         ph="$(kc -n "$A" get pod hl-smoke-s3 -o jsonpath='{.status.phase}' 2>/dev/null || true)"
         [[ "$ph" == Succeeded || "$ph" == Failed ]] && break
         sleep 2
       done
-      got="$(kc -n "$A" logs hl-smoke-s3 2>/dev/null)"
-      # The control: the key does work, on A's own prefix.
-      grep -qx 'OWN=yes' <<<"$got" || { echo "A's store key does not even list A's own prefix, so its refusals prove nothing: $got"; return 1; }
-      grep -qx 'GET=no' <<<"$got" || { echo "A's store key read MLflow's object: $got"; return 1; }
-      grep -qE '^LIST=(denied|0|None)$' <<<"$got" || { echo "A's store key lists MLflow's prefix: $got"; return 1; }
+      kc -n "$A" logs hl-smoke-s3 > "$tmp/hl-smoke-s3.log" 2>/dev/null || true
+      [[ "$ph" == Succeeded ]]
     }
-    hl_check "smoke: refused: A's own store key reading or listing MLflow's prefix (MLflow's RBAC is the only way to its artifacts)" s3_walled
+    hl_check "smoke: refused: A's own store key reading or listing MLflow's prefix, where MLflow's artifact is (MLflow's RBAC is the only way to its artifacts)" s3_walled
+
+    # From a user's namespace, as a pipeline step would: the MLflow client in
+    # a pod in A, as A's default-editor, through the gateway's in-cluster
+    # address with the pod's own token.
+    client_py='import mlflow, os, tempfile
+os.environ["MLFLOW_TRACKING_TOKEN"] = open("/var/run/secrets/kubernetes.io/serviceaccount/token").read().strip()
+mlflow.set_tracking_uri("http://istio-ingressgateway.istio-system/mlflow")
+mlflow.set_workspace("'"$A"'")
+mlflow.set_experiment("hl-smoke-client")
+with mlflow.start_run() as run:
+    mlflow.log_param("from", "pod")
+    p = os.path.join(tempfile.mkdtemp(), "c.txt"); open(p, "w").write("from a pod\n")
+    mlflow.log_artifact(p)
+got = mlflow.get_run(run.info.run_id).data.params["from"]
+back = open(mlflow.artifacts.download_artifacts(run_id=run.info.run_id, artifact_path="c.txt")).read()
+assert (got, back) == ("pod", "from a pod\n"), (got, back)
+mlflow.delete_experiment(run.info.experiment_id)
+print("CLIENT-OK")'
+    client() {
+      run_pod hl-smoke-client "python -c '$client_py'" true default-editor "$("$HL_ROOT/images/mlflow-kubeflow/build.sh" --print-image)" \
+        || { tail -5 "$tmp/hl-smoke-client.log"; return 1; }
+      grep -qx CLIENT-OK "$tmp/hl-smoke-client.log" || { tail -5 "$tmp/hl-smoke-client.log"; return 1; }
+    }
+    hl_check "smoke: from a pod in A, as its default-editor: the MLflow client through the gateway's in-cluster address logs a run with a parameter and an artifact, and reads them back" client
   fi
 fi
 

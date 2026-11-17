@@ -22,6 +22,14 @@ spec:
   - ports:
     - protocol: TCP
       port: 5000
+    from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: istio-system
+      podSelector:
+        matchLabels:
+          app: istio-ingressgateway
+  - ports:
     - protocol: TCP
       port: 15020
     - protocol: TCP
@@ -162,7 +170,7 @@ spec:
       volumes:
       - name: tmp
         emptyDir:
-          sizeLimit: 128Mi
+          sizeLimit: 4Gi
       - name: mlflow-storage
         persistentVolumeClaim:
           claimName: mlflow
@@ -204,6 +212,8 @@ spec:
           value: kubeflow-userid
         - name: MLFLOW_K8S_AUTH_REMOTE_GROUPS_HEADER
           value: kubeflow-groups
+        - name: MLFLOW_CREATE_MODEL_VERSION_SOURCE_VALIDATION_REGEX
+          value: ^(models|runs|mlflow-artifacts):/
         - name: MLFLOW_S3_ENDPOINT_URL
           value: http://seaweedfs.kubeflow:8333
         - name: AWS_DEFAULT_REGION
@@ -227,7 +237,7 @@ spec:
         - name: mlflow-storage
           mountPath: /mlflow
         livenessProbe:
-          httpGet:
+          httpGet: &id001
             path: /mlflow/health
             port: http
             scheme: HTTP
@@ -252,6 +262,13 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
+        startupProbe:
+          httpGet: *id001
+          initialDelaySeconds: 0
+          timeoutSeconds: 1
+          periodSeconds: 5
+          successThreshold: 1
+          failureThreshold: 60
 ---
 apiVersion: security.istio.io/v1beta1
 kind: AuthorizationPolicy
@@ -311,7 +328,11 @@ spec:
   hosts:
   - '*'
   http:
-  - match:
+  - headers:
+      request:
+        remove:
+        - kubeflow-groups
+    match:
     - uri:
         prefix: /mlflow/
     - uri:

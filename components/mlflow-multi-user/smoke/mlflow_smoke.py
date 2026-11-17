@@ -18,7 +18,12 @@ Steps:
     viewer     A's view-only contributor reads A's run and artifact, and is
                refused making an experiment
     unscoped   a request without a workspace is refused, not given one
-    cleanup    deletes what own and others made (the purge is verify's)
+    list       A lists its run's artifacts through MLflow; B is refused
+    model      B cannot register a model version that reads A's artifacts
+               (an s3:// source, A's run's artifact root, a runs: URI of A's
+               run); A registers its own run's artifacts and reads one back
+    big        A uploads 200 MiB through MLflow and reads it back
+    cleanup    deletes what the steps made
 """
 
 import json
@@ -91,10 +96,13 @@ def expect(cond, what):
         problems.append(what)
 
 
-def refused(status):
-    # 401/403: not allowed; 404: not found in that workspace. Anything in
-    # the 2xx range is an answer, which is what must not happen.
-    return status in (401, 403, 404)
+def refused(status, answer=b""):
+    # 401/403: not allowed; 404: not found in that workspace; 400 only as
+    # MLflow's refusal of a path into another workspace. Anything in the 2xx
+    # range is an answer, which is what must not happen.
+    text = answer if isinstance(answer, (bytes, str)) else json.dumps(answer)
+    text = text.decode(errors="replace") if isinstance(text, bytes) else text
+    return status in (401, 403, 404) or (status == 400 and "workspace" in text.lower())
 
 
 def artifact_path(uri):
@@ -146,11 +154,16 @@ elif STEP == "others":
             st, r = call("b", "GET", "/api/2.0/mlflow/runs/get", ws, query={"run_id": s["run_a"]})
             expect(refused(st), f"B read A's run asking in workspace {ws}: {st}")
             st, r = call("b", "GET", art, ws)
-            expect(refused(st) and r != s["body_a"].encode(), f"B read A's artifact asking in workspace {ws}: {st}")
+            expect(refused(st, r) and r != s["body_a"].encode(), f"B read A's artifact asking in workspace {ws}: {st} {str(r)[:120]}")
             st, r = call("b", "PUT", f"/api/2.0/mlflow-artifacts/artifacts/{s['art_a']}/planted.txt", ws, raw=b"planted\n")
-            expect(refused(st), f"B wrote into A's run's artifacts asking in workspace {ws}: {st}")
+            expect(refused(st, r), f"B wrote into A's run's artifacts asking in workspace {ws}: {st} {str(r)[:120]}")
             st, r = call("b", "POST", "/api/2.0/mlflow/runs/log-parameter", ws, {"run_id": s["run_a"], "key": "planted", "value": "1"})
             expect(refused(st), f"B logged a parameter to A's run asking in workspace {ws}: {st}")
+        # The same path without its workspace prefix, asked in B: MLflow
+        # resolves it under B's own, where there is nothing.
+        bare = s["art_a"].split("/", 2)[2] if s["art_a"].startswith("workspaces/") else s["art_a"]
+        st, r = call("b", "GET", f"/api/2.0/mlflow-artifacts/artifacts/{bare}/hello.txt", B)
+        expect(st == 404, f"B asking for A's path without its workspace, in B: {st} {str(r)[:120]}")
         # B's search in its own workspace lists its own experiment, not A's.
         st, r = call("b", "POST", "/api/2.0/mlflow/experiments/search", B, {"max_results": 1000})
         ids = [e["experiment_id"] for e in (r.get("experiments") or [])] if st == 200 else []
@@ -177,9 +190,75 @@ elif STEP == "viewer":
 
 elif STEP == "unscoped":
     st, r = call("a", "POST", "/api/2.0/mlflow/experiments/search", None, {"max_results": 10})
-    expect(st >= 400, f"a search without a workspace was answered: {st}")
+    expect(st == 400 and "workspace" in json.dumps(r).lower(), f"a search without a workspace: {st} {str(r)[:160]}")
+
+elif STEP == "list":
+    if "run_a" not in s:
+        problems.append("nothing of A's to list (the own step failed)")
+    else:
+        st, r = call("a", "GET", "/api/2.0/mlflow/artifacts/list", A, query={"run_id": s["run_a"]})
+        files = [f["path"] for f in (r.get("files") or [])] if st == 200 else []
+        expect("hello.txt" in files, f"A cannot list its run's artifacts: {st} {files}")
+        st, r = call("a", "GET", "/api/2.0/mlflow-artifacts/artifacts", A, query={"path": s["art_a"]})
+        text = json.dumps(json.loads(r)) if st == 200 else ""
+        expect("hello.txt" in text, f"A cannot list its artifacts through the proxy: {st} {str(r)[:120]}")
+        for ws in (A, B):
+            st, r = call("b", "GET", "/api/2.0/mlflow/artifacts/list", ws, query={"run_id": s["run_a"]})
+            expect(refused(st, r), f"B listed A's run's artifacts asking in workspace {ws}: {st}")
+            st, r = call("b", "GET", "/api/2.0/mlflow-artifacts/artifacts", ws, query={"path": s["art_a"]})
+            expect(refused(st, r) and b"hello.txt" not in (r if isinstance(r, bytes) else b""), f"B listed A's artifacts through the proxy asking in {ws}: {st}")
+
+elif STEP == "model":
+    if "run_a" not in s:
+        problems.append("nothing of A's to register (the own step failed)")
+    else:
+        m = f"{name}-m"
+        root = "mlflow-artifacts:/" + s["art_a"]
+        for who, ws in (("a", A), ("b", B)):
+            st, r = call(who, "POST", "/api/2.0/mlflow/registered-models/create", ws, {"name": m})
+            expect(st == 200, f"{ws} could not make a registered model: {st} {str(r)[:160]}")
+        # The control: A registers its own run's artifacts and reads one.
+        st, r = call("a", "POST", "/api/2.0/mlflow/model-versions/create", A, {"name": m, "source": root, "run_id": s["run_a"]})
+        expect(st == 200, f"A could not register its own run's artifacts: {st} {str(r)[:200]}")
+        if st == 200:
+            v = r["model_version"]["version"]
+            st, r = call("a", "GET", "/model-versions/get-artifact", A, query={"name": m, "version": v, "path": "hello.txt"})
+            expect(st == 200 and r == s["body_a"].encode(), f"A cannot read its model version's artifact: {st} {str(r)[:120]}")
+        # B's attempts, each refused at create, or yielding nothing at read.
+        for src, run in (("s3://mlpipeline/mlflow-multi-user/" + s["art_a"], None),
+                         ("s3://mlpipeline/mlflow-multi-user", None),
+                         (root, s["run_a"]),
+                         (f"runs:/{s['run_a']}/", s["run_a"])):
+            body = {"name": m, "source": src}
+            if run:
+                body["run_id"] = run
+            st, r = call("b", "POST", "/api/2.0/mlflow/model-versions/create", B, body)
+            if st == 200:
+                v = r["model_version"]["version"]
+                st2, r2 = call("b", "GET", "/model-versions/get-artifact", B, query={"name": m, "version": v, "path": "hello.txt"})
+                expect(st2 != 200 and s["body_a"].encode() not in (r2 if isinstance(r2, bytes) else b""),
+                       f"B read A's artifact through a model version with source {src}: {st2}")
+            else:
+                expect(st in (400, 403, 404), f"B's model version with source {src}: {st} {str(r)[:160]}")
+        s["models"] = m
+    save(s)
+
+elif STEP == "big":
+    if "art_a" not in s:
+        problems.append("no run of A's to upload into (the own step failed)")
+    else:
+        blob = (b"0123456789abcdef" * 65536) * 200   # 200 MiB
+        path = f"/api/2.0/mlflow-artifacts/artifacts/{s['art_a']}/big.bin"
+        st, r = call("a", "PUT", path, A, raw=blob)
+        expect(st == 200, f"A could not upload 200 MiB: {st} {str(r)[:160]}")
+        if st == 200:
+            st, r = call("a", "GET", path, A)
+            expect(st == 200 and len(r) == len(blob) and r == blob, f"A did not read its 200 MiB back: {st} {len(r) if isinstance(r, bytes) else r}")
 
 elif STEP == "cleanup":
+    if s.get("models"):
+        for who, ws in (("a", A), ("b", B)):
+            call(who, "DELETE", "/api/2.0/mlflow/registered-models/delete", ws, {"name": s["models"]})
     for who, ws, key in (("a", A, "exp_a"), ("b", B, "exp_b")):
         if s.get(key):
             st, r = call(who, "POST", "/api/2.0/mlflow/experiments/delete", ws, {"experiment_id": s[key]})

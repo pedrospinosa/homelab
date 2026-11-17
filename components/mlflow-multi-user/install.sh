@@ -4,7 +4,8 @@
 # (spec P4-7). First what no manifest may hold (C8): the store credentials
 # MLflow proxies artifacts with, as the Secret kubeflow/mlflow-multi-user-s3
 # (random, made once and kept) and a SeaweedFS user of its own holding that
-# key and nothing else, allowed only MLflow's prefix of the bucket. Then, on a
+# key and nothing else, allowed MLflow's prefix of the bucket (and what the
+# bucket's own policy lets every key list: see the README). Then, on a
 # GITOPS=1 profile, the component's Argo CD Application (C13), or on a
 # profile a person syncs, a word that it is not installed yet; elsewhere the
 # files in order. Server-side apply throughout. Fetches nothing; safe to
@@ -17,7 +18,10 @@ hl_load_profile
 hl_require jq openssl python3-yaml
 m="$HL_ROOT/components/mlflow-multi-user/manifests"
 ns=kubeflow
-user=mlflow-multi-user
+# A name no namespace can have: the Pipelines profile controller gives every
+# namespace a store user of the namespace's name, and would hand a Profile
+# called mlflow-multi-user a key to this one (found by the independent review).
+user=mlflow_multi_user
 secret=mlflow-multi-user-s3
 # The prefix MLflow writes under. Not artifacts/ or shared/, which every
 # namespace's own store user may read: MLflow's RBAC must be the only way in.
@@ -59,7 +63,7 @@ weed() { kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/n
 ak="$(kc -n "$ns" get secret "$secret" -o jsonpath='{.data.accesskey}' | base64 -d)" || die "mlflow-multi-user: cannot read its Secret"
 sk="$(kc -n "$ns" get secret "$secret" -o jsonpath='{.data.secretkey}' | base64 -d)" || die "mlflow-multi-user: cannot read its Secret"
 [[ -n "$ak" && -n "$sk" ]] || die "mlflow-multi-user: Secret $ns/$secret lacks accesskey or secretkey"
-printf 's3.configure -user %s -access_key %s -secret_key %s -actions Read,Write,List,Tagging -buckets mlpipeline/%s/* -apply\n' \
+printf 's3.configure -user %s -access_key %s -secret_key %s -actions Read,Write,List -buckets mlpipeline/%s/* -apply\n' \
   "$user" "$ak" "$sk" "$prefix" | weed || die "mlflow-multi-user: cannot give the store user $user its key"
 unset sk
 # One key: the Secret's. The store keeps every key a user was ever given
