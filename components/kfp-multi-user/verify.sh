@@ -199,7 +199,12 @@ if (( smoke )); then
     done
     # And their store users, which deleting a Profile leaves (with every key
     # the user was given) in SeaweedFS.
+    # Only one that exists: before the smoke test there is none, and
+    # deleting a user the store does not have is an error to `weed shell`.
+    local have
+    have="$(store_keys | awk '{print $1}' | sort -u)" || { err "smoke cleanup: could not list the store's users"; have=""; }
     for p in "$A" "$B"; do
+      grep -qxF "$p" <<<"$have" || continue
       printf 's3.configure -user %s -delete -apply\n' "$p" | kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1 \
         || err "smoke cleanup: could not delete $p's store user"
     done
