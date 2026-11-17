@@ -18,6 +18,9 @@
 kfp_store_orphans() {
   local have
   have="$(kc get namespaces -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')" || return 1
+  # An answer without the store's own namespace is not the cluster's list:
+  # with it, every user would look orphaned, and install.sh deletes those.
+  grep -qxF kubeflow <<<"$have" || return 1
   kc -n kubeflow exec deploy/seaweedfs -c seaweedfs -- sh -c 'echo s3.configure | weed shell' 2>/dev/null | HL_NAMESPACES="$have" python3 -I -c '
 import json, os, sys
 t = sys.stdin.read(); c = json.loads(t[t.find("{"):t.rfind("}") + 1])
