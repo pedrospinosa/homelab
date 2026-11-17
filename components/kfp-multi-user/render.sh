@@ -138,7 +138,7 @@ assert sync.count(gate) == 1, "upstream's sync no longer starts with the pipelin
 sync = sync.replace(gate, gate + "\n            self.ensure_bucket_list_policy(S3_BUCKET_NAME)\n")
 code[0]["data"]["sync.py"] = sync
 
-# No v1 pipelines (BLOCK_V1_PIPELINES, new in 2.16.1): dagship submits v2
+# No v1 pipelines (BLOCK_V1_PIPELINES, new in KFP_VERSION): dagship submits v2
 # only, and v1's cache server keys a step on its template alone, cluster
 # wide, so one person's v1 pod could fill another's v1 cache. With no v1
 # runs there is nobody to fill it for.
