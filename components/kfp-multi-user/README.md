@@ -78,7 +78,35 @@ render rather than the cluster.
    submits v2 only. v1's cache server keys a step on its template alone,
    cluster-wide, so one person's v1 pod could fill another's v1 cache; with
    no v1 runs there is nobody to fill it for.
-8. **The gateway serves MLMD's reads only** (`manifests/04-gateway.yaml`,
+8. **Artifacts only through each namespace's own artifact server.**
+   Upstream's UI server serves `/pipeline/artifacts/...` with the store
+   administrator's key and checks nobody's permission: on `platform-test`,
+   one person read another's run output so (the key is in the shared
+   MLMD). Here `ARTIFACTS_PROXY_ENABLED` is on, so a request naming a
+   namespace goes to that namespace's `ml-pipeline-ui-artifact` (made by the
+   Pipelines profile controller, with the namespace's own store user), which
+   the namespace's Istio policy opens to its owner and contributors only.
+   And the UI server no longer has the administrator's key, so a request
+   naming no namespace has nothing to read with. The cost: logs the UI shows
+   from Argo's archive (a step whose pod is already gone) no longer load;
+   a live pod's logs do, and the UI checks the namespace for those.
+9. **People only read Viewers.** A Viewer carries a pod template that the
+   viewer controller runs in the namespace: upstream lets `kubeflow-view`
+   create them, so a view-only contributor ran a pod of their own as the
+   namespace's `default-editor` (seen on `platform-test`). The UI server
+   still makes Viewers (TensorBoard), with its own service account and pod
+   template, after asking the API server whether the person may.
+10. **Only Kubeflow Pipelines labels a Workflow with a run.** The
+    persistence agent reports a Workflow's state to the run its
+    `pipeline/runid` label names, wherever the Workflow is: a Workflow made
+    in one's own namespace with another person's run id turned that run from
+    succeeded to FAILED (seen on `platform-test`). A ValidatingAdmissionPolicy
+    (`kfp-run-label`) refuses setting or changing that label to anyone but the
+    `kubeflow` namespace's service accounts; a step runs as its namespace's.
+11. **KFP 2.18's per-namespace policy**, with `s3:DeleteObject`, which
+    2.16.1's lacks (nobody could delete even their own objects), put on every
+    sync (`patches/ensure_user_policy.py`), so a namespace made before gets it.
+12. **The gateway serves MLMD's reads only** (`manifests/04-gateway.yaml`,
    an Istio policy refusing every `/ml_metadata` call but `Get*`). The
    Pipelines UI only reads. Through a write, a person could point another
    person's cached step at data of their own (below).
@@ -95,8 +123,18 @@ baseline forbids sharing the host's process namespace.)
   which the API server, the UI server and the Pipelines profile controller
   use. If it is lost, `up` makes a new one and restarts whatever of them
   started before it (decided from the pods' ages, so a run cut short is
-  finished by the next); SeaweedFS takes the new key at start. The
-  namespaces' own users are unaffected.
+  finished by the next); SeaweedFS takes the new key at start. Three things
+  found doing that on `platform-test`, which `up` now handles and `verify`
+  asserts:
+  - SeaweedFS keeps every key a user was ever given, so the replaced key
+    stayed an administrator's. `up` deletes every key of a store user but
+    the one its Secret holds; that also removes the extra keys concurrent
+    syncs give a namespace's user.
+  - SeaweedFS's IAM API, which makes a namespace's store user, keeps the
+    keys it read at start, and the new administrator key arrives just after
+    (postStart): new Profiles got no store user. `up` restarts SeaweedFS
+    until IAM takes the key.
+  - The namespaces' own users are unaffected.
 - `mysql-secret`: MySQL's root. **MySQL keeps the password it was first
   started with**, so once its volume exists a lost Secret cannot be made
   again: `install.sh` refuses, saying so. Restore the Secret, or delete the
@@ -126,6 +164,11 @@ baseline forbids sharing the host's process namespace.)
   name follows from an email). Someone who copied their namespace's store
   credentials keeps using them until the store user is removed by hand
   (`weed shell`, `s3.configure -user <namespace> -delete -apply`).
+- **Listing the shared prefixes needs no credentials.** KFP 2.18's bucket
+  policy allows its listings to any principal, so a pod that reaches the
+  store lists the bucket's top level, `artifacts/` and `shared/` without a
+  key: names that every logged-in person's pods list anyway. Reading,
+  writing, and listing a namespace's prefix are refused (asserted).
 - **The images** are upstream's tags, like every distribution image, but
   SeaweedFS's.
 
@@ -160,6 +203,18 @@ baseline forbids sharing the host's process namespace.)
 
 ## What has gone wrong before
 
+- **The independent review's findings (before merge), each checked on
+  `platform-test` first:** the UI's artifact bridge read anyone's artifact
+  (patch 8); a Viewer ran a view-only contributor's pod as an editor
+  (patch 9); a Workflow labelled with another person's run rewrote its state
+  (patch 10); MLMD was writable through the gateway (patch 12); a replaced
+  administrator key stayed valid, and IAM refused the new one (Secrets).
+  Also: the smoke now asserts the store's other ports, its IAM API through
+  S3, requests without credentials, B's refusals by Kubeflow Pipelines with
+  B's own namespace as the control, and that A's own delete works (2.16.1's
+  policy had none, so "B's object cannot be deleted" proved nothing); its
+  run is not cached (a hit wrote nothing under the run's id) and its objects
+  are deleted. Not changed: MLMD stays writable by steps (accepted, above).
 - **A step could not list its own input** with SeaweedFS 4.51 (patch 3).
   My first smoke checks did not see it: they asserted that listing another
   namespace's prefix was refused, which held only because all listing was
