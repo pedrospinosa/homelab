@@ -142,6 +142,12 @@ hl_check "the dashboard, the Profile controller and the PodDefaults webhook roll
 hl_check "cert-manager injected the PodDefaults webhook's CA" ca_injected
 hl_check "each listed person has their Profile, a namespace bound to them, and its gateway policy (P4-4)" listed
 hl_check "every Profile's namespace enforces Pod Security baseline or stricter" pod_security
+walled() {
+  local open
+  open="$(dashboard_open_namespaces)" || return 1
+  [[ -z "$open" ]] || { echo "without NetworkPolicy $DASHBOARD_WALL as install.sh makes it: ${open//$'\n'/ }"; return 1; }
+}
+hl_check "every Profile's namespace walls its pods labelled out of the mesh from other namespaces (NetworkPolicy $DASHBOARD_WALL)" walled
 hl_check "refused for each listed person: changing their namespace, making a Profile, pods in kubeflow" owners_kept_in
 hl_check "through the gateway, a token reaches the dashboard" dashboard
 (( HL_LAST_OK )) && hl_check "the dashboard sees the token's identity, with no namespace of its own" as_itself
@@ -170,15 +176,7 @@ if (( smoke )); then
     # namespace a store user, which outlives it (components/kfp-multi-user).
     # Deleted once the namespace is gone: one deleted earlier comes back.
     if kc -n kubeflow get deploy kubeflow-pipelines-profile-controller >/dev/null 2>&1; then
-      kc wait --for=delete "namespace/$ns" --timeout=120s >/dev/null 2>&1 || true
-      local gone
-      if kc get namespace "$ns" >/dev/null 2>&1; then
-        err "smoke cleanup: namespace $ns is still being deleted; its store user goes at the next up"
-      elif ! gone="$(kfp_store_orphans)"; then
-        err "smoke cleanup: could not list the store's users"
-      elif grep -qxF "$ns" <<<"$gone"; then
-        kfp_store_user_delete "$ns" || err "smoke cleanup: could not delete $ns's store user"
-      fi
+      kfp_store_forget "$ns"
     fi
     rm -rf "$tmp"
   }

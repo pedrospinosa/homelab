@@ -118,6 +118,22 @@ pod in their namespace owns the node, and on kind the cluster
 namespace but never puts back one changed later; `install.sh` does, and
 `hl diff` reports it.
 
+Added by `install.sh`, in every Profile namespace: the NetworkPolicy
+`outside-the-mesh`. The namespace's Istio policy (the Profile controller's
+`ns-owner-access-istio`) admits the namespace itself and its owner at the
+gateway, but only a pod with a sidecar enforces it. A pod labelled out of
+the mesh (`sidecar.istio.io/inject: "false"`, as every TrainJob rank is,
+`components/trainer-multi-user`) answered any pod in the cluster: seen on
+`platform-test`, where a pod in another person's namespace read a rank's
+port. The NetworkPolicy gives those pods the same wall: their own namespace
+only. It selects by label (`sidecar.istio.io/inject` with any value but
+`"true"`), which is all a NetworkPolicy can do: a pod taken out of the mesh
+by the annotation of that name is not covered. It is not in git because it
+lives in namespaces named after people (as the Profiles are not, section
+12). A person may delete or change the one in their own namespace, or add a
+wider one, which opens their own pods; `up` replaces a changed one and
+`hl diff` reports it.
+
 ## What is in it
 
 | File | What |
@@ -160,10 +176,12 @@ namespace but never puts back one changed later; `install.sh` does, and
   CA (until then no pod can start in a Profile's namespace: the webhook
   fails closed). It applies the Profiles, taking back any field changed by
   hand, waits until each is in place as `verify` judges it (`lib.sh`), and
-  puts Pod Security `baseline` back on a Profile namespace that lost it.
+  puts Pod Security `baseline` back on a Profile namespace that lost it,
+  and the NetworkPolicy `outside-the-mesh` on one without it.
 - `drift.sh` (part of `hl diff`): a listed person's Profile missing, owned
   by someone else, or whose namespace is not theirs; one made from the list
-  whose person left it; a Profile namespace below Pod Security `baseline`.
+  whose person left it; a Profile namespace below Pod Security `baseline`,
+  or without the NetworkPolicy `outside-the-mesh` as `install.sh` makes it.
   It names Profiles, and a Profile's name is close to its owner's email:
   redact them from evidence taken on `platform` (section 6 puts `hl diff`
   output in PR descriptions).
@@ -171,7 +189,7 @@ namespace but never puts back one changed later; `install.sh` does, and
   - the three Deployments rolled out and the CA injected;
   - each listed person has their Profile, namespace, binding and gateway
     policy, and every Profile's namespace enforces Pod Security `baseline`
-    or stricter;
+    or stricter and carries the NetworkPolicy `outside-the-mesh`;
   - refused for each listed person (impersonated): changing their
     namespace (so its Pod Security label), making a Profile, pods in
     `kubeflow`;

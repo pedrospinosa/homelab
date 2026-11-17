@@ -1,0 +1,36 @@
+# Two nodes of one TrainJob reach each other the way torch's rendezvous
+# does: rank 1 connects to rank 0 by its pod name, on the port the runtime
+# announces (PET_MASTER_ADDR, PET_MASTER_PORT), which no Service declares.
+# Rank 0 keeps answering for a while, so verify.sh can also ask it from a pod
+# in another namespace (refused) and from one in its own (answered). No
+# torch: the stock image is 3 GB, and --smoke=heavy runs the real thing.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  labels:
+    homelab.dagship.io/smoke: "true"
+  name: hl-smoke-ranks
+  namespace: ${NS}
+spec:
+  runtimeRef:
+    name: torch-distributed
+  activeDeadlineSeconds: 420
+  trainer:
+    image: ${SMOKE_KUBECTL_IMAGE}
+    numNodes: 2
+    command: ["sh", "-c"]
+    args:
+      - |
+        if [ "$PET_NODE_RANK" = 0 ]; then
+          (while true; do echo hello-from-rank0 | nc -l -p "$PET_MASTER_PORT"; done) &
+          sleep 360
+        else
+          for i in $(seq 60); do
+            got="$(nc -w 5 "$PET_MASTER_ADDR" "$PET_MASTER_PORT" </dev/null 2>/dev/null)"
+            [ "$got" = hello-from-rank0 ] && break
+            sleep 3
+          done
+          [ "$got" = hello-from-rank0 ] || { echo "rank 1 never reached rank 0 at $PET_MASTER_ADDR:$PET_MASTER_PORT"; exit 1; }
+          echo RANKS-MET
+          sleep 360
+        fi

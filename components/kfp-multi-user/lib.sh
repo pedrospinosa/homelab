@@ -50,3 +50,20 @@ for i in c.get("identities", []):
 kfp_store_user_delete() {
   printf 's3.configure -user %s -delete -apply\n' "$1" | kc -n kubeflow exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1
 }
+
+# kfp_store_forget NAMESPACE...: for a smoke test's throwaway Profiles, once
+# they are deleted: wait for each namespace to go, then delete its store
+# user. One deleted earlier comes back (above). Says so when it could not,
+# and never fails: it runs in cleanups.
+kfp_store_forget() {
+  local n gone
+  for n in "$@"; do kc wait --for=delete "namespace/$n" --timeout=180s >/dev/null 2>&1 || true; done
+  gone="$(kfp_store_orphans)" || { err "smoke cleanup: could not list the store's users"; return 0; }
+  for n in "$@"; do
+    if kc get namespace "$n" >/dev/null 2>&1; then
+      err "smoke cleanup: namespace $n is still being deleted; its store user goes at the next up"
+    elif grep -qxF "$n" <<<"$gone"; then
+      kfp_store_user_delete "$n" || err "smoke cleanup: could not delete $n's store user"
+    fi
+  done
+}

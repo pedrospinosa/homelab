@@ -88,6 +88,14 @@ while read -r n l; do
   ok "dashboard: namespace $n enforced Pod Security '$l'; baseline again"
 done <<<"$weak"
 
+# And the wall around each one's pods outside the mesh (lib.sh).
+open="$(dashboard_open_namespaces)" || die "dashboard: cannot read the Profile namespaces' NetworkPolicies"
+while read -r n; do
+  [[ -n "$n" ]] || continue
+  dashboard_wall "$n" || die "dashboard: cannot put NetworkPolicy $DASHBOARD_WALL in namespace $n"
+  ok "dashboard: namespace $n: NetworkPolicy $DASHBOARD_WALL in place (its pods outside the mesh answer their own namespace only)"
+done <<<"$open"
+
 # Profiles from the list whose person is no longer on it: kept (deleting one
 # deletes its namespace and everything in it), reported.
 gone="$(kc get profiles.kubeflow.org -l homelab.dagship.io/users-list=true -o json | jq -r --argjson want "$desired" '
