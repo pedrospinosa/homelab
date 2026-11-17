@@ -2,7 +2,8 @@
 #
 # install.sh — Kubeflow Trainer and JobSet for the platform profiles (spec
 # P4-7). On a GITOPS=1 profile it applies the component's Argo CD
-# Application and waits for Argo CD (C13); there is no Secret to create.
+# Application and waits for Argo CD (C13), or on a profile a person syncs
+# says that it is not installed yet; there is no Secret to create.
 # Elsewhere it applies the files in order, waiting for each controller: the
 # runtimes go through Trainer's admission webhook. Server-side apply
 # throughout (the CRDs are too large for client-side). Fetches nothing; safe
@@ -21,10 +22,16 @@ kc get clusterrole kubeflow-edit >/dev/null 2>&1 \
 
 if hl_gitops; then
   hl_app_install trainer-multi-user
+  # On a profile a person syncs (platform), the Application is applied and
+  # nothing is installed until they do.
+  if [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]] && ! kc -n kubeflow-system get deploy kubeflow-trainer-controller-manager >/dev/null 2>&1; then
+    info "trainer-multi-user: not installed yet (sync its Application, then run up again)"
+    exit 0
+  fi
 else
   hl_restore_replicas "$m/03-trainer.yaml"
   hl_apply -f "$m/01-crds.yaml" >/dev/null
-  kc wait --for=condition=Established --timeout=120s -f "$m/01-crds.yaml" >/dev/null
+  hl_crds_established -f "$m/01-crds.yaml" || die "trainer-multi-user: its CRDs were not established in 2 min"
   hl_apply -f "$m/02-cluster.yaml" -f "$m/03-trainer.yaml" >/dev/null
 fi
 kc -n kubeflow-system rollout status deploy/jobset-controller-manager --timeout=300s >/dev/null

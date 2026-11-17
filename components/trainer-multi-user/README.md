@@ -31,7 +31,7 @@ account to, in that Profile's namespace only.
 |---|---|---|
 | Owner, edit contributor, `default-editor` (what a pipeline step runs as) | create, patch, watch and delete TrainJobs; read their pods and logs; read runtimes | nothing |
 | View contributor | read TrainJobs and runtimes | nothing |
-| Anyone | not: JobSets, updating a TrainJob, creating a runtime | not: a `ClusterTrainingRuntime` |
+| Anyone | not: JobSets, creating a runtime | not: a `ClusterTrainingRuntime` |
 
 dagship's dispatcher Role (`deploy/kubeflow-trainer/rbac.yaml`) is not
 installed: `kubeflow-trainer-edit` grants all of it, and `render.sh` fails if
@@ -64,7 +64,9 @@ What that costs, and what replaces it:
   `components/dashboard` now puts the NetworkPolicy `outside-the-mesh` in
   every Profile namespace: a pod labelled out of the mesh answers its own
   namespace only. `verify.sh --smoke` asks a rank from another namespace
-  (refused) and from its own (answered).
+  (refused) and from its own (answered, before and after). It covers pods
+  out of the mesh by label, as these are; one a person takes out by
+  annotation is theirs to wall.
 - **A TrainJob pod has no mesh identity.** It reaches the store's S3 port,
   which admits any pod and then asks for the namespace's own credentials
   (`verify.sh --smoke`). A service that admits by mesh identity would
@@ -82,9 +84,9 @@ What that costs, and what replaces it:
 | `manifests/03-trainer.yaml` | The two controllers, in `kubeflow-system` (`components/istio`'s namespace). |
 | `manifests/04-runtimes.yaml` | The distribution's runtimes, pods outside the mesh. |
 | `manifests/05-dagship.yaml` | `dagship-torch`, pods outside the mesh. |
-| `install.sh` | On a GitOps profile, the Application, then waits for both controllers. Elsewhere applies the files in order. |
+| `install.sh` | On a GitOps profile, the Application, then waits for both controllers (on a profile a person syncs, it says the component is not installed until they do). Elsewhere applies the files in order. |
 | `verify.sh` | Below. |
-| `uninstall.sh` | Deletes every TrainJob, then the component, CRDs included. Lists the TrainJobs and asks first. |
+| `uninstall.sh` | Deletes every TrainJob, then the runtimes (while the controller that removes their finalizer still runs), then the rest, CRDs included. On a GitOps profile it turns the Application's automated sync off first. Lists the TrainJobs and asks first. |
 | `smoke/*.yaml.tmpl` | The smoke tests, rendered with the pinned image by `verify.sh`. |
 
 ## verify.sh
@@ -106,13 +108,33 @@ a listed person's:
   no sidecar;
 - two ranks of one TrainJob reach each other on the rendezvous port;
 - a pod in B is refused that rank; a pod in A is answered;
-- the Dispatch Step's whole lifecycle as A's `default-editor`, from a pod in
-  A, on `dagship-torch`;
+- the Dispatch Step's lifecycle in outline (create, wait, read status, pods
+  and logs, delete) as A's `default-editor`, from a pod in A, on
+  `dagship-torch`, with kubectl: the grants and the runtime, not dagship's
+  adapter itself;
 - B's `default-editor` and owner are refused A's TrainJobs and pod logs; a
   view-only contributor of A reads and cannot create or delete.
 
 `--smoke=heavy` also runs two torch ranks on the stock runtime image
 (about 3 GB).
+
+## Cluster notes
+
+- **The first pull of the stock torch image is slow.**
+  `pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime` is 4.4 GB on a node, and
+  each node that runs a rank pulls it. Seen on `platform-test`:
+  `--smoke=heavy` timed out after 20 minutes on a first pull, and passed
+  once the image was on both workers. A recreated cluster pulls it again.
+- A runtime carries Trainer's finalizer (`resource-in-use`), which only the
+  running controller removes. `uninstall.sh` deletes the runtimes before the
+  controller for that reason; a runtime deleted after it stays Terminating.
+
+## Tests that do not apply
+
+No T5 case of its own: nothing here is made by `install.sh`, so Argo CD's
+self-heal (T8) is what puts a changed object back (a runtime put back in the
+mesh by hand was out again within seconds). The wall's T5 case is
+`dashboard-wall`.
 
 ## Not done
 

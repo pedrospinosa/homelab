@@ -126,10 +126,13 @@ the mesh (`sidecar.istio.io/inject: "false"`, as every TrainJob rank is,
 `components/trainer-multi-user`) answered any pod in the cluster: seen on
 `platform-test`, where a pod in another person's namespace read a rank's
 port. The NetworkPolicy gives those pods the same wall: their own namespace
-only. It is not in git because it lives in namespaces named after people
-(as the Profiles are not, section 12). A person may delete or change the
-one in their own namespace, which opens their own pods; `up` puts it back
-and `hl diff` reports it.
+only. It selects by label (`sidecar.istio.io/inject` with any value but
+`"true"`), which is all a NetworkPolicy can do: a pod taken out of the mesh
+by the annotation of that name is not covered. It is not in git because it
+lives in namespaces named after people (as the Profiles are not, section
+12). A person may delete or change the one in their own namespace, or add a
+wider one, which opens their own pods; `up` replaces a changed one and
+`hl diff` reports it.
 
 ## What is in it
 

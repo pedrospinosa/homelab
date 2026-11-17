@@ -35,6 +35,9 @@
 #   - nothing in git that a controller rewrites (C12): the aggregated
 #     kubeflow-trainer-admin role's empty rules. The two webhook-certificate
 #     Secrets stay, empty, as upstream ships them: the controllers fill them;
+#   - JobSet's CRD without its cert-manager annotation, which upstream
+#     ships with its placeholders unfilled and cert-manager's cainjector
+#     logs an error for on every pass;
 #   - Argo CD keeps the CRDs (Delete=false) when the Application is deleted
 #     by hand: deleting them deletes every person's TrainJobs. uninstall.sh
 #     deletes them;
@@ -154,6 +157,12 @@ crds = [d for d in docs if d["kind"] == "CustomResourceDefinition"]
 assert len(crds) == 4, f"upstream ships {len(crds)} CRDs"
 for d in crds:
     d["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-options"] = "Delete=false"
+# JobSet's CRD ships a cert-manager annotation with its placeholders never
+# filled in. cert-manager's cainjector, which this cluster runs, logs an
+# error for it on every pass (seen on platform-test). JobSet makes its own
+# certificate; nothing reads the annotation.
+jobset = one("CustomResourceDefinition", "jobsets.jobset.x-k8s.io")
+assert jobset["metadata"]["annotations"].pop("cert-manager.io/inject-ca-from") == "$(CERTIFICATE_NAMESPACE)/$(CERTIFICATE_NAME)", "JobSet's CRD no longer ships the unfilled cert-manager annotation"
 
 (torch,) = [d for d in yaml.safe_load_all(open(f"{tmp}/dagship-torch.yaml")) if d]
 assert torch["kind"] == "ClusterTrainingRuntime" and torch["metadata"]["name"] == "dagship-torch", "dagship's runtime changed"

@@ -8,7 +8,9 @@
 #                             with its pods outside the mesh; for each listed
 #                             person's namespace, what its default-editor
 #                             (the service account a pipeline step runs as)
-#                             must be allowed and must be refused (C7); on a
+#                             must be allowed and must be refused (C7; it
+#                             may patch a TrainJob, so "update" is not on
+#                             the refused side); on a
 #                             GitOps profile, that Argo CD has synced this
 #                             commit and finds it healthy
 #   verify.sh --smoke         also, with two throwaway Profiles A and B, each
@@ -64,7 +66,6 @@ allowed() {
 }
 refused() {
   local s="$1" n="$2" bad=()
-  hl_cannot "$s" update "$TJ" -n "$n" || bad+=("update trainjobs")
   hl_cannot "$s" create jobsets.jobset.x-k8s.io -n "$n" || bad+=("create jobsets")
   hl_cannot "$s" delete jobsets.jobset.x-k8s.io -n "$n" || bad+=("delete jobsets")
   hl_cannot "$s" create trainingruntimes.trainer.kubeflow.org -n "$n" || bad+=("create trainingruntimes")
@@ -103,7 +104,7 @@ listed() {
   done <<<"$names"
   return "$rc"
 }
-hl_check "each listed person's namespace: its default-editor creates, watches and deletes TrainJobs and reads their pods and logs there, and is refused JobSets, runtimes, updating a TrainJob, and TrainJobs anywhere else" listed
+hl_check "each listed person's namespace: its default-editor creates, watches and deletes TrainJobs and reads their pods and logs there, and is refused JobSets, making runtimes, and TrainJobs anywhere else" listed
 if hl_gitops; then
   hl_check "Argo CD synced trainer-multi-user at its branch's GitHub commit, and finds it healthy" hl_app_synced trainer-multi-user
 fi
@@ -155,7 +156,9 @@ YAML
     (( i < 90 )) || { echo "the Profile controllers did not finish the two namespaces in 3 min"; return 1; }
     # The wall, as install.sh puts it around a listed person's namespace.
     dashboard_wall "$A" && dashboard_wall "$B" || return 1
-    [[ -z "$(dashboard_open_namespaces | grep -xF -e "$A" -e "$B" || true)" ]]
+    local open
+    open="$(dashboard_open_namespaces)" || { echo "cannot read the namespaces' NetworkPolicies"; return 1; }
+    ! grep -qxF -e "$A" -e "$B" <<<"$open"
   }
   create() {  # create TEMPLATE NAMESPACE [SUBJECT]: render with the pins and create it (as SUBJECT)
     local as=()
@@ -242,8 +245,12 @@ YAML
         [[ "$(cat "$tmp/ask.$A")" == hello-from-rank0 ]] || { echo "a pod in A itself was not answered"; return 1; }
         ask "$B" "$ip" "$port" || { echo "the asking pod in B did not finish"; return 1; }
         [[ -z "$(cat "$tmp/ask.$B")" ]] || { echo "a pod in B read A's rank: $(cat "$tmp/ask.$B")"; return 1; }
+        # And the control again, after it: B read nothing while the rank was
+        # still answering, not because it had stopped.
+        ask "$A" "$ip" "$port" || { echo "the second asking pod in A did not finish"; return 1; }
+        [[ "$(cat "$tmp/ask.$A")" == hello-from-rank0 ]] || { echo "the rank had stopped answering by the time B asked; B's silence proves nothing"; return 1; }
       }
-      hl_check "smoke: refused: a pod in B reading A's rank (NetworkPolicy $DASHBOARD_WALL); a pod in A is answered" wall
+      hl_check "smoke: refused: a pod in B reading A's rank (NetworkPolicy $DASHBOARD_WALL); a pod in A is answered, before and after" wall
     fi
     kc -n "$A" delete "$TJ/hl-smoke-ranks" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 

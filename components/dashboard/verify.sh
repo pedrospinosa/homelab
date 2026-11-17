@@ -147,7 +147,7 @@ walled() {
   open="$(dashboard_open_namespaces)" || return 1
   [[ -z "$open" ]] || { echo "without NetworkPolicy $DASHBOARD_WALL as install.sh makes it: ${open//$'\n'/ }"; return 1; }
 }
-hl_check "every Profile's namespace walls its pods outside the mesh from other namespaces (NetworkPolicy $DASHBOARD_WALL)" walled
+hl_check "every Profile's namespace walls its pods labelled out of the mesh from other namespaces (NetworkPolicy $DASHBOARD_WALL)" walled
 hl_check "refused for each listed person: changing their namespace, making a Profile, pods in kubeflow" owners_kept_in
 hl_check "through the gateway, a token reaches the dashboard" dashboard
 (( HL_LAST_OK )) && hl_check "the dashboard sees the token's identity, with no namespace of its own" as_itself

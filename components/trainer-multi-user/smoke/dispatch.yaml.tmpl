@@ -1,9 +1,11 @@
-# The Dispatch Step's whole lifecycle, run as the namespace's default-editor
-# from an ordinary pod there (in the mesh, as a pipeline step's pod is):
-# create the TrainJob, wait on its condition, read its status, pods and
-# logs, then delete it and check the children went with it. Exactly the
-# calls dagship's Trainer Step Adapter makes (namespaced TrainJobs and pods
-# only), so it passes on exactly what kubeflow-trainer-edit grants.
+# The Dispatch Step's lifecycle in outline, run as the namespace's
+# default-editor from an ordinary pod there (in the mesh, as a pipeline
+# step's pod is): create the TrainJob, wait on its condition, read its
+# status, pods and logs, then delete it and check the children went with
+# it. The same resources and verbs dagship's Trainer Step Adapter uses
+# (namespaced TrainJobs and pods only), with kubectl, not the adapter: it
+# shows the grants and the runtime work here, not the adapter's own calls
+# (P4-9 runs those).
 apiVersion: v1
 kind: Pod
 metadata:
@@ -54,7 +56,9 @@ spec:
           kubectl -n $NS wait trainjob/$JOB --for=condition=Complete --timeout=180s
           kubectl -n $NS get trainjob $JOB -o jsonpath='{.status}{"\n"}'
           kubectl -n $NS get pods -l jobset.sigs.k8s.io/jobset-name=$JOB
-          kubectl -n $NS logs -l jobset.sigs.k8s.io/jobset-name=$JOB --prefix --tail=-1
+          kubectl -n $NS logs -l jobset.sigs.k8s.io/jobset-name=$JOB --prefix --tail=-1 | tee /tmp/logs
+          # Both ranks ran and were read: not an empty list of pods.
+          test "$(grep -c 'rank [01] of 2 master' /tmp/logs)" = 2
 
           kubectl -n $NS delete trainjob $JOB --wait=true --timeout=60s
           sleep 5
