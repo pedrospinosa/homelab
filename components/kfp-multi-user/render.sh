@@ -29,7 +29,8 @@
 #     (components/kfp/README.md);
 #   - the Pipelines profile controller sets KFP 2.18's bucket policy
 #     (backported), without which SEAWEEDFS_IMAGE refuses a step listing its
-#     own namespace's prefix, and which denies listing another's;
+#     own namespace's prefix, and which denies listing another's; and 2.18's
+#     per-namespace policy, with s3:DeleteObject, on every sync;
 #   - artifacts only through each namespace's own artifact server
 #     (ARTIFACTS_PROXY_ENABLED), and the UI server without the store
 #     administrator's key, with which it read anyone's artifact for anyone;
@@ -72,9 +73,9 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Upstream's kustomization still uses `vars`, which kustomize warns about.
 kustomize build "$dist/$overlay" > "$tmp/all.yaml" 2> "$tmp/warnings" || { cat "$tmp/warnings" >&2; die "kustomize failed"; }
-python3 -I - "$tmp" "$SEAWEEDFS_IMAGE" "$SEAWEEDFS_REPLACED_IMAGE" "$KFP_VERSION" "$here/patches/ensure_bucket_list_policy.py" <<'PY'
+python3 -I - "$tmp" "$SEAWEEDFS_IMAGE" "$SEAWEEDFS_REPLACED_IMAGE" "$KFP_VERSION" "$here/patches/ensure_bucket_list_policy.py" "$here/patches/ensure_user_policy.py" <<'PY'
 import hashlib, json, re, sys, yaml
-tmp, seaweedfs, seaweedfs_upstream, kfp_version, list_policy = sys.argv[1:6]
+tmp, seaweedfs, seaweedfs_upstream, kfp_version, list_policy, user_policy = sys.argv[1:7]
 docs = [d for d in yaml.safe_load_all(open(f"{tmp}/all.yaml")) if d]
 def save(n, ds):
     open(f"{tmp}/{n}", "w").write(yaml.safe_dump_all(ds, sort_keys=False, default_flow_style=False, width=1000))
@@ -130,9 +131,20 @@ code = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].st
 assert len(code) == 1, code
 sync = code[0]["data"]["sync.py"]
 assert "ensure_bucket_list_policy" not in sync, "upstream has the bucket policy now: drop the backport"
+# The namespace's user's policy: KFP 2.18's (s3:DeleteObject too, without
+# which nobody deletes even their own objects: seen on platform-test),
+# defined once (patches/ensure_user_policy.py) and put on every sync with a
+# store user, so a namespace made before gets it as well.
+old_policy = re.search(r"\n( +)iam\.put_user_policy\(\n.*?\n\1\)\n", sync, re.S)
+assert old_policy and old_policy.group(0).count('"s3:List*"') == 1 and "s3:Delete" not in old_policy.group(0), "upstream's user policy changed"
+assert sync.count("iam.put_user_policy(") == 1
+sync = sync.replace(old_policy.group(0), "\n" + old_policy.group(1) + "self.ensure_user_policy(namespace)\n")
+existing = "                desired_resources.append(s3_secret)\n                print('Using existing secret')\n"
+assert sync.count(existing) == 1, "upstream's existing-secret branch changed"
+sync = sync.replace(existing, existing + "                self.ensure_user_policy(namespace)\n")
 anchor = "        def sync(self, parent, attachments):\n"
 assert sync.count(anchor) == 1
-sync = sync.replace(anchor, open(list_policy).read() + "\n" + anchor)
+sync = sync.replace(anchor, open(list_policy).read() + "\n" + open(user_policy).read() + anchor)
 gate = '            if pipeline_enabled != "true":\n                return {"status": {}, "attachments": []}\n'
 assert sync.count(gate) == 1, "upstream's sync no longer starts with the pipelines-enabled check"
 sync = sync.replace(gate, gate + "\n            self.ensure_bucket_list_policy(S3_BUCKET_NAME)\n")

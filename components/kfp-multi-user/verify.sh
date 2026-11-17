@@ -138,7 +138,8 @@ others_refused() {
 # refused by the gateway's policy; a read is answered by MLMD.
 mlmd() {  # mlmd METHOD: the gateway's answer (binary) into $tmp/mlmd.out, its HTTP code on stdout
   printf '\x00\x00\x00\x00\x00' > "$tmp/mlmd.in"
-  curl -s --noproxy '*' --max-time 15 -H "@$real" -H 'Content-Type: application/grpc-web+proto' -H 'X-Grpc-Web: 1' \
+  grep '^Authorization:' "$real" > "$tmp/mlmd.auth"
+  curl -s --noproxy '*' --max-time 15 -H "@$tmp/mlmd.auth" -H 'Content-Type: application/grpc-web+proto' -H 'X-Grpc-Web: 1' \
     -X POST --data-binary "@$tmp/mlmd.in" -o "$tmp/mlmd.out" -w '%{http_code}' "http://127.0.0.1:${GATEWAY_HTTP_PORT}/ml_metadata.MetadataStoreService/$1"
 }
 mlmd_read_only() {
@@ -268,6 +269,8 @@ YAML
       own() {
         put "$A" "private/$A/hl-smoke" && get "$A" "private/$A/hl-smoke" \
           && put "$A" "private-artifacts/$A/hl-smoke" && get "$A" "private-artifacts/$A/hl-smoke" \
+          && put "$A" "private/$A/hl-smoke-gone" && s3 "$A" delete-object --bucket "$BUCKET" --key "private/$A/hl-smoke-gone" >/dev/null \
+          && ! get "$A" "private/$A/hl-smoke-gone" \
           && put "$B" "private/$B/hl-smoke" && put "$B" "private-artifacts/$B/hl-smoke" || return 1
         # Listed: the object just written, a moment later at most.
         local i
@@ -278,7 +281,7 @@ YAML
         done
         s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$A/"; return 1
       }
-      hl_check "smoke: A reads, writes and lists its own prefixes (private/A/, private-artifacts/A/)" own
+      hl_check "smoke: A reads, writes, deletes and lists its own prefixes (private/A/, private-artifacts/A/)" own
       walls() {
         denied s3 "$A" get-object --bucket "$BUCKET" --key "private/$B/hl-smoke" /tmp/got \
           && denied s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$B/" \
@@ -297,13 +300,16 @@ YAML
           && denied s3 "$A" delete-bucket-policy --bucket "$BUCKET"
       }
       hl_check "smoke: refused: A creating a bucket, listing the whole bucket or every namespace's prefix, or changing the bucket policy" admin_refused
+      # Without credentials, only listing the top level and the shared
+      # prefixes passes (KFP 2.18's bucket policy names any principal).
+      anon() { kc -n "$A" exec s3 -c main -- aws --endpoint-url http://seaweedfs.kubeflow:8333 --no-sign-request s3api "$@" 2>&1; }
       unsigned() {
-        local out
-        out="$(kc -n "$A" exec s3 -c main -- aws --endpoint-url http://seaweedfs.kubeflow:8333 --no-sign-request s3api list-objects-v2 --bucket "$BUCKET" --prefix "shared/" 2>&1)" \
-          && { echo "allowed: an unsigned list"; return 1; }
-        grep -qiE 'AccessDenied|Forbidden|403' <<<"$out" || { echo "$out"; return 1; }
+        denied anon get-object --bucket "$BUCKET" --key "private/$B/hl-smoke" /tmp/got \
+          && denied anon list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$B/" \
+          && denied anon list-objects-v2 --bucket "$BUCKET" --prefix "private/$B/" \
+          && ! kc -n "$A" exec s3 -c main -- sh -c "aws --endpoint-url http://seaweedfs.kubeflow:8333 --no-sign-request s3api put-object --bucket $BUCKET --key shared/hl-smoke-anon --body /etc/hostname" >/dev/null 2>&1
       }
-      hl_check "smoke: refused: a request without credentials" unsigned
+      hl_check "smoke: refused, without credentials: reading or listing B's prefixes, writing anywhere" unsigned
       # The store's other ports (filer, volume server, master, IAM) and the
       # Pipelines profile controller's webhook, which mints a store user for
       # any namespace it is told of, answer no pod outside kubeflow (their
