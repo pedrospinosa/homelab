@@ -1,0 +1,40 @@
+# A one-node TrainJob in a Profile namespace reaches the artifact store with
+# that namespace's own credentials: writes, reads back and deletes one object
+# under the namespace's prefix. Created as the namespace's default-editor,
+# the service account a pipeline step (and so a Dispatch Step) runs as.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  labels:
+    homelab.dagship.io/smoke: "true"
+  name: hl-smoke-store
+  namespace: ${NS}
+spec:
+  runtimeRef:
+    name: torch-distributed
+  activeDeadlineSeconds: 300
+  trainer:
+    image: ${SMOKE_KUBECTL_IMAGE}
+    numNodes: 1
+    env:
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: {name: mlpipeline-minio-artifact, key: accesskey}
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: {name: mlpipeline-minio-artifact, key: secretkey}
+      - {name: AWS_DEFAULT_REGION, value: us-east-1}
+      - {name: HOME, value: /tmp}
+    command: ["sh", "-c"]
+    args:
+      - |
+        set -e
+        s3() { aws --endpoint-url http://seaweedfs.kubeflow:8333 s3api "$@"; }
+        key="private/${NS}/trainer-smoke/$(hostname).txt"
+        echo "hello from $(hostname)" > /tmp/body
+        s3 put-object --bucket mlpipeline --key "$key" --body /tmp/body >/dev/null
+        s3 get-object --bucket mlpipeline --key "$key" /tmp/back >/dev/null
+        cmp /tmp/body /tmp/back
+        s3 delete-object --bucket mlpipeline --key "$key" >/dev/null
+        if s3 head-object --bucket mlpipeline --key "$key" >/dev/null 2>&1; then echo "still there after delete"; exit 1; fi
+        echo STORE-ROUND-TRIP-OK

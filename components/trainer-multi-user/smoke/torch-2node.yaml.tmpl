@@ -1,0 +1,40 @@
+# Two nodes on the stock torch-distributed runtime image, in a Profile namespace. torchrun
+# picks up the PET_* env the runtime injects; the all_reduce proves the ranks really
+# rendezvoused over gloo, outside the mesh. The image is 3 GB: only with --smoke=heavy.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  labels:
+    homelab.dagship.io/smoke: "true"
+  name: hl-smoke-torch
+  namespace: ${NS}
+spec:
+  runtimeRef:
+    name: torch-distributed
+  activeDeadlineSeconds: 600
+  trainer:
+    numNodes: 2
+    numProcPerNode: 1
+    resourcesPerNode:
+      requests: {cpu: "1", memory: 2Gi}
+      limits: {cpu: "2", memory: 4Gi}
+    command: ["bash", "-c"]
+    args:
+      - |
+        set -euo pipefail
+        env | grep '^PET_' | sort
+        cat > /tmp/smoke.py <<'PY'
+        import socket
+        import torch
+        import torch.distributed as dist
+
+        dist.init_process_group("gloo")
+        rank, size = dist.get_rank(), dist.get_world_size()
+        total = torch.tensor([rank + 1.0])
+        dist.all_reduce(total)
+        assert total.item() == size * (size + 1) / 2
+        print(f"rank={rank} world_size={size} host={socket.gethostname()} "
+              f"torch={torch.__version__} all_reduce={total.item()}", flush=True)
+        dist.destroy_process_group()
+        PY
+        torchrun /tmp/smoke.py

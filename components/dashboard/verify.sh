@@ -176,15 +176,7 @@ if (( smoke )); then
     # namespace a store user, which outlives it (components/kfp-multi-user).
     # Deleted once the namespace is gone: one deleted earlier comes back.
     if kc -n kubeflow get deploy kubeflow-pipelines-profile-controller >/dev/null 2>&1; then
-      kc wait --for=delete "namespace/$ns" --timeout=120s >/dev/null 2>&1 || true
-      local gone
-      if kc get namespace "$ns" >/dev/null 2>&1; then
-        err "smoke cleanup: namespace $ns is still being deleted; its store user goes at the next up"
-      elif ! gone="$(kfp_store_orphans)"; then
-        err "smoke cleanup: could not list the store's users"
-      elif grep -qxF "$ns" <<<"$gone"; then
-        kfp_store_user_delete "$ns" || err "smoke cleanup: could not delete $ns's store user"
-      fi
+      kfp_store_forget "$ns"
     fi
     rm -rf "$tmp"
   }
