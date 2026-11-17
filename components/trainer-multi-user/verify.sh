@@ -199,7 +199,8 @@ YAML
     hl_check "smoke: two ranks of one TrainJob in A reach each other on the rendezvous port (pod to pod, no Service)" ranks
     if (( HL_LAST_OK )); then
       # ask NAMESPACE IP PORT: what a pod outside the mesh in NAMESPACE reads
-      # from IP:PORT, in $tmp/ask.NAMESPACE (empty when nothing answered).
+      # from IP:PORT, in $tmp/ask.NAMESPACE (an empty line when nothing
+      # answered).
       ask() {
         local n="$1" i ph
         kc -n "$n" delete pod hl-smoke-ask --ignore-not-found --wait=true >/dev/null 2>&1 || true
@@ -223,8 +224,12 @@ YAML
           [[ "$ph" == Succeeded || "$ph" == Failed ]] && break
           sleep 2
         done
-        kc -n "$n" logs hl-smoke-ask 2>/dev/null | sed -n 's/^GOT=//p' > "$tmp/ask.$n"
-        [[ "$ph" == Succeeded ]]
+        # Its answer, read only from a pod that finished and said one: a pod
+        # that never ran must not read as "nothing answered".
+        [[ "$ph" == Succeeded ]] || return 1
+        kc -n "$n" logs hl-smoke-ask > "$tmp/ask.raw" 2>/dev/null || return 1
+        grep -q '^GOT=' "$tmp/ask.raw" || return 1
+        sed -n 's/^GOT=//p' "$tmp/ask.raw" > "$tmp/ask.$n"
       }
       wall() {
         local ip port
@@ -236,7 +241,7 @@ YAML
         ask "$A" "$ip" "$port" || { echo "the asking pod in A did not finish"; return 1; }
         [[ "$(cat "$tmp/ask.$A")" == hello-from-rank0 ]] || { echo "a pod in A itself was not answered"; return 1; }
         ask "$B" "$ip" "$port" || { echo "the asking pod in B did not finish"; return 1; }
-        [[ ! -s "$tmp/ask.$B" ]] || { echo "a pod in B read A's rank: $(cat "$tmp/ask.$B")"; return 1; }
+        [[ -z "$(cat "$tmp/ask.$B")" ]] || { echo "a pod in B read A's rank: $(cat "$tmp/ask.$B")"; return 1; }
       }
       hl_check "smoke: refused: a pod in B reading A's rank (NetworkPolicy $DASHBOARD_WALL); a pod in A is answered" wall
     fi
