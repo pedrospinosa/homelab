@@ -149,7 +149,8 @@ mlmd_read_only() {
     c="$(mlmd "$m")"; [[ "$c" == 403 && "$(cat "$tmp/mlmd.out")" == "RBAC: access denied" ]] || { echo "$m: $c"; return 1; }
   done
   c="$(mlmd GetArtifactTypes)"
-  if [[ "$c" != 200 ]] || ! grep -aq 'system\.' "$tmp/mlmd.out"; then echo "read: $c"; return 1; fi
+  # Answered by MLMD: grpc-web's trailer says OK (a fresh MLMD may have no types yet).
+  if [[ "$c" != 200 ]] || ! grep -aq 'grpc-status:0' "$tmp/mlmd.out"; then echo "read: $c"; return 1; fi
 }
 
 hl_check "every workload of Kubeflow Pipelines rolled out" rolled_out
