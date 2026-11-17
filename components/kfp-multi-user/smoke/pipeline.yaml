@@ -1,0 +1,66 @@
+# PIPELINE DEFINITION
+# Name: hl-smoke
+components:
+  comp-read:
+    executorLabel: exec-read
+    inputDefinitions:
+      artifacts:
+        inp:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-write:
+    executorLabel: exec-write
+    outputDefinitions:
+      artifacts:
+        out:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-read:
+      container:
+        args:
+        - grep -qx hl-smoke "$0"
+        - '{{$.inputs.artifacts[''inp''].path}}'
+        command:
+        - sh
+        - -c
+        image: HL_SMOKE_IMAGE
+    exec-write:
+      container:
+        args:
+        - mkdir -p "$(dirname "$0")" && echo hl-smoke > "$0"
+        - '{{$.outputs.artifacts[''out''].path}}'
+        command:
+        - sh
+        - -c
+        image: HL_SMOKE_IMAGE
+pipelineInfo:
+  name: hl-smoke
+root:
+  dag:
+    tasks:
+      read:
+        cachingOptions: {}
+        componentRef:
+          name: comp-read
+        dependentTasks:
+        - write
+        inputs:
+          artifacts:
+            inp:
+              taskOutputArtifact:
+                outputArtifactKey: out
+                producerTask: write
+        taskInfo:
+          name: read
+      write:
+        cachingOptions: {}
+        componentRef:
+          name: comp-write
+        taskInfo:
+          name: write
+schemaVersion: 2.1.0
+sdkVersion: kfp-HL_KFP_VERSION

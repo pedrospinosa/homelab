@@ -421,16 +421,22 @@ HL_FAILED=0
 # shellcheck disable=SC2034   # read by the caller after hl_check
 HL_LAST_OK=1
 hl_check() {
-  local what="$1"; shift
-  if "$@" >/dev/null 2>&1; then
+  local what="$1" out; shift
+  # In this shell, not a subshell: a check may set variables later ones read.
+  out="$(mktemp)"
+  if "$@" >"$out" 2>&1; then
     printf 'ok    %s\n' "$what"
     HL_LAST_OK=1
   else
     printf 'FAIL  %s\n' "$what"
+    # HL_VERBOSE=1: what the failed check itself said (it can quote what the
+    # cluster answered, so it is off unless asked for).
+    if [[ "${HL_VERBOSE:-0}" == 1 ]]; then head -n 20 "$out" | cut -c1-300 | sed 's/^/      /' >&2; fi
     HL_FAILED=1
     # shellcheck disable=SC2034
     HL_LAST_OK=0
   fi
+  rm -f "$out"
 }
 hl_verify_done() { return "$HL_FAILED"; }
 

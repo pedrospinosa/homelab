@@ -194,6 +194,7 @@ python3 -I - "$tmp/manifests" > "$tmp/nons.out" <<'PY'
 import sys, yaml
 CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "ClusterRoleBinding",
                   "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
+                  "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
                   "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
                   "ClusterWorkflowTemplate", "ClusterIssuer"}
 bad = []
