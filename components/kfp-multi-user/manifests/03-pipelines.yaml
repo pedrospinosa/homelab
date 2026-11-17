@@ -926,8 +926,8 @@ metadata:
 apiVersion: v1
 data:
   ARTIFACT_RETENTION_DAYS: '-1'
-  ARTIFACTS_PROXY_ENABLED: 'false'
-  BLOCK_V1_PIPELINES: 'false'
+  ARTIFACTS_PROXY_ENABLED: 'true'
+  BLOCK_V1_PIPELINES: 'true'
   ConMaxLifeTime: 120s
   DEFAULT_CACHE_STALENESS: ''
   LOG_LEVEL: info
@@ -2063,16 +2063,6 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
-        - name: MINIO_ACCESS_KEY
-          valueFrom:
-            secretKeyRef:
-              key: accesskey
-              name: mlpipeline-minio-artifact
-        - name: MINIO_SECRET_KEY
-          valueFrom:
-            secretKeyRef:
-              key: secretkey
-              name: mlpipeline-minio-artifact
         - name: ALLOW_CUSTOM_VISUALIZATIONS
           value: 'true'
         - name: FRONTEND_SERVER_NAMESPACE

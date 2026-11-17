@@ -28,10 +28,10 @@ hl_require jq python3 openssl
 here="$HL_ROOT/components/kfp-multi-user"
 m="$here/manifests"
 ns=kubeflow
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 
 kc get crd profiles.kubeflow.org >/dev/null 2>&1 || die "kfp-multi-user: no Profiles (install the dashboard first, components/ORDER)"
 
-restart=()
 secret_exists() {  # 0 present, 1 absent, else the cluster cannot be asked
   local ef rc=0
   ef="$(mktemp)"
@@ -49,13 +49,14 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
                   "data": {"accesskey": base64.b64encode(os.environ["HL_AK"].encode()).decode(),
                            "secretkey": base64.b64encode(os.environ["HL_SK"].encode()).decode()}}))' | hl_apply -f - >/dev/null
   ok "kfp-multi-user: Secret mlpipeline-minio-artifact made (random store administrator)"
-  restart+=(seaweedfs ml-pipeline ml-pipeline-ui kubeflow-pipelines-profile-controller)
 elif (( rc != 0 )); then
   die "kfp-multi-user: cannot read Secret $ns/mlpipeline-minio-artifact"
 fi
 rc=0; secret_exists mysql-secret || rc=$?
 if (( rc == 1 )); then
-  if kc -n "$ns" get pvc mysql-pv-claim >/dev/null 2>&1; then
+  pvc=0; kc -n "$ns" get pvc mysql-pv-claim >/dev/null 2>"$tmp/err" || pvc=$?
+  if (( pvc )) && ! grep -q NotFound "$tmp/err"; then die "kfp-multi-user: cannot tell whether MySQL's volume exists"; fi
+  if (( pvc == 0 )); then
     die "kfp-multi-user: Secret $ns/mysql-secret is gone but MySQL's volume (mysql-pv-claim) is not; MySQL keeps the password it was first started with. Restore the Secret, or delete the volume, losing every pipeline and run."
   fi
   HL_PW="$(openssl rand -hex 24)" python3 -I -c '
@@ -77,13 +78,24 @@ else
   hl_crds_established -f "$m/01-crds.yaml" || die "kfp-multi-user: its CRDs were not established in 2 min"
   hl_apply -f "$m/02-cluster.yaml" >/dev/null
   hl_apply -f "$m/03-pipelines.yaml" >/dev/null
+  hl_apply -f "$m/04-gateway.yaml" >/dev/null
 fi
 if hl_gitops && [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]] && ! kc -n "$ns" get deploy ml-pipeline >/dev/null 2>&1; then
   info "kfp-multi-user: not synced yet; sync its Application, then run up again"
   exit 0
 fi
-for d in "${restart[@]}"; do
-  kc -n "$ns" get deploy "$d" >/dev/null 2>&1 && kc -n "$ns" rollout restart "deploy/$d" >/dev/null
+# What reads the store administrator's Secret takes it at start: any of
+# them with a pod older than the Secret restarts. Decided from the cluster,
+# not from this run, so a run cut short after making the Secret is finished
+# by the next.
+made="$(kc -n "$ns" get secret mlpipeline-minio-artifact -o jsonpath='{.metadata.creationTimestamp}')" || die "kfp-multi-user: cannot read its Secret"
+for d in seaweedfs ml-pipeline kubeflow-pipelines-profile-controller; do
+  sel="$(kc -n "$ns" get deploy "$d" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')" || continue
+  oldest="$(kc -n "$ns" get pods -l "$sel" -o json | jq -r '[.items[].metadata.creationTimestamp] | min // ""')"
+  if [[ -n "$oldest" && "$oldest" < "$made" ]]; then
+    kc -n "$ns" rollout restart "deploy/$d" >/dev/null
+    ok "kfp-multi-user: $d restarted onto the store administrator's Secret"
+  fi
 done
 deps="$(kc -n "$ns" get deploy,statefulset -l application-crd-id=kubeflow-pipelines -o name)" || die "kfp-multi-user: cannot list its workloads"
 [[ -n "$deps" ]] || die "kfp-multi-user: no workload of Kubeflow Pipelines in $ns"

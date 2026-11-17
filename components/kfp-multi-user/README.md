@@ -63,24 +63,40 @@ render rather than the cluster.
    - the top level may be browsed.
 
    It runs on every sync here, not only when a namespace's user is made, so
-   the policy comes back if it goes. Drop the backport when
-   `KUBEFLOW_DIST_VERSION` brings KFP 2.18 (render fails until then).
+   the policy comes back if it goes. **It replaces the bucket's whole
+   policy**, so no other policy can live on `mlpipeline`: a later component
+   that needs one (MLflow, KServe) puts its own bucket elsewhere. Drop the
+   backport when `KUBEFLOW_DIST_VERSION` brings KFP 2.18 (render fails until
+   then).
 4. **Argo CD keeps the volumes and the CRDs** (`Delete=false`) when the
    Application is deleted by hand. They hold every person's runs and
    artifacts. `uninstall.sh` deletes them.
 5. **Nothing a controller rewrites is in git** (C12): the aggregated
    `kubeflow-pipelines-edit` and `-view` roles' empty rules.
 6. **Stable ConfigMap names**, as components/oauth2-proxy.
+7. **No v1 pipelines** (`BLOCK_V1_PIPELINES`, new in 2.16.1). dagship
+   submits v2 only. v1's cache server keys a step on its template alone,
+   cluster-wide, so one person's v1 pod could fill another's v1 cache; with
+   no v1 runs there is nobody to fill it for.
+8. **The gateway serves MLMD's reads only** (`manifests/04-gateway.yaml`,
+   an Istio policy refusing every `/ml_metadata` call but `Get*`). The
+   Pipelines UI only reads. Through a write, a person could point another
+   person's cached step at data of their own (below).
 
 ## Secrets
 
 Made by `install.sh` when absent, then kept (5.3). Never in git, never
-printed or put on a command line.
+printed, and never on a command line of `install.sh`'s. (Upstream's
+cache server and MLMD server take MySQL's password as an argument, which
+is visible to the node's processes, not to a Profile's pods: Pod Security
+baseline forbids sharing the host's process namespace.)
 
 - `mlpipeline-minio-artifact`: SeaweedFS's administrator (`kubeflow-admin`),
   which the API server, the UI server and the Pipelines profile controller
-  use. If it is lost, `up` makes a new one and restarts them; SeaweedFS
-  takes the new key at start. The namespaces' own users are unaffected.
+  use. If it is lost, `up` makes a new one and restarts whatever of them
+  started before it (decided from the pods' ages, so a run cut short is
+  finished by the next); SeaweedFS takes the new key at start. The
+  namespaces' own users are unaffected.
 - `mysql-secret`: MySQL's root. **MySQL keeps the password it was first
   started with**, so once its volume exists a lost Secret cannot be made
   again: `install.sh` refuses, saying so. Restore the Secret, or delete the
@@ -90,18 +106,26 @@ printed or put on a command line.
 
 ## Accepted, as upstream ships it
 
-- **MLMD is shared.** Its API (`/ml_metadata` on the gateway, which the
-  Pipelines UI uses) admits any logged-in person, and holds every
-  namespace's executions and artifact URIs. A person can read another
-  person's run metadata there. The artifacts themselves stay behind the
-  store's walls above. Kubeflow Pipelines has no per-namespace MLMD.
+- **MLMD is shared, and steps write it.** It holds every namespace's
+  executions and artifact URIs, and Kubeflow Pipelines has no per-namespace
+  MLMD. Through the gateway anyone logged in reads it (the UI's lineage
+  views), and the gateway refuses writes (patch 8). But a step writes MLMD
+  directly from inside the mesh, as every run's launcher does, so a pod in
+  one person's namespace can change another person's records. That is an
+  integrity exposure, not only a read: a changed output URI is what a later
+  cached step of the other person's would read. Turn caching off
+  (`@step(cache=False)` in dagship, KFP's own `enableCache`) for a step
+  whose inputs must not be redirected.
 - **The API server trusts `kubeflow-userid` from the mesh**, and takes a
   bearer token from a client without it, which it checks with the API
   server (TokenReview and SubjectAccessReview). So a pod can call it with
   its service account's token, which is how dagship submits (P4-9).
 - **Deleting a Profile leaves its pipelines, experiments and runs in
-  MySQL.** A namespace of the same name made later sees them again (the
-  same person, since a name follows from an email).
+  MySQL,** and its store user, keys and objects in SeaweedFS. A namespace
+  of the same name made later sees them again (the same person, since a
+  name follows from an email). Someone who copied their namespace's store
+  credentials keeps using them until the store user is removed by hand
+  (`weed shell`, `s3.configure -user <namespace> -delete -apply`).
 - **The images** are upstream's tags, like every distribution image, but
   SeaweedFS's.
 

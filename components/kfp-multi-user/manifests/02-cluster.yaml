@@ -101,9 +101,7 @@ rules:
   resources:
   - viewers
   verbs:
-  - create
   - get
-  - delete
 - apiGroups:
   - pipelines.kubeflow.org
   resources:
@@ -964,3 +962,42 @@ webhooks:
     - pods
   sideEffects: None
   timeoutSeconds: 5
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kfp-run-label
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - argoproj.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - workflows
+  variables:
+  - name: label
+    expression: 'has(object.metadata.labels) && ''pipeline/runid'' in object.metadata.labels ? object.metadata.labels[''pipeline/runid''] : '''''
+  - name: old
+    expression: 'oldObject != null && has(oldObject.metadata.labels) && ''pipeline/runid'' in oldObject.metadata.labels ? oldObject.metadata.labels[''pipeline/runid''] : '''''
+  validations:
+  - expression: request.userInfo.username.startsWith('system:serviceaccount:kubeflow:') || variables.label == variables.old
+    message: only Kubeflow Pipelines sets a Workflow's pipeline/runid label (components/kfp-multi-user)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kfp-run-label
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  policyName: kfp-run-label
+  validationActions:
+  - Deny

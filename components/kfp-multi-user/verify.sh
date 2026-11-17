@@ -112,12 +112,27 @@ others_refused() {
   done <<<"$pairs"
 }
 
+# MLMD through the gateway: grpc-web, empty request bodies. A write is
+# refused by the gateway's policy; a read reaches MLMD (whatever it answers).
+mlmd() {  # mlmd METHOD: the gateway's HTTP code and body, on one line
+  curl -s --noproxy '*' --max-time 15 -H "@$real" -H 'Content-Type: application/grpc-web-text' -H 'X-Grpc-Web: 1' \
+    -X POST --data-binary 'AAAAAAA=' -w ' %{http_code}' "http://127.0.0.1:${GATEWAY_HTTP_PORT}/ml_metadata.MetadataStoreService/$1"
+}
+mlmd_read_only() {
+  [[ -s "$real" ]] || token default "$real" || return 1
+  local w r
+  w="$(mlmd PutArtifacts)"; [[ "$w" == "RBAC: access denied 403" ]] || { echo "write: $w"; return 1; }
+  w="$(mlmd PutExecution)"; [[ "$w" == "RBAC: access denied 403" ]] || { echo "write: $w"; return 1; }
+  r="$(mlmd GetArtifactTypes)"; [[ "$r" != *"RBAC: access denied"* && "$r" == *" 200" ]] || { echo "read: $r"; return 1; }
+}
+
 hl_check "every workload of Kubeflow Pipelines rolled out" rolled_out
 hl_check "the store administrator and MySQL's root have install.sh's random credentials, not upstream's published ones" not_published
 hl_check "refused: MySQL's root without its password" mysql_locked
 hl_check "each listed person's namespace has a store user of its own and its pipeline root under private-artifacts/<namespace>/" listed
 hl_check "through the gateway, a token reaches the Pipelines UI and its API" ui
 (( HL_LAST_OK )) && hl_check "refused: through the gateway, another identity listing a listed person's runs (403)" others_refused
+hl_check "through the gateway MLMD only reads: a write call is refused (403), a read reaches it" mlmd_read_only
 if hl_gitops; then
   hl_check "Argo CD synced kfp-multi-user at its branch's GitHub commit, and finds it healthy" hl_app_synced kfp-multi-user
 fi
@@ -128,10 +143,26 @@ if (( smoke )); then
     local p
     # The run and its experiment live in Pipelines' database, which keeps
     # them after their namespace goes.
+    # MLMD's rows for the run cannot be removed: nothing in Kubeflow
+    # Pipelines deletes from it.
+    local r
     if [[ -s "${ta:-}" ]]; then
-      [[ -n "${run_id:-}" ]] && api "$ta" "/apis/v2beta1/runs/$run_id" -X DELETE >/dev/null 2>&1
-      [[ -n "${exp_id:-}" ]] && api "$ta" "/apis/v2beta1/experiments/$exp_id" -X DELETE >/dev/null 2>&1
+      if [[ -n "${run_id:-}" ]]; then
+        r="$(api "$ta" "/apis/v2beta1/runs/$run_id" -X DELETE 2>/dev/null)"
+        [[ "$(code_of "$r")" == 200 ]] || err "smoke cleanup: run $run_id not deleted ($(code_of "$r")); delete it in the Pipelines UI"
+      fi
+      if [[ -n "${exp_id:-}" ]]; then
+        r="$(api "$ta" "/apis/v2beta1/experiments/$exp_id" -X DELETE 2>/dev/null)"
+        [[ "$(code_of "$r")" == 200 ]] || err "smoke cleanup: experiment $exp_id not deleted ($(code_of "$r"))"
+      fi
     fi
+    # The store's objects, each namespace's with its own credentials: deleting
+    # a Profile leaves its prefixes (and its store user) in SeaweedFS.
+    for p in "$A" "$B"; do
+      kc -n "$p" get pod s3 >/dev/null 2>&1 || continue
+      kc -n "$p" exec s3 -c main -- sh -c "for pre in private/$p/ private-artifacts/$p/; do aws --endpoint-url http://seaweedfs.kubeflow:8333 s3 rm --recursive --quiet s3://$BUCKET/\$pre; done" >/dev/null 2>&1 \
+        || err "smoke cleanup: could not empty $p's prefixes"
+    done
     for p in "$A" "$B"; do
       kc delete profiles.kubeflow.org "$p" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     done
@@ -205,7 +236,7 @@ YAML
       own() {
         put "$A" "private/$A/hl-smoke" && get "$A" "private/$A/hl-smoke" \
           && put "$A" "private-artifacts/$A/hl-smoke" && get "$A" "private-artifacts/$A/hl-smoke" \
-          && put "$B" "private/$B/hl-smoke" || return 1
+          && put "$B" "private/$B/hl-smoke" && put "$B" "private-artifacts/$B/hl-smoke" || return 1
         # Listed: the object just written, a moment later at most.
         local i
         for (( i = 0; i < 5; i++ )); do
@@ -221,13 +252,49 @@ YAML
           && denied s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$B/" \
           && denied s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$B/" \
           && ! put "$A" "private/$B/hl-smoke-a" && ! put "$A" "private-artifacts/$B/hl-smoke-a" \
-          && denied s3 "$A" delete-object --bucket "$BUCKET" --key "private/$B/hl-smoke"
+          && denied s3 "$A" delete-object --bucket "$BUCKET" --key "private/$B/hl-smoke" \
+          && denied s3 "$A" get-object --bucket "$BUCKET" --key "private-artifacts/$B/hl-smoke" /tmp/got \
+          && denied s3 "$A" delete-object --bucket "$BUCKET" --key "private-artifacts/$B/hl-smoke" \
+          && get "$B" "private/$B/hl-smoke" && get "$B" "private-artifacts/$B/hl-smoke"
       }
       hl_check "smoke: refused (P4-8): A reading, listing, writing or deleting under B's prefixes" walls
       admin_refused() {
-        denied s3 "$A" create-bucket --bucket hl-smoke-bucket && denied s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "" --max-items 1
+        denied s3 "$A" create-bucket --bucket hl-smoke-bucket && denied s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "" --max-items 1 \
+          && denied s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/" \
+          && denied s3 "$A" put-bucket-policy --bucket "$BUCKET" --policy '{"Version":"2012-10-17","Statement":[]}' \
+          && denied s3 "$A" delete-bucket-policy --bucket "$BUCKET"
       }
-      hl_check "smoke: refused: A creating a bucket, or listing the whole bucket" admin_refused
+      hl_check "smoke: refused: A creating a bucket, listing the whole bucket or every namespace's prefix, or changing the bucket policy" admin_refused
+      unsigned() {
+        local out
+        out="$(kc -n "$A" exec s3 -c main -- aws --endpoint-url http://seaweedfs.kubeflow:8333 --no-sign-request s3api list-objects-v2 --bucket "$BUCKET" --prefix "shared/" 2>&1)" \
+          && { echo "allowed: an unsigned list"; return 1; }
+        grep -qiE 'AccessDenied|Forbidden|403' <<<"$out" || { echo "$out"; return 1; }
+      }
+      hl_check "smoke: refused: a request without credentials" unsigned
+      # The store's other ports (filer, volume server, master, IAM) and the
+      # Pipelines profile controller's webhook, which mints a store user for
+      # any namespace it is told of, answer no pod outside kubeflow (their
+      # NetworkPolicies). Asked of the pods' own addresses, so a port the
+      # Service does not name still counts; the S3 port is the control.
+      ports() {
+        local sw pc out
+        sw="$(kc -n "$ns" get pod -l app=seaweedfs -o jsonpath='{.items[0].status.podIP}')" \
+          && pc="$(kc -n "$ns" get pod -l app=kubeflow-pipelines-profile-controller -o jsonpath='{.items[0].status.podIP}')" || return 1
+        [[ -n "$sw" && -n "$pc" ]] || return 1
+        out="$(kc -n "$A" exec s3 -c main -- sh -c "for u in $sw:8333 $sw:8888 $sw:8080 $sw:9333 $sw:19333 $sw:18888 $sw:8111 $pc:8080; do printf '%s ' \$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://\$u/); done")"
+        [[ "$out" =~ ^[1-5][0-9][0-9]\ (000\ ){7}$ ]] || { echo "$out"; return 1; }
+      }
+      hl_check "smoke: refused: a pod in A reaching the store's filer, volume, master or IAM ports, or the Pipelines profile controller (only S3 answers)" ports
+      iam_refused() {
+        local out
+        out="$(kc -n "$A" exec s3 -c main -- aws --endpoint-url http://seaweedfs.kubeflow:8333 iam create-access-key --user-name "$B" 2>&1)" \
+          && { echo "allowed: a key for B"; return 1; }
+        out="$(kc -n "$A" exec s3 -c main -- aws --endpoint-url http://seaweedfs.kubeflow:8333 iam list-users 2>&1)" \
+          && { echo "allowed: listing the store's users"; return 1; }
+        true
+      }
+      hl_check "smoke: refused: A minting a store key for B, or listing the store's users, through the S3 port" iam_refused
     fi
 
     # A run through the gateway, as A's owner; B's owner refused it.
@@ -269,16 +336,31 @@ YAML
       stored() {
         local out
         out="$(s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$A/")" || { echo "$out"; return 1; }
-        jq -e '[.Contents[]?.Key | select(test("/out$"))] | length > 0' >/dev/null <<<"$out" || { echo "$out"; return 1; }
+        jq -e --arg r "/$run_id/" '[.Contents[]?.Key | select(contains($r) and endswith("/out"))] | length > 0' >/dev/null <<<"$out" || { echo "$out"; return 1; }
       }
       hl_check "smoke: the run's artifact is under A's prefix" stored
-      b_refused() {
-        local r1 r2
-        r1="$(api "$tb" "/apis/v2beta1/runs/$run_id")"
-        r2="$(api "$tb" "/apis/v2beta1/runs?namespace=$A")"
-        [[ "$(code_of "$r1")" == 403 && "$(code_of "$r2")" == 403 ]] || { echo "read $(code_of "$r1"), list $(code_of "$r2")"; return 1; }
+      b_own() {
+        local r i
+        for (( i = 0; i < 30; i++ )); do
+          r="$(api "$tb" "/apis/v2beta1/runs?namespace=$B")"
+          [[ "$(code_of "$r")" == 403 ]] || break; sleep 2
+        done
+        [[ "$(code_of "$r")" == 200 ]] || { echo "B's own runs: $(code_of "$r")"; return 1; }
       }
-      hl_check "smoke: refused: B's owner reading A's run or listing A's runs (403)" b_refused
+      hl_check "smoke: B's owner lists their own namespace's runs" b_own
+      # Refused by Kubeflow Pipelines itself, for want of permission in A, not
+      # by the gateway.
+      kfp_refused() { [[ "$(code_of "$1")" == 403 ]] && body_of "$1" | grep -q 'is not authorized'; }
+      b_refused() {
+        (( HL_LAST_OK )) || return 1
+        local r
+        r="$(api "$tb" "/apis/v2beta1/runs/$run_id")"; kfp_refused "$r" || { echo "read: $r"; return 1; }
+        r="$(api "$tb" "/apis/v2beta1/runs?namespace=$A")"; kfp_refused "$r" || { echo "list: $r"; return 1; }
+        r="$(api "$tb" /apis/v2beta1/experiments -X POST -d "{\"display_name\":\"hl-smoke-b\",\"namespace\":\"$A\"}")"; kfp_refused "$r" || { echo "experiment in A: $r"; return 1; }
+        jq --arg e "$exp_id" '.experiment_id = $e | .display_name = "hl-smoke-b"' "$tmp/run.json" > "$tmp/run-b.json"
+        r="$(api "$tb" /apis/v2beta1/runs -X POST --data-binary "@$tmp/run-b.json")"; kfp_refused "$r" || { echo "run in A: $r"; return 1; }
+      }
+      hl_check "smoke: refused (by Kubeflow Pipelines): B's owner reading or listing A's runs, or making an experiment or run in A" b_refused
     fi
   fi
 fi

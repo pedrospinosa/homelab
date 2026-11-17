@@ -43,7 +43,7 @@ fi
 if hl_gitops; then
   hl_app_uninstall kfp-multi-user
 else
-  for f in 03-pipelines.yaml 02-cluster.yaml 01-crds.yaml; do
+  for f in 04-gateway.yaml 03-pipelines.yaml 02-cluster.yaml 01-crds.yaml; do
     kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
   done
 fi
