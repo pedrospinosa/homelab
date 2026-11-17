@@ -1,6 +1,6 @@
         # The namespace's store user's policy, as kubeflow/pipelines 2.18.0's
         # profile controller sets it (sync.py, put_user_policy), which adds
-        # s3:DeleteObject to 2.16.1's: without it nobody deletes even their
+        # s3:DeleteObject to the policy upstream ships here: without it nobody deletes even their
         # own objects. Put on every sync, not only when the user is made, so a
         # namespace made before also gets it (components/kfp-multi-user/render.sh
         # inserts this).
