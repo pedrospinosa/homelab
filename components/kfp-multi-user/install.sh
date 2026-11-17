@@ -23,6 +23,8 @@
 set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
+# shellcheck source=components/kfp-multi-user/lib.sh
+source "$(dirname "$0")/lib.sh"
 hl_load_profile
 hl_require jq python3 openssl
 here="$HL_ROOT/components/kfp-multi-user"
@@ -148,6 +150,14 @@ prune() {  # prune USER NAMESPACE: keep only the key NAMESPACE's mlpipeline-mini
 }
 prune kubeflow-admin "$ns" || die "kfp-multi-user: cannot prune the store administrator's keys"
 while read -r n; do prune "$n" "$n" || die "kfp-multi-user: cannot prune $n's store keys"; done <<<"$names"
+# And no user without a namespace: a deleted Profile's keys stop working
+# here, and a namespace made again under its name starts with none of them.
+orphans="$(kfp_store_orphans)" || die "kfp-multi-user: cannot list the store's users"
+while read -r n; do
+  [[ -n "$n" ]] || continue
+  kfp_store_user_delete "$n" || die "kfp-multi-user: cannot delete store user $n"
+  ok "kfp-multi-user: store user $n deleted with its keys (its namespace is gone)"
+done <<<"$orphans"
 # SeaweedFS's IAM API (which makes each namespace's store user) keeps the
 # keys it read at start, and the administrator's key is added just after
 # start (postStart): after a new key, IAM refuses it until SeaweedFS starts

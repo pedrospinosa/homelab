@@ -41,6 +41,8 @@ set -euo pipefail
 source "$(dirname "$0")/../../lib/common.sh"
 # shellcheck source=components/dashboard/lib.sh
 source "$(dirname "$0")/lib.sh"
+# shellcheck source=components/kfp-multi-user/lib.sh
+source "$HL_ROOT/components/kfp-multi-user/lib.sh"
 hl_load_profile
 hl_require jq curl python3
 smoke=0
@@ -164,6 +166,16 @@ if (( smoke )); then
     kc -n "$ns" delete virtualservice.networking.istio.io "$ns" --ignore-not-found --wait=true >/dev/null 2>&1 || true
     kc delete profiles.kubeflow.org "$ns" --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1 || true
     kc -n default delete serviceaccount "$owner_sa" --ignore-not-found >/dev/null 2>&1 || true
+    # Where Kubeflow Pipelines is installed, its profile controller gave the
+    # namespace a store user, which outlives it (components/kfp-multi-user).
+    # Deleted once the namespace is gone: until then the controller puts it
+    # back.
+    if kc -n kubeflow get deploy kubeflow-pipelines-profile-controller >/dev/null 2>&1; then
+      kc wait --for=delete "namespace/$ns" --timeout=120s >/dev/null 2>&1 || true
+      if kfp_store_orphans 2>/dev/null | grep -qxF "$ns"; then
+        kfp_store_user_delete "$ns" || err "smoke cleanup: could not delete $ns's store user"
+      fi
+    fi
     rm -rf "$tmp"
   }
   trap cleanup EXIT

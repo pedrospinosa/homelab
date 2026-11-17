@@ -32,6 +32,8 @@ set -euo pipefail
 source "$(dirname "$0")/../../lib/common.sh"
 # shellcheck source=components/dashboard/lib.sh
 source "$HL_ROOT/components/dashboard/lib.sh"
+# shellcheck source=components/kfp-multi-user/lib.sh
+source "$HL_ROOT/components/kfp-multi-user/lib.sh"
 hl_load_profile
 hl_require jq curl python3-yaml
 smoke=0
@@ -163,6 +165,12 @@ import botocore.session
 botocore.session.get_session().create_client("iam", region_name="us-east-1", endpoint_url="http://seaweedfs.kubeflow:8111").list_users()' >/dev/null 2>&1
 }
 hl_check "SeaweedFS's IAM API takes the Pipelines profile controller's administrator key (new namespaces get a store user)" iam_ok
+no_orphans() {
+  local o
+  o="$(kfp_store_orphans)" || { echo "cannot list the store's users"; return 1; }
+  [[ -z "$o" ]] || { echo "store users without a namespace: ${o//$'\n'/ }"; return 1; }
+}
+hl_check "no store user outlives its namespace (a deleted Profile's store keys stop working)" no_orphans
 hl_check "each listed person's namespace has a store user of its own, its Secret holding that user's only key, and its pipeline root under private-artifacts/<namespace>/" listed
 hl_check "through the gateway, a token reaches the Pipelines UI and its API" ui
 (( HL_LAST_OK )) && hl_check "refused: through the gateway, another identity listing a listed person's runs (403)" others_refused
@@ -197,23 +205,23 @@ if (( smoke )); then
       kc -n "$p" exec s3 -c main -- sh -c "for pre in private/$p/ private-artifacts/$p/; do aws --endpoint-url http://seaweedfs.kubeflow:8333 s3 rm --recursive --quiet s3://$BUCKET/\$pre; done" >/dev/null 2>&1 \
         || err "smoke cleanup: could not empty $p's prefixes"
     done
-    # And their store users, which deleting a Profile leaves (with every key
-    # the user was given) in SeaweedFS.
-    # Only one that exists: before the smoke test there is none, and
-    # deleting a user the store does not have is an error to `weed shell`.
-    local have
-    have="$(store_keys | awk '{print $1}' | sort -u)" || { err "smoke cleanup: could not list the store's users"; have=""; }
-    for p in "$A" "$B"; do
-      grep -qxF "$p" <<<"$have" || continue
-      printf 's3.configure -user %s -delete -apply\n' "$p" | kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1 \
-        || err "smoke cleanup: could not delete $p's store user"
-    done
     for p in "$A" "$B"; do
       kc delete profiles.kubeflow.org "$p" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     done
     for p in "$A" "$B"; do
       kc delete profiles.kubeflow.org "$p" --ignore-not-found --wait=true --timeout=180s >/dev/null 2>&1 || true
       kc -n default delete serviceaccount "$p-owner" --ignore-not-found >/dev/null 2>&1 || true
+    done
+    # And their store users, last: while a namespace exists the Pipelines
+    # profile controller puts its user back at the next sync (seen on
+    # platform-test: deleted before the Profile, both users were there again
+    # afterwards, with one more key at every run of this test).
+    kc wait --for=delete "namespace/$A" "namespace/$B" --timeout=180s >/dev/null 2>&1 || true
+    local gone
+    gone="$(kfp_store_orphans)" || { err "smoke cleanup: could not list the store's users"; gone=""; }
+    for p in "$A" "$B"; do
+      grep -qxF "$p" <<<"$gone" || continue
+      kfp_store_user_delete "$p" || err "smoke cleanup: could not delete $p's store user"
     done
     rm -rf "$tmp"
   }

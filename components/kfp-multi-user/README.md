@@ -159,11 +159,17 @@ baseline forbids sharing the host's process namespace.)
   server (TokenReview and SubjectAccessReview). So a pod can call it with
   its service account's token, which is how dagship submits (P4-9).
 - **Deleting a Profile leaves its pipelines, experiments and runs in
-  MySQL,** and its store user, keys and objects in SeaweedFS. A namespace
-  of the same name made later sees them again (the same person, since a
-  name follows from an email). Someone who copied their namespace's store
-  credentials keeps using them until the store user is removed by hand
-  (`weed shell`, `s3.configure -user <namespace> -delete -apply`).
+  MySQL,** and its objects in SeaweedFS. A namespace of the same name made
+  later sees them again (the same person, since a name follows from an
+  email).
+- **A deleted Profile's store user goes at the next `up`,** with every key
+  it was given. Nothing in Kubeflow Pipelines removes it, so until then
+  someone who copied the namespace's store credentials keeps using them:
+  `verify` fails on it and `hl diff` reports it. Deleting it earlier does
+  not hold: while the namespace exists, the profile controller puts the
+  user back at its next sync (seen on `platform-test`, where a smoke test's
+  user had gathered eight keys, all valid for the next namespace of that
+  name).
 - **Listing the shared prefixes needs no credentials.** KFP 2.18's bucket
   policy allows its listings to any principal, so a pod that reaches the
   store lists the bucket's top level, `artifacts/` and `shared/` without a
