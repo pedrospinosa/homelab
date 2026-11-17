@@ -148,4 +148,21 @@ prune() {  # prune USER NAMESPACE: keep only the key NAMESPACE's mlpipeline-mini
 }
 prune kubeflow-admin "$ns" || die "kfp-multi-user: cannot prune the store administrator's keys"
 while read -r n; do prune "$n" "$n" || die "kfp-multi-user: cannot prune $n's store keys"; done <<<"$names"
+# SeaweedFS's IAM API (which makes each namespace's store user) keeps the
+# keys it read at start, and the administrator's key is added just after
+# start (postStart): after a new key, IAM refuses it until SeaweedFS starts
+# again (seen on platform-test: no new Profile got a store user). Asked from
+# the Pipelines profile controller, IAM's one client, with its own key.
+iam_ok() {
+  kc -n "$ns" exec deploy/kubeflow-pipelines-profile-controller -- python -c '
+import botocore.session
+botocore.session.get_session().create_client("iam", region_name="us-east-1", endpoint_url="http://seaweedfs.kubeflow:8111").list_users()' >/dev/null 2>&1
+}
+if ! iam_ok; then
+  kc -n "$ns" rollout restart deploy/seaweedfs >/dev/null
+  kc -n "$ns" rollout status deploy/seaweedfs --timeout=600s >/dev/null || die "kfp-multi-user: SeaweedFS did not finish restarting"
+  for (( i = 0; i < 30; i++ )); do iam_ok && break; sleep 4; done
+  iam_ok || die "kfp-multi-user: SeaweedFS's IAM API refuses the store administrator's key"
+  ok "kfp-multi-user: SeaweedFS restarted, so its IAM API takes the administrator's key"
+fi
 ok "kfp-multi-user: ready at $PLATFORM_URL/pipeline/, for each of the listed"

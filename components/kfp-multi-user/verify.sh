@@ -134,24 +134,32 @@ others_refused() {
   done <<<"$pairs"
 }
 
-# MLMD through the gateway: grpc-web, empty request bodies. A write is
-# refused by the gateway's policy; a read reaches MLMD (whatever it answers).
-mlmd() {  # mlmd METHOD: the gateway's HTTP code and body, on one line
-  curl -s --noproxy '*' --max-time 15 -H "@$real" -H 'Content-Type: application/grpc-web-text' -H 'X-Grpc-Web: 1' \
-    -X POST --data-binary 'AAAAAAA=' -w ' %{http_code}' "http://127.0.0.1:${GATEWAY_HTTP_PORT}/ml_metadata.MetadataStoreService/$1"
+# MLMD through the gateway: grpc-web, one empty request message. A write is
+# refused by the gateway's policy; a read is answered by MLMD.
+mlmd() {  # mlmd METHOD: the gateway's answer (binary) into $tmp/mlmd.out, its HTTP code on stdout
+  printf '\x00\x00\x00\x00\x00' > "$tmp/mlmd.in"
+  curl -s --noproxy '*' --max-time 15 -H "@$real" -H 'Content-Type: application/grpc-web+proto' -H 'X-Grpc-Web: 1' \
+    -X POST --data-binary "@$tmp/mlmd.in" -o "$tmp/mlmd.out" -w '%{http_code}' "http://127.0.0.1:${GATEWAY_HTTP_PORT}/ml_metadata.MetadataStoreService/$1"
 }
 mlmd_read_only() {
   [[ -s "$real" ]] || token default "$real" || return 1
-  local w r
-  w="$(mlmd PutArtifacts)"; [[ "$w" == "RBAC: access denied 403" ]] || { echo "write: $w"; return 1; }
-  w="$(mlmd PutExecution)"; [[ "$w" == "RBAC: access denied 403" ]] || { echo "write: $w"; return 1; }
-  r="$(mlmd GetArtifactTypes)"; [[ "$r" != *"RBAC: access denied"* && "$r" == *" 200" ]] || { echo "read: $r"; return 1; }
+  local m c
+  for m in PutArtifacts PutExecution PutContexts; do
+    c="$(mlmd "$m")"; [[ "$c" == 403 && "$(cat "$tmp/mlmd.out")" == "RBAC: access denied" ]] || { echo "$m: $c"; return 1; }
+  done
+  c="$(mlmd GetArtifactTypes)"; [[ "$c" == 200 ]] && grep -aq 'system\.' "$tmp/mlmd.out" || { echo "read: $c"; return 1; }
 }
 
 hl_check "every workload of Kubeflow Pipelines rolled out" rolled_out
 hl_check "the store administrator and MySQL's root have install.sh's random credentials, not upstream's published ones" not_published
 hl_check "refused: MySQL's root without its password" mysql_locked
 hl_check "the store's administrator has one key, its Secret's (a replaced one is revoked)" admin_one_key
+iam_ok() {
+  kc -n "$ns" exec deploy/kubeflow-pipelines-profile-controller -- python -c '
+import botocore.session
+botocore.session.get_session().create_client("iam", region_name="us-east-1", endpoint_url="http://seaweedfs.kubeflow:8111").list_users()' >/dev/null 2>&1
+}
+hl_check "SeaweedFS's IAM API takes the Pipelines profile controller's administrator key (new namespaces get a store user)" iam_ok
 hl_check "each listed person's namespace has a store user of its own, its Secret holding that user's only key, and its pipeline root under private-artifacts/<namespace>/" listed
 hl_check "through the gateway, a token reaches the Pipelines UI and its API" ui
 (( HL_LAST_OK )) && hl_check "refused: through the gateway, another identity listing a listed person's runs (403)" others_refused
