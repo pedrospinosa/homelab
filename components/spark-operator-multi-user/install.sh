@@ -4,8 +4,10 @@
 # P4-7). On a GITOPS=1 profile it applies the component's Argo CD Application
 # and waits for Argo CD (C13), or on a profile a person syncs says that it
 # is not installed yet; there is no Secret to create (the webhook makes its
-# own certificate). Elsewhere it applies the files in order. Server-side
-# apply throughout. Fetches nothing; safe to re-run.
+# own certificate). Elsewhere it applies the files in order: the guard
+# (render.sh says what it is for) before anything that accepts a
+# SparkApplication. Server-side apply throughout. Fetches nothing; safe to
+# re-run.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -25,10 +27,11 @@ if hl_gitops; then
     exit 0
   fi
 else
-  hl_restore_replicas "$m/03-operator.yaml"
+  hl_restore_replicas "$m/04-operator.yaml"
+  hl_apply -f "$m/02-guard.yaml" >/dev/null
   hl_apply -f "$m/01-crds.yaml" >/dev/null
   hl_crds_established -f "$m/01-crds.yaml" || die "spark-operator-multi-user: its CRDs were not established in 2 min"
-  hl_apply -f "$m/02-cluster.yaml" -f "$m/03-operator.yaml" >/dev/null
+  hl_apply -f "$m/03-cluster.yaml" -f "$m/04-operator.yaml" >/dev/null
 fi
 for d in spark-operator-controller spark-operator-webhook; do
   kc -n kubeflow rollout status "deploy/$d" --timeout=300s >/dev/null || die "spark-operator-multi-user: $d did not finish rolling out"
@@ -40,4 +43,9 @@ for (( i = 0; i < 60; i++ )); do
   sleep 2
 done
 (( i < 60 )) || die "spark-operator-multi-user: the webhook did not put its certificate in place in 2 min"
-ok "spark-operator-multi-user: the Spark Operator is ready in kubeflow; a Profile's people have SparkApplications in their namespace"
+for g in homelab-sparkapplication-guard homelab-scheduledsparkapplication-guard; do
+  if ! kc get validatingadmissionpolicy "$g" >/dev/null || ! kc get validatingadmissionpolicybinding "$g" >/dev/null; then
+    die "spark-operator-multi-user: the guard $g is not in place; without it a SparkApplication can take the operator's identity"
+  fi
+done
+ok "spark-operator-multi-user: the Spark Operator is ready in kubeflow, behind its guard; a Profile's people have SparkApplications in their namespace"

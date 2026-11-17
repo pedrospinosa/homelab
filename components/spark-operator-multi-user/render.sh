@@ -8,9 +8,31 @@
 # contributors SparkApplications in their own namespace.
 #
 #   manifests/01-crds.yaml      the operator's three CRDs
-#   manifests/02-cluster.yaml   ClusterRoles and their bindings, the webhook
+#   manifests/02-guard.yaml     ours: the admission policies that keep a
+#                               person's SparkApplication from steering the
+#                               operator's own spark-submit (below)
+#   manifests/03-cluster.yaml   ClusterRoles and their bindings, the webhook
 #                               configurations
-#   manifests/03-operator.yaml  in kubeflow: the controller and the webhook
+#   manifests/04-operator.yaml  in kubeflow: the controller and the webhook
+#
+# The guard. The operator runs spark-submit inside its own pod, with its own
+# service account (pods, services and configmaps in every namespace) and
+# its own files, and hands it the person's settings: `sparkConf` after its
+# own `spark.kubernetes.namespace`, so the person's wins. Read from the
+# operator's source at this version and from Spark's, a SparkApplication
+# could otherwise: start its driver in any namespace, as any service account
+# there (`spark.kubernetes.namespace`, or a pod template that names one);
+# have a file of the operator's, its token included, copied into a Secret in
+# the person's namespace (`spark.kubernetes.authenticate.driver.*File`,
+# `spark.kerberos.keytab`); run spark-submit in client mode, the driver
+# inside the operator (`mode: client`, or no `--deploy-mode`); put jars
+# from any Maven repository on spark-submit's own classpath (`deps.packages`
+# with `deps.repositories`); or have spark-submit open a path itself (a
+# dependency without a scheme, or with one other than local, http or https).
+# Upstream's own webhook refuses none of it. So two ValidatingAdmissionPolicies
+# (one per kind, generated from one list of rules) allow what is known to be
+# read only inside the person's own pods and refuse the rest, for everyone:
+# an allow-list, because Spark keeps old names for its settings.
 #
 # Built with the pinned kustomize from a checkout verified against
 # KUBEFLOW_DIST_COMMIT. Our patches, each asserting what it expects upstream
@@ -21,6 +43,8 @@
 #     namespace transformer gives the operator's a `namespace: kubeflow`);
 #   - nothing in git that a controller rewrites (C12): no webhook ships a
 #     caBundle, and no Secret is shipped (the webhook makes its certificate);
+#   - the pods are outside the mesh: the guard requires the label upstream's
+#     example carries, on the driver and the executors (README says why);
 #   - Argo CD keeps the CRDs (Delete=false) when the Application is deleted
 #     by hand: deleting them deletes every person's SparkApplications.
 #     uninstall.sh deletes them.
@@ -106,7 +130,116 @@ for d in crds:
 cluster = [d for d in docs if d["kind"] in CLUSTER and d["kind"] != "CustomResourceDefinition"]
 namespaced = [d for d in docs if d["kind"] not in CLUSTER]
 assert len(crds) + len(cluster) + len(namespaced) == len(docs)
-save("01.yaml", crds); save("02.yaml", cluster); save("03.yaml", namespaced)
+
+# --- the guard ---------------------------------------------------------------
+# What the rules read must be what the CRD still calls it.
+def spec_of(crd):
+    (v,) = crd["spec"]["versions"]
+    assert v["name"] == "v1beta2", f"{crd['metadata']['name']} is now served as {v['name']}"
+    return v["schema"]["openAPIV3Schema"]["properties"]["spec"]
+app = spec_of(one("CustomResourceDefinition", "sparkapplications.sparkoperator.k8s.io"))
+sched = spec_of(one("CustomResourceDefinition", "scheduledsparkapplications.sparkoperator.k8s.io"))["properties"]["template"]
+for where, sp in (("SparkApplication", app), ("ScheduledSparkApplication's template", sched)):
+    p = sp["properties"]
+    assert p["mode"]["enum"] == ["cluster", "client"], f"{where}: the modes changed"
+    assert "mainApplicationFile" in sp["required"], f"{where}: mainApplicationFile is no longer required"
+    assert sorted(p["deps"]["properties"]) == ["archives", "excludePackages", "files", "jars", "packages", "pyFiles", "repositories"], \
+        f"{where}: deps changed (a new list is a new way to hand spark-submit a path)"
+    assert p["sparkConf"] == {**p["sparkConf"], "type": "object", "additionalProperties": {"type": "string"}}, f"{where}: sparkConf changed"
+    for who in ("driver", "executor"):
+        t = p[who]["properties"]
+        assert t["template"].get("x-kubernetes-preserve-unknown-fields") is True, f"{where}: {who}.template is now typed"
+        assert t["labels"]["additionalProperties"] == {"type": "string"}, f"{where}: {who}.labels changed"
+    # Every field of the spec has been read for what spark-submit does with
+    # it; a new one is read before it is let through.
+    known = {"arguments", "batchScheduler", "batchSchedulerOptions", "deps", "driver", "driverIngressOptions",
+             "dynamicAllocation", "executor", "failureRetries", "hadoopConf", "hadoopConfigMap", "image",
+             "imagePullPolicy", "imagePullSecrets", "mainApplicationFile", "mainClass", "memoryOverheadFactor",
+             "mode", "monitoring", "nodeSelector", "proxyUser", "pythonVersion", "restartPolicy", "retryInterval",
+             "sparkConf", "sparkConfigMap", "sparkUIOptions", "sparkVersion", "suspend", "timeToLiveSeconds",
+             "type", "volumes"}
+    assert set(p) == known, f"{where}: spec fields changed: {sorted(set(p) ^ known)}"
+
+# sparkConf: the settings only a person's own pods read. Whole families by
+# prefix, and the few spark.kubernetes.* ones by name.
+FAMILIES = ["sql", "hadoop", "executor", "driver", "dynamicAllocation", "shuffle", "memory", "network", "rpc",
+            "task", "scheduler", "speculation", "kryo", "kryoserializer", "eventLog", "ui", "io", "rdd", "locality",
+            "broadcast", "storage", "python", "pyspark", "executorEnv", "streaming", "cleaner", "files", "reducer",
+            "stage", "excludeOnFailure", "decommission", "databricks", "delta", "checkpoint", "default", "metrics"]
+EXACT = ["serializer", "speculation", "plugins", "extraListeners"]
+KUBERNETES = ["executor.deleteOnTermination", "executor.request.cores", "executor.limit.cores",
+              "driver.request.cores", "driver.limit.cores", "memoryOverheadFactor", "local.dirs.tmpfs",
+              "allocation.batch.size", "allocation.batch.delay", "allocation.executor.timeout",
+              "driver.reusePersistentVolumeClaim", "driver.ownPersistentVolumeClaim",
+              "driver.waitToReusePersistentVolumeClaim"]
+esc = lambda names: "|".join(n.replace(".", r"\.") for n in names)
+CONF = (rf"^spark\.({esc(FAMILIES)})\.[A-Za-z0-9._-]+$"
+        rf"|^spark\.({esc(EXACT)})$"
+        rf"|^spark\.kubernetes\.({esc(KUBERNETES)})$")
+DEP = r"^(local|https?)://[^,]+$"
+MAIN = r"^[a-z][a-z0-9+.-]*://"
+MESH = "sidecar.istio.io/inject"
+
+def rules(S):
+    """The validations, reading the SparkApplicationSpec at CEL path S."""
+    out = [
+        # The operator's webhook writes `cluster` where none is given, before
+        # this is asked; an empty mode that reached spark-submit would be
+        # read as client by its launcher.
+        {"expression": f"has({S}.mode) && {S}.mode == 'cluster'",
+         "message": "mode must be cluster: client runs the driver inside the operator"},
+        {"expression": f"{S}.mainApplicationFile.matches(r'{MAIN}') && !{S}.mainApplicationFile.startsWith('file:')",
+         "message": "mainApplicationFile must be a URL the driver reads (local:// for a path in the image, or s3a://, https://...): a bare path or file: is read from the operator's own disk"},
+    ]
+    for f in ("jars", "files", "pyFiles", "archives"):
+        out.append({
+            "expression": f"!has({S}.deps) || !has({S}.deps.{f}) || {S}.deps.{f}.all(x, x.matches(r'{DEP}'))",
+            "message": f"deps.{f}: each entry must be local:// (in the image), http:// or https://, one URL per entry: spark-submit opens anything else itself, inside the operator"})
+    out += [
+        {"expression": " && ".join(f"(!has({S}.deps) || !has({S}.deps.{f}) || size({S}.deps.{f}) == 0)"
+                                   for f in ("packages", "excludePackages", "repositories")),
+         "message": "deps.packages, deps.excludePackages and deps.repositories are refused: spark-submit downloads the packages into the operator and puts them on its own classpath. Put the jars in the image, or name them in deps.jars"},
+        {"expression": f"!has({S}.proxyUser) || {S}.proxyUser == ''",
+         "message": "proxyUser is refused: it is who spark-submit acts as inside the operator"},
+        {"expression": "size(variables.refused) == 0",
+         "messageExpression": "'sparkConf: not on the list of settings a SparkApplication may carry here: ' + variables.refused.sort().join(', ') + '. The list is in components/spark-operator-multi-user/render.sh; what the operator sets from the other fields (image, cores, labels, secrets, service account) is written in those fields'",
+         "message": "sparkConf carries a setting that is not on the list of those a SparkApplication may carry here (components/spark-operator-multi-user/render.sh)"},
+    ]
+    for who in ("driver", "executor"):
+        t = f"{S}.{who}.template"
+        out.append({"expression": f"!has({t}) || !has({t}.metadata) || !has({t}.metadata.namespace)",
+                    "message": f"{who}.template must not name a namespace: the pod is made in the SparkApplication's own"})
+    for who in ("driver", "executor"):
+        out.append({"expression": f"has({S}.{who}.labels) && '{MESH}' in {S}.{who}.labels && {S}.{who}.labels['{MESH}'] == 'false'",
+                    "message": f"{who}.labels must carry {MESH}: \"false\": Spark's pods talk to each other on ports no Service names, which the mesh refuses"})
+    for r in out:
+        r["reason"] = "Forbidden"
+    return out
+
+def guard(name, resource, S):
+    wave = {"argocd.argoproj.io/sync-wave": "-1"}   # before anything that accepts a SparkApplication
+    return [
+        {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy",
+         "metadata": {"name": name, "annotations": dict(wave)},
+         "spec": {
+             "failurePolicy": "Fail",
+             "matchConstraints": {"resourceRules": [{
+                 "apiGroups": ["sparkoperator.k8s.io"], "apiVersions": ["*"],
+                 "operations": ["CREATE", "UPDATE"], "resources": [resource]}]},
+             # The operator's own updates (a finalizer, an annotation) leave the spec as it was admitted.
+             "matchConditions": [{"name": "spec-is-new", "expression": "request.operation == 'CREATE' || object.spec != oldObject.spec"}],
+             # The sparkConf names that are not on the list.
+             "variables": [{"name": "refused",
+                            "expression": f"has({S}.sparkConf) ? {S}.sparkConf.filter(k, !k.matches(r'{CONF}')) : []"}],
+             "validations": rules(S)}},
+        {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding",
+         "metadata": {"name": name, "annotations": dict(wave)},
+         "spec": {"policyName": name, "validationActions": ["Deny"]}},
+    ]
+guards = (guard("homelab-sparkapplication-guard", "sparkapplications", "object.spec")
+          + guard("homelab-scheduledsparkapplication-guard", "scheduledsparkapplications", "object.spec.template"))
+
+save("01.yaml", crds); save("02.yaml", guards); save("03.yaml", cluster); save("04.yaml", namespaced)
 PY
 
 mkdir -p "$here/manifests"
@@ -116,5 +249,6 @@ out() {  # out FILE NAME SOURCE
   ok "rendered manifests/$2 ($(grep -c '^kind:' "$here/manifests/$2") objects)"
 }
 out 01.yaml 01-crds.yaml "$src (CRDs)"
-out 02.yaml 02-cluster.yaml "$src (cluster-scoped)"
-out 03.yaml 03-operator.yaml "$src (kubeflow)"
+out 02.yaml 02-guard.yaml "components/spark-operator-multi-user/render.sh (ours: the admission policies)"
+out 03.yaml 03-cluster.yaml "$src (cluster-scoped)"
+out 04.yaml 04-operator.yaml "$src (kubeflow)"

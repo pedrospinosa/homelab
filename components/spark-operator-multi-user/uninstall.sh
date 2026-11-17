@@ -51,7 +51,8 @@ fi
 if hl_gitops; then
   hl_app_uninstall spark-operator-multi-user
 else
-  for f in 03-operator.yaml 02-cluster.yaml 01-crds.yaml; do
+  # The guard last: nothing accepts a SparkApplication without it.
+  for f in 04-operator.yaml 03-cluster.yaml 01-crds.yaml 02-guard.yaml; do
     kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
   done
 fi
