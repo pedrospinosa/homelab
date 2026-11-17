@@ -147,7 +147,8 @@ mlmd_read_only() {
   for m in PutArtifacts PutExecution PutContexts; do
     c="$(mlmd "$m")"; [[ "$c" == 403 && "$(cat "$tmp/mlmd.out")" == "RBAC: access denied" ]] || { echo "$m: $c"; return 1; }
   done
-  c="$(mlmd GetArtifactTypes)"; [[ "$c" == 200 ]] && grep -aq 'system\.' "$tmp/mlmd.out" || { echo "read: $c"; return 1; }
+  c="$(mlmd GetArtifactTypes)"
+  if [[ "$c" != 200 ]] || ! grep -aq 'system\.' "$tmp/mlmd.out"; then echo "read: $c"; return 1; fi
 }
 
 hl_check "every workload of Kubeflow Pipelines rolled out" rolled_out
