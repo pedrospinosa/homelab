@@ -5,7 +5,8 @@
 # later component's Application exists. On a GitOps profile it deletes the
 # Application (C13), then what Argo CD keeps (the volumes and CRDs,
 # Delete=false). Then what the cluster made for it: the two Secrets
-# install.sh made, and in each namespace what the Pipelines profile
+# install.sh made, the cache webhook's certificate (cert-manager's) and the
+# workflow controller's Lease, and in each namespace what the Pipelines profile
 # controller gave it (its store credentials and configuration). Asks first
 # unless told otherwise.
 #
@@ -46,7 +47,8 @@ else
     kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
   done
 fi
-kc -n kubeflow delete secret mlpipeline-minio-artifact mysql-secret --ignore-not-found >/dev/null
+kc -n kubeflow delete secret mlpipeline-minio-artifact mysql-secret webhook-server-tls --ignore-not-found >/dev/null
+kc -n kubeflow delete lease workflow-controller --ignore-not-found >/dev/null
 given="$(kc get namespaces -l pipelines.kubeflow.org/enabled=true -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')" \
   || die "kfp-multi-user: cannot list the Profile namespaces"
 while read -r n; do
