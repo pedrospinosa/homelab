@@ -156,8 +156,9 @@ import sys, yaml
 # fill in, and Argo CD its server and notifications Secrets, which it fills
 # itself; they must stay empty.
 CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
-EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": "components/trainer/manifests/",
-                   "kubeflow-trainer-webhook-cert": "components/trainer/manifests/",
+TRAINER = ("components/trainer/manifests/", "components/trainer-multi-user/manifests/")
+EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": TRAINER,
+                   "kubeflow-trainer-webhook-cert": TRAINER,
                    "argocd-secret": "components/argocd/manifests/",
                    "argocd-notifications-secret": "components/argocd/manifests/"}
 bad = []

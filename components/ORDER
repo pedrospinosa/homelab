@@ -16,6 +16,8 @@ kubeflow-roles
 dashboard
 # Pipelines in multi-user mode: every Profile namespace gets its own store user.
 kfp-multi-user
+# Trainer and JobSet: TrainJobs in every Profile namespace.
+trainer-multi-user
 # The standalone profiles.
 kfp
 trainer

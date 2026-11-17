@@ -1,0 +1,31 @@
+# Rendered by components/trainer-multi-user/render.sh from dagship-io/dagship deploy/kubeflow-trainer/dagship-torch.yaml @ v0.1.2. Do not edit.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: ClusterTrainingRuntime
+metadata:
+  name: dagship-torch
+  labels:
+    trainer.kubeflow.org/framework: torch
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+spec:
+  mlPolicy:
+    numNodes: 1
+    torch: {}
+  template:
+    spec:
+      replicatedJobs:
+      - name: node
+        groupName: default
+        replicas: 1
+        template:
+          metadata:
+            labels:
+              trainer.kubeflow.org/trainjob-ancestor-step: trainer
+          spec:
+            backoffLimit: 0
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                - name: node
+                  image: ghcr.io/dagship-io/dagship/runner:latest
