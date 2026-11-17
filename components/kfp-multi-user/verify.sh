@@ -65,6 +65,23 @@ mysql_locked() {
   grep -q "Access denied" <<<"$out" || { echo "$out"; return 1; }
 }
 
+# The store's users and their access key ids (never the secret keys), as
+# "NAME KEY" lines, read inside the SeaweedFS pod's configuration.
+store_keys() {
+  kc -n "$ns" exec deploy/seaweedfs -c seaweedfs -- sh -c 'echo s3.configure | weed shell' 2>/dev/null | python3 -I -c '
+import json, sys
+t = sys.stdin.read(); c = json.loads(t[t.find("{"):t.rfind("}") + 1])
+for i in c.get("identities", []):
+    for cr in i.get("credentials", []):
+        print(i.get("name"), cr["accessKey"])'
+}
+admin_one_key() {
+  local keys
+  keys="$(store_keys)" || return 1
+  [[ -s "$tmp/ak" ]] || secret_to "$ns" mlpipeline-minio-artifact accesskey "$tmp/ak" || return 1
+  [[ "$(awk '$1 == "kubeflow-admin" {print $2}' <<<"$keys")" == "$(cat "$tmp/ak")" ]] || { echo "the administrator's keys are not exactly its Secret's"; return 1; }
+}
+
 desired=""
 if users="$(hl_users)"; then desired="$(printf '%s\n' "$users" | python3 -I "$HL_ROOT/components/dashboard/profiles.py")" || desired=""; fi
 # given NAMESPACE: the Pipelines profile controller's: a store user of its
@@ -77,10 +94,15 @@ given() {
     || { echo "$n: pipeline root"; return 1; }
 }
 listed() {
-  local pairs n o
+  local pairs n o keys
   [[ -s "$tmp/ak" ]] || secret_to "$ns" mlpipeline-minio-artifact accesskey "$tmp/ak" || return 1
   pairs="$(dashboard_pairs "$desired")" || return 1
-  while IFS=$'\t' read -r n o; do given "$n" || return 1; done <<<"$pairs"
+  keys="$(store_keys)" || return 1
+  while IFS=$'\t' read -r n o; do
+    given "$n" || return 1
+    # The Secret's key is the store's, of that namespace's user, and the only one it has.
+    [[ "$(awk -v u="$n" '$1 == u {print $2}' <<<"$keys")" == "$(cat "$tmp/nak")" ]] || { echo "$n: its key is not its store user's only one"; return 1; }
+  done <<<"$pairs"
 }
 
 # The gateway.
@@ -129,7 +151,8 @@ mlmd_read_only() {
 hl_check "every workload of Kubeflow Pipelines rolled out" rolled_out
 hl_check "the store administrator and MySQL's root have install.sh's random credentials, not upstream's published ones" not_published
 hl_check "refused: MySQL's root without its password" mysql_locked
-hl_check "each listed person's namespace has a store user of its own and its pipeline root under private-artifacts/<namespace>/" listed
+hl_check "the store's administrator has one key, its Secret's (a replaced one is revoked)" admin_one_key
+hl_check "each listed person's namespace has a store user of its own, its Secret holding that user's only key, and its pipeline root under private-artifacts/<namespace>/" listed
 hl_check "through the gateway, a token reaches the Pipelines UI and its API" ui
 (( HL_LAST_OK )) && hl_check "refused: through the gateway, another identity listing a listed person's runs (403)" others_refused
 hl_check "through the gateway MLMD only reads: a write call is refused (403), a read reaches it" mlmd_read_only
@@ -295,6 +318,16 @@ YAML
         true
       }
       hl_check "smoke: refused: A minting a store key for B, or listing the store's users, through the S3 port" iam_refused
+      # A view-only contributor reads Viewers and cannot make one, whose pod
+      # template would run as the namespace's editor.
+      viewer_kept() {
+        kc -n "$A" create serviceaccount hl-smoke-viewer >/dev/null 2>&1
+        kc -n "$A" create rolebinding hl-smoke-viewer --clusterrole=kubeflow-view --serviceaccount="$A:hl-smoke-viewer" >/dev/null 2>&1
+        local v="system:serviceaccount:$A:hl-smoke-viewer"
+        hl_can "$v" get viewers.kubeflow.org -n "$A" && hl_cannot "$v" create viewers.kubeflow.org -n "$A" \
+          && hl_cannot "$v" create pods -n "$A" && hl_cannot "$v" get secrets -n "$A"
+      }
+      hl_check "smoke: refused: a view-only contributor making a Viewer (its pod template), pods, or reading Secrets" viewer_kept
     fi
 
     # A run through the gateway, as A's owner; B's owner refused it.
@@ -339,6 +372,45 @@ YAML
         jq -e --arg r "/$run_id/" '[.Contents[]?.Key | select(contains($r) and endswith("/out"))] | length > 0' >/dev/null <<<"$out" || { echo "$out"; return 1; }
       }
       hl_check "smoke: the run's artifact is under A's prefix" stored
+      # The UI's artifact bridge: through A's own artifact server, for A's
+      # owner only (the namespace's Istio policy); without a namespace the
+      # UI server has no key to read with.
+      art_key="$(s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$A/" \
+        | jq -r --arg r "/$run_id/" '[.Contents[]?.Key | select(contains($r) and endswith("/out"))][0] // empty')"
+      bridge() {  # bridge HEADER-FILE [NAMESPACE]: the body and code of artifacts/get for the run's artifact
+        local q
+        q="$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$art_key")"
+        api "$1" "/artifacts/get?source=minio&bucket=$BUCKET&key=$q${2:+&namespace=$2}"
+      }
+      bridge_walls() {
+        [[ -n "$art_key" ]] || { echo "no artifact key"; return 1; }
+        local r i
+        for (( i = 0; i < 30; i++ )); do  # A's artifact server may still be starting
+          r="$(bridge "$ta" "$A")"; [[ "$(body_of "$r")" == hl-smoke ]] && break; sleep 2
+        done
+        [[ "$(body_of "$r")" == hl-smoke && "$(code_of "$r")" == 200 ]] || { echo "owner: $r"; return 1; }
+        r="$(bridge "$tb" "$A")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" =~ ^(403|500)$ ]] || { echo "B via A's server: $r"; return 1; }
+        r="$(bridge "$tb")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "B direct: $r"; return 1; }
+        r="$(bridge "$ta")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "direct, as the owner: $r"; return 1; }
+      }
+      hl_check "smoke: through the UI, A's owner reads the run's artifact from A's own artifact server; B is refused it, and nobody reads it without a namespace" bridge_walls
+      # A Workflow labelled with A's run, made by B's owner: refused, and A's
+      # run keeps its state.
+      forged() {
+        local out
+        cat > "$tmp/forged.yaml" <<YAML
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata: {name: hl-smoke-forged, labels: {pipeline/runid: "$run_id"}}
+spec:
+  entrypoint: main
+  templates: [{name: main, container: {image: "$SMOKE_KUBECTL_IMAGE", command: [sh, -c, "exit 1"]}}]
+YAML
+        out="$(kc --as="system:serviceaccount:default:$B-owner" -n "$B" create -f "$tmp/forged.yaml" 2>&1)" && { echo "admitted"; return 1; }
+        grep -q "only Kubeflow Pipelines sets a Workflow's pipeline/runid label" <<<"$out" || { echo "$out"; return 1; }
+        [[ "$(body_of "$(api "$ta" "/apis/v2beta1/runs/$run_id")" | jq -r .state)" == SUCCEEDED ]]
+      }
+      hl_check "smoke: refused: B's owner making a Workflow labelled with A's run; A's run is still SUCCEEDED" forged
       b_own() {
         local r i
         for (( i = 0; i < 30; i++ )); do

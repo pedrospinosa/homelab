@@ -121,4 +121,31 @@ if (( ${#left[@]} )); then
   printf '      %s\n' "${left[@]}" >&2
   exit 1
 fi
+# One key per store user: the one its Secret holds. SeaweedFS keeps every key
+# a user was ever given, so a replaced administrator key would stay an
+# administrator's (seen on platform-test), and concurrent syncs give a
+# namespace's user keys that no Secret holds. The others are deleted. The
+# store's configuration (secrets included) is read into memory here and
+# never printed; only access key ids reach weed shell, on its stdin.
+weed() { kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1; }
+stale_keys() {  # stale_keys USER: the user's access keys but the one in $HL_KEEP
+  kc -n "$ns" exec deploy/seaweedfs -c seaweedfs -- sh -c 'echo s3.configure | weed shell' 2>/dev/null | HL_USER="$1" python3 -I -c '
+import json, os, sys
+t = sys.stdin.read(); c = json.loads(t[t.find("{"):t.rfind("}") + 1])
+for i in c.get("identities", []):
+    if i.get("name") == os.environ["HL_USER"]:
+        for cr in i.get("credentials", []):
+            if cr["accessKey"] != os.environ["HL_KEEP"]:
+                print(cr["accessKey"])'
+}
+prune() {  # prune USER NAMESPACE: keep only the key NAMESPACE's mlpipeline-minio-artifact holds
+  local keep old o n=0
+  keep="$(kc -n "$2" get secret mlpipeline-minio-artifact -o jsonpath='{.data.accesskey}' | base64 -d)" || return 1
+  [[ -n "$keep" ]] || return 1
+  old="$(HL_KEEP="$keep" stale_keys "$1")" || return 1
+  for o in $old; do printf 's3.configure -user %s -access_key %s -delete -apply\n' "$1" "$o" | weed && n=$((n + 1)); done
+  (( n == 0 )) || ok "kfp-multi-user: store user $1: $n key(s) no Secret holds deleted"
+}
+prune kubeflow-admin "$ns" || die "kfp-multi-user: cannot prune the store administrator's keys"
+while read -r n; do prune "$n" "$n" || die "kfp-multi-user: cannot prune $n's store keys"; done <<<"$names"
 ok "kfp-multi-user: ready at $PLATFORM_URL/pipeline/, for each of the listed"
