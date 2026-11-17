@@ -199,9 +199,11 @@ YAML
       own() {
         put "$A" "private/$A/hl-smoke" && get "$A" "private/$A/hl-smoke" \
           && put "$A" "private-artifacts/$A/hl-smoke" && get "$A" "private-artifacts/$A/hl-smoke" \
-          && put "$B" "private/$B/hl-smoke"
+          && put "$B" "private/$B/hl-smoke" \
+          && s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$A/" | jq -e --arg k "private/$A/hl-smoke" 'any(.Contents[]?; .Key == $k)' >/dev/null \
+          && s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$A/" >/dev/null
       }
-      hl_check "smoke: A reads and writes its own prefixes (private/A/, private-artifacts/A/)" own
+      hl_check "smoke: A reads, writes and lists its own prefixes (private/A/, private-artifacts/A/)" own
       walls() {
         denied s3 "$A" get-object --bucket "$BUCKET" --key "private/$B/hl-smoke" /tmp/got \
           && denied s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$B/" \
@@ -224,7 +226,12 @@ YAML
     ran() {
       token "$A-owner" "$ta" && token "$B-owner" "$tb" || return 1
       local r exp i state
-      r="$(api "$ta" /apis/v2beta1/experiments -X POST -d "{\"display_name\":\"hl-smoke\",\"namespace\":\"$A\"}")"
+      # A namespace's bindings reach the API server's authorizer a moment
+      # after they are made: a 403 at first is retried.
+      for (( i = 0; i < 30; i++ )); do
+        r="$(api "$ta" /apis/v2beta1/experiments -X POST -d "{\"display_name\":\"hl-smoke\",\"namespace\":\"$A\"}")"
+        [[ "$(code_of "$r")" == 403 ]] || break; sleep 2
+      done
       exp="$(body_of "$r" | jq -r '.experiment_id // empty')"
       [[ -n "$exp" ]] || { echo "experiment: $r"; return 1; }
       jq -n --arg e "$exp" --slurpfile s "$tmp/spec.json" '{display_name: "hl-smoke", experiment_id: $e, pipeline_spec: $s[0]}' > "$tmp/run.json"
@@ -233,7 +240,13 @@ YAML
       [[ -n "$run_id" ]] || { echo "run: $r"; return 1; }
       for (( i = 0; i < 120; i++ )); do
         state="$(body_of "$(api "$ta" "/apis/v2beta1/runs/$run_id")" | jq -r '.state // empty')"
-        case "$state" in SUCCEEDED) break ;; FAILED|CANCELED|SKIPPED) echo "run $state"; return 1 ;; esac
+        case "$state" in
+          SUCCEEDED) break ;;
+          FAILED|CANCELED|SKIPPED)
+            echo "run $state"
+            kc -n "$A" get pods -o name | while read -r p; do kc -n "$A" logs "$p" -c main --tail=3 2>/dev/null | sed "s|^|      ${p#pod/}: |"; done
+            return 1 ;;
+        esac
         sleep 5
       done
       [[ "$state" == SUCCEEDED ]] || { echo "run still ${state:-unknown} after 10 min"; return 1; }

@@ -26,6 +26,9 @@
 #   - SeaweedFS runs SEAWEEDFS_IMAGE, as components/kfp does: upstream's
 #     SEAWEEDFS_REPLACED_IMAGE breaks every Spark write
 #     (components/kfp/README.md);
+#   - the Pipelines profile controller sets KFP 2.18's bucket policy
+#     (backported), without which SEAWEEDFS_IMAGE refuses a step listing its
+#     own namespace's prefix, and which denies listing another's;
 #   - nothing in git that a controller rewrites (C12): the aggregated
 #     kubeflow-pipelines-edit and -view roles' empty rules;
 #   - Argo CD keeps the two volumes and the CRDs (Delete=false) when the
@@ -56,9 +59,9 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Upstream's kustomization still uses `vars`, which kustomize warns about.
 kustomize build "$dist/$overlay" > "$tmp/all.yaml" 2> "$tmp/warnings" || { cat "$tmp/warnings" >&2; die "kustomize failed"; }
-python3 -I - "$tmp" "$SEAWEEDFS_IMAGE" "$SEAWEEDFS_REPLACED_IMAGE" "$KFP_VERSION" <<'PY'
+python3 -I - "$tmp" "$SEAWEEDFS_IMAGE" "$SEAWEEDFS_REPLACED_IMAGE" "$KFP_VERSION" "$here/patches/ensure_bucket_list_policy.py" <<'PY'
 import hashlib, json, re, sys, yaml
-tmp, seaweedfs, seaweedfs_upstream, kfp_version = sys.argv[1:5]
+tmp, seaweedfs, seaweedfs_upstream, kfp_version, list_policy = sys.argv[1:6]
 docs = [d for d in yaml.safe_load_all(open(f"{tmp}/all.yaml")) if d]
 def save(n, ds):
     open(f"{tmp}/{n}", "w").write(yaml.safe_dump_all(ds, sort_keys=False, default_flow_style=False, width=1000))
@@ -99,6 +102,27 @@ mysql["env"] = [{"name": "MYSQL_ROOT_PASSWORD", "valueFrom": {"secretKeyRef": {"
 sw = container("seaweedfs")
 assert sw["image"] == seaweedfs_upstream, sw["image"]
 sw["image"] = seaweedfs
+
+# SEAWEEDFS_IMAGE checks ListBucket against the bucket, where upstream's
+# per-namespace policy grants List* on its object prefixes only: a step
+# cannot list its own inputs (seen on platform-test: the second step of a
+# run failed with AccessDenied). KFP 2.18, which moved to that SeaweedFS,
+# added a bucket policy letting each namespace list its own private
+# prefixes and denying the others'. Backported verbatim
+# (patches/ensure_bucket_list_policy.py), and run on every sync, not only
+# when a namespace's store user is made, so the policy is put back if it
+# goes.
+code = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].startswith("kubeflow-pipelines-profile-controller-code-")]
+assert len(code) == 1, code
+sync = code[0]["data"]["sync.py"]
+assert "ensure_bucket_list_policy" not in sync, "upstream has the bucket policy now: drop the backport"
+anchor = "        def sync(self, parent, attachments):\n"
+assert sync.count(anchor) == 1
+sync = sync.replace(anchor, open(list_policy).read() + "\n" + anchor)
+gate = '            if pipeline_enabled != "true":\n                return {"status": {}, "attachments": []}\n'
+assert sync.count(gate) == 1, "upstream's sync no longer starts with the pipelines-enabled check"
+sync = sync.replace(gate, gate + "\n            self.ensure_bucket_list_policy(S3_BUCKET_NAME)\n")
+code[0]["data"]["sync.py"] = sync
 
 # The aggregated roles' rules are the aggregation controller's (C12).
 aggregated = sorted(d["metadata"]["name"] for d in docs if "aggregationRule" in d)
