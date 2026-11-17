@@ -165,4 +165,20 @@ if ! iam_ok; then
   iam_ok || die "kfp-multi-user: SeaweedFS's IAM API refuses the store administrator's key"
   ok "kfp-multi-user: SeaweedFS restarted, so its IAM API takes the administrator's key"
 fi
+# Settled: every workload ready on three checks in a row, 10 s apart. A
+# restart above (SeaweedFS's, say) can knock over what reads from it for a
+# moment after its own rollout finished (seen in T2: verify ran while one
+# was restarting).
+settled=0
+for (( i = 0; i < 60 && settled < 3; i++ )); do
+  if kc -n "$ns" get deploy,statefulset -l application-crd-id=kubeflow-pipelines -o json | jq -e '
+      (.items | length) > 0 and all(.items[]; (.spec.replicas // 0) > 0 and (.status.readyReplicas // 0) == .spec.replicas
+      and (.status.updatedReplicas // 0) == .spec.replicas)' >/dev/null; then
+    settled=$((settled + 1))
+  else
+    settled=0
+  fi
+  sleep 10
+done
+(( settled >= 3 )) || die "kfp-multi-user: its workloads did not settle in 10 min"
 ok "kfp-multi-user: ready at $PLATFORM_URL/pipeline/, for each of the listed"
