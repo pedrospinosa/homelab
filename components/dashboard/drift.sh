@@ -51,6 +51,10 @@ weak="$(dashboard_weak_namespaces)" || { err "dashboard drift: cannot read the P
 while read -r n l; do
   [[ -n "$n" ]] && out+="${out:+$'\n'}namespace $n: enforces Pod Security '$l', not baseline (up puts it back)"
 done <<<"$weak"
+open="$(dashboard_open_namespaces)" || { err "dashboard drift: cannot read the Profile namespaces' NetworkPolicies"; exit 2; }
+while read -r n; do
+  [[ -n "$n" ]] && out+="${out:+$'\n'}namespace $n: NetworkPolicy $DASHBOARD_WALL is missing or changed (up puts it back)"
+done <<<"$open"
 [[ -z "$out" ]] && exit 0
 while IFS= read -r l; do printf '      %s\n' "$l"; done <<<"$out"
 exit 1

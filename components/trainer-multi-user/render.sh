@@ -24,6 +24,14 @@
 #     transformer gives the cluster-scoped kind one);
 #   - the runtimes are applied after the controllers (an Argo CD sync wave):
 #     Trainer's webhook validates each one, and refuses while it is starting;
+#   - every runtime's pods are outside the mesh (the pod label
+#     sidecar.istio.io/inject: "false"), dagship's too. A Profile namespace
+#     injects Istio's sidecar, and through it a rank does not reach its
+#     peers: they talk pod to pod on ports no Service declares, which a
+#     sidecar sends in plain text and the namespace's Istio policy then
+#     refuses (seen on platform-test: a two-node TrainJob never met). What
+#     walls those pods instead is the NetworkPolicy components/dashboard
+#     puts in every Profile namespace;
 #   - nothing in git that a controller rewrites (C12): the aggregated
 #     kubeflow-trainer-admin role's empty rules. The two webhook-certificate
 #     Secrets stay, empty, as upstream ships them: the controllers fill them;
@@ -97,6 +105,18 @@ for d in runtimes:
     assert d["metadata"].pop("namespace", None) == "kubeflow-system", f"runtime {d['metadata']['name']} carried no namespace"
     d["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-wave"] = "1"
 
+# Every pod a runtime makes is outside the mesh.
+def outside_the_mesh(runtime):
+    jobs = runtime["spec"]["template"]["spec"]["replicatedJobs"]
+    assert jobs, f"runtime {runtime['metadata']['name']} has no replicatedJobs"
+    for job in jobs:
+        pod = job["template"]["spec"]["template"]
+        labels = pod.setdefault("metadata", {}).setdefault("labels", {})
+        assert "sidecar.istio.io/inject" not in labels, f"runtime {runtime['metadata']['name']} now sets sidecar.istio.io/inject itself"
+        labels["sidecar.istio.io/inject"] = "false"
+for d in runtimes:
+    outside_the_mesh(d)
+
 # C12: an aggregated role's rules are the controller's.
 aggregated = [d for d in docs if d["kind"] == "ClusterRole" and "aggregationRule" in d]
 assert [d["metadata"]["name"] for d in aggregated] == ["kubeflow-trainer-admin"], f"aggregated roles: {[d['metadata']['name'] for d in aggregated]}"
@@ -138,6 +158,7 @@ for d in crds:
 (torch,) = [d for d in yaml.safe_load_all(open(f"{tmp}/dagship-torch.yaml")) if d]
 assert torch["kind"] == "ClusterTrainingRuntime" and torch["metadata"]["name"] == "dagship-torch", "dagship's runtime changed"
 torch["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-wave"] = "1"
+outside_the_mesh(torch)
 
 cluster = [d for d in docs if d["kind"] in CLUSTER and d["kind"] not in ("CustomResourceDefinition", "ClusterTrainingRuntime")]
 namespaced = [d for d in docs if d["kind"] not in CLUSTER]
@@ -155,4 +176,4 @@ out 01.yaml 01-crds.yaml "$src (CRDs)"
 out 02.yaml 02-cluster.yaml "$src (cluster-scoped)"
 out 03.yaml 03-trainer.yaml "$src (kubeflow-system)"
 out 04.yaml 04-runtimes.yaml "$src (runtimes)"
-out 05.yaml 05-dagship.yaml "dagship-io/dagship deploy/kubeflow-trainer/dagship-torch.yaml @ $tag"
+out 05.yaml 05-dagship.yaml "dagship-io/dagship deploy/kubeflow-trainer/dagship-torch.yaml @ $tag (pods outside the mesh)"

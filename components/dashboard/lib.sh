@@ -36,6 +36,43 @@ dashboard_weak_namespaces() {
   done <<<"$names"
 }
 
+# The wall around a Profile namespace's pods that are outside the mesh.
+# Istio's policy there (the Profile controller's ns-owner-access-istio)
+# admits the namespace itself and its owner at the gateway, but only a pod
+# with a sidecar enforces it. A pod labelled out of the mesh
+# (sidecar.istio.io/inject: "false": every TrainJob rank, which could not
+# reach its peers through a sidecar, components/trainer-multi-user) answers
+# any pod in the cluster. This NetworkPolicy gives those pods the same wall:
+# their own namespace only. Seen on platform-test before it: a pod in
+# another person's namespace read a TrainJob rank's port.
+DASHBOARD_WALL=outside-the-mesh
+dashboard_wall_spec='{"podSelector":{"matchLabels":{"sidecar.istio.io/inject":"false"}},"policyTypes":["Ingress"],"ingress":[{"from":[{"podSelector":{}}]}]}'
+
+# dashboard_wall NAMESPACE: put the wall in place, taking back one changed
+# by hand.
+dashboard_wall() {
+  jq -n --arg ns "$1" --arg name "$DASHBOARD_WALL" --argjson spec "$dashboard_wall_spec" '
+    {apiVersion: "networking.k8s.io/v1", kind: "NetworkPolicy",
+     metadata: {name: $name, namespace: $ns, labels: {"app.kubernetes.io/part-of": "homelab"}}, spec: $spec}' \
+    | HL_FORCE_CONFLICTS=1 hl_apply -f - >/dev/null
+}
+
+# dashboard_open_namespaces: the Profile namespaces (every Profile's) without
+# that wall, or with one that says something else, one name per line. Fails
+# when the cluster cannot be asked.
+dashboard_open_namespaces() {
+  local names n have
+  names="$(kc get profiles.kubeflow.org -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')" || return 1
+  have="$(kc get networkpolicies -A -o json)" || return 1
+  while read -r n; do
+    [[ -n "$n" ]] || continue
+    kc get namespace "$n" >/dev/null 2>&1 || continue  # not made yet: dashboard_made says so
+    jq -e --arg ns "$n" --arg name "$DASHBOARD_WALL" --argjson spec "$dashboard_wall_spec" '
+      any(.items[]; .metadata.namespace == $ns and .metadata.name == $name and .spec == $spec)' >/dev/null <<<"$have" \
+      || printf '%s\n' "$n"
+  done <<<"$names"
+}
+
 # dashboard_pairs DESIRED: "NAME<TAB>OWNER" per Profile in profiles.py's
 # output. Fails on output with no Profile in it, so a loop over it never
 # passes by having nothing to check.

@@ -33,6 +33,9 @@ spec:
                   name: node
                   securityContext:
                     runAsUser: 1000
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - name: node
         template:
           spec:
@@ -53,6 +56,9 @@ spec:
                       port: 2222
                   securityContext:
                     runAsUser: 1000
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       successPolicy:
         operator: All
         targetReplicatedJobs:
@@ -84,6 +90,9 @@ spec:
                 containers:
                 - image: nvcr.io/nvidia/jax:25.10-py3
                   name: node
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
 ---
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: ClusterTrainingRuntime
@@ -119,6 +128,9 @@ spec:
                   name: node
                   securityContext:
                     runAsUser: 1000
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - name: node
         template:
           spec:
@@ -139,6 +151,9 @@ spec:
                       port: 2222
                   securityContext:
                     runAsUser: 1000
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       successPolicy:
         operator: All
         targetReplicatedJobs:
@@ -170,6 +185,9 @@ spec:
                 containers:
                 - image: pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime
                   name: node
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
 ---
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: ClusterTrainingRuntime
@@ -203,6 +221,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - name: model-initializer
         template:
           metadata:
@@ -220,6 +241,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - dependsOn:
         - name: dataset-initializer
           status: Complete
@@ -255,6 +279,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       volumeClaimPolicies:
       - templates:
         - metadata:
@@ -298,6 +325,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - name: model-initializer
         template:
           metadata:
@@ -315,6 +345,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - dependsOn:
         - name: dataset-initializer
           status: Complete
@@ -350,6 +383,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       volumeClaimPolicies:
       - templates:
         - metadata:
@@ -393,6 +429,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - name: model-initializer
         template:
           metadata:
@@ -410,6 +449,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       - dependsOn:
         - name: dataset-initializer
           status: Complete
@@ -446,6 +488,9 @@ spec:
                   volumeMounts:
                   - mountPath: /workspace
                     name: initializer
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
       volumeClaimPolicies:
       - templates:
         - metadata:
@@ -483,3 +528,6 @@ spec:
                 containers:
                 - image: ghcr.io/kubeflow/trainer/xgboost-runtime:v2.2.0
                   name: node
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'

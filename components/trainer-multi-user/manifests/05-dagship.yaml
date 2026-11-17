@@ -1,4 +1,4 @@
-# Rendered by components/trainer-multi-user/render.sh from dagship-io/dagship deploy/kubeflow-trainer/dagship-torch.yaml @ v0.1.2. Do not edit.
+# Rendered by components/trainer-multi-user/render.sh from dagship-io/dagship deploy/kubeflow-trainer/dagship-torch.yaml @ v0.1.2 (pods outside the mesh). Do not edit.
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: ClusterTrainingRuntime
 metadata:
@@ -29,3 +29,6 @@ spec:
                 containers:
                 - name: node
                   image: ghcr.io/dagship-io/dagship/runner:latest
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'

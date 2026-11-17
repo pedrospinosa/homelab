@@ -47,6 +47,7 @@ CASES=(
   # Security baseline (the Profile controller never puts that label back).
   "dashboard-owner|dashboard|each listed person has their Profile|kc patch profile \"\$(dash_first)\" --type merge -p '{\"spec\":{\"owner\":{\"kind\":\"User\",\"name\":\"hl-negative@example.invalid\"}}}'"
   "dashboard-pss|dashboard|Pod Security baseline or stricter|kc label namespace \"\$(dash_first)\" pod-security.kubernetes.io/enforce=privileged --overwrite"
+  "dashboard-wall|dashboard|walls its pods outside the mesh|kc -n \"\$(dash_first)\" delete networkpolicy outside-the-mesh"
   # Pipelines' store administrator, which install.sh makes and Argo CD does
   # not heal: lost, `up` makes a new one and restarts what reads it.
   "kfp-store-admin|kfp-multi-user|random credentials, not upstream's published ones|kc -n kubeflow delete secret mlpipeline-minio-artifact"
