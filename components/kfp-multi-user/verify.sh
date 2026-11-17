@@ -197,6 +197,12 @@ if (( smoke )); then
       kc -n "$p" exec s3 -c main -- sh -c "for pre in private/$p/ private-artifacts/$p/; do aws --endpoint-url http://seaweedfs.kubeflow:8333 s3 rm --recursive --quiet s3://$BUCKET/\$pre; done" >/dev/null 2>&1 \
         || err "smoke cleanup: could not empty $p's prefixes"
     done
+    # And their store users, which deleting a Profile leaves (with every key
+    # the user was given) in SeaweedFS.
+    for p in "$A" "$B"; do
+      printf 's3.configure -user %s -delete -apply\n' "$p" | kc -n "$ns" exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1 \
+        || err "smoke cleanup: could not delete $p's store user"
+    done
     for p in "$A" "$B"; do
       kc delete profiles.kubeflow.org "$p" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     done
