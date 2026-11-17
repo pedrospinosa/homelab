@@ -55,6 +55,15 @@ fi
 if kc get crd trainjobs.trainer.kubeflow.org >/dev/null 2>&1; then
   kc delete trainjobs --all -A --wait=true --timeout=300s >/dev/null \
     || die "trainer-multi-user: could not delete the TrainJobs; nothing else was removed"
+  # Deleting a TrainJob waits for the TrainJob itself; its JobSet, Jobs and
+  # pods are removed by the controllers after that, so wait for the pods to
+  # be gone before the controllers are torn down (and before we report done:
+  # a pod outliving the uninstall is what it set out to remove).
+  for (( i = 0; i < 100; i++ )); do
+    [[ -z "$(kc get pods -A -l jobset.sigs.k8s.io/jobset-name -o name 2>/dev/null)" ]] && break
+    sleep 3
+  done
+  (( i < 100 )) || die "trainer-multi-user: a TrainJob's pods were still terminating after 5 min; nothing else was removed"
   kc delete --ignore-not-found --wait=true --timeout=300s -f "$m/05-dagship.yaml" -f "$m/04-runtimes.yaml" >/dev/null \
     || die "trainer-multi-user: could not delete the runtimes (is Trainer's controller running? it removes their finalizer); the rest was left in place"
 fi
