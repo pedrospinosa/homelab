@@ -126,6 +126,12 @@ if (( smoke )); then
   A=hl-smoke-kfp-a B=hl-smoke-kfp-b
   cleanup() {
     local p
+    # The run and its experiment live in Pipelines' database, which keeps
+    # them after their namespace goes.
+    if [[ -s "${ta:-}" ]]; then
+      [[ -n "${run_id:-}" ]] && api "$ta" "/apis/v2beta1/runs/$run_id" -X DELETE >/dev/null 2>&1
+      [[ -n "${exp_id:-}" ]] && api "$ta" "/apis/v2beta1/experiments/$exp_id" -X DELETE >/dev/null 2>&1
+    fi
     for p in "$A" "$B"; do
       kc delete profiles.kubeflow.org "$p" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     done
@@ -199,9 +205,15 @@ YAML
       own() {
         put "$A" "private/$A/hl-smoke" && get "$A" "private/$A/hl-smoke" \
           && put "$A" "private-artifacts/$A/hl-smoke" && get "$A" "private-artifacts/$A/hl-smoke" \
-          && put "$B" "private/$B/hl-smoke" \
-          && s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$A/" | jq -e --arg k "private/$A/hl-smoke" 'any(.Contents[]?; .Key == $k)' >/dev/null \
-          && s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$A/" >/dev/null
+          && put "$B" "private/$B/hl-smoke" || return 1
+        # Listed: the object just written, a moment later at most.
+        local i
+        for (( i = 0; i < 5; i++ )); do
+          s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$A/" | jq -e --arg k "private/$A/hl-smoke" 'any(.Contents[]?; .Key == $k)' >/dev/null \
+            && s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$A/" >/dev/null && return 0
+          sleep 2
+        done
+        s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private/$A/"; return 1
       }
       hl_check "smoke: A reads, writes and lists its own prefixes (private/A/, private-artifacts/A/)" own
       walls() {
@@ -222,18 +234,19 @@ YAML
     ta="$tmp/a" tb="$tmp/b"
     sed -e "s|HL_SMOKE_IMAGE|$SMOKE_KUBECTL_IMAGE|g" -e "s|HL_KFP_VERSION|$KFP_VERSION|g" "$here/smoke/pipeline.yaml" \
       | python3 -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))' > "$tmp/spec.json"
-    run_id=""
+    run_id="" exp_id=""
     ran() {
       token "$A-owner" "$ta" && token "$B-owner" "$tb" || return 1
       local r exp i state
       # A namespace's bindings reach the API server's authorizer a moment
       # after they are made: a 403 at first is retried.
       for (( i = 0; i < 30; i++ )); do
-        r="$(api "$ta" /apis/v2beta1/experiments -X POST -d "{\"display_name\":\"hl-smoke\",\"namespace\":\"$A\"}")"
+        r="$(api "$ta" /apis/v2beta1/experiments -X POST -d "{\"display_name\":\"hl-smoke-$$-$SECONDS\",\"namespace\":\"$A\"}")"
         [[ "$(code_of "$r")" == 403 ]] || break; sleep 2
       done
       exp="$(body_of "$r" | jq -r '.experiment_id // empty')"
       [[ -n "$exp" ]] || { echo "experiment: $r"; return 1; }
+      exp_id="$exp"
       jq -n --arg e "$exp" --slurpfile s "$tmp/spec.json" '{display_name: "hl-smoke", experiment_id: $e, pipeline_spec: $s[0]}' > "$tmp/run.json"
       r="$(api "$ta" /apis/v2beta1/runs -X POST --data-binary "@$tmp/run.json")"
       run_id="$(body_of "$r" | jq -r '.run_id // empty')"
