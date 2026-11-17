@@ -212,14 +212,17 @@ if (( smoke )); then
       kc delete profiles.kubeflow.org "$p" --ignore-not-found --wait=true --timeout=180s >/dev/null 2>&1 || true
       kc -n default delete serviceaccount "$p-owner" --ignore-not-found >/dev/null 2>&1 || true
     done
-    # And their store users, last: while a namespace exists the Pipelines
-    # profile controller puts its user back at the next sync (seen on
-    # platform-test: deleted before the Profile, both users were there again
-    # afterwards, with one more key at every run of this test).
+    # And their store users, last, once the namespaces are gone (seen on
+    # platform-test: deleted before the Profile, both users were in the
+    # store again afterwards, with more keys; lib.sh says why).
     kc wait --for=delete "namespace/$A" "namespace/$B" --timeout=180s >/dev/null 2>&1 || true
     local gone
     gone="$(kfp_store_orphans)" || { err "smoke cleanup: could not list the store's users"; gone=""; }
     for p in "$A" "$B"; do
+      if kc get namespace "$p" >/dev/null 2>&1; then
+        err "smoke cleanup: namespace $p is still being deleted; its store user goes at the next up"
+        continue
+      fi
       grep -qxF "$p" <<<"$gone" || continue
       kfp_store_user_delete "$p" || err "smoke cleanup: could not delete $p's store user"
     done
