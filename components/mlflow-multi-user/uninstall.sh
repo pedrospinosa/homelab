@@ -49,7 +49,7 @@ fi
 if hl_gitops; then
   hl_app_uninstall mlflow-multi-user
 else
-  for f in 03-mlflow.yaml 02-cluster.yaml 01-roles.yaml; do
+  for f in 04-gateway.yaml 03-mlflow.yaml 02-cluster.yaml 01-roles.yaml; do
     kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
   done
 fi

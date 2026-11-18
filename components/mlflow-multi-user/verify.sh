@@ -161,6 +161,11 @@ hl_check "the server's service account lists namespaces and asks access reviews,
 hl_check "only the ingress gateway reaches the server: AuthorizationPolicy mlflow admits its mesh identity alone" gateway_only
 hl_check "... and the server runs its sidecar, which enforces that policy" sidecar
 hl_check "... and NetworkPolicy mlflow admits the gateway's pods alone to port 5000" network_wall
+steps_to_gateway() {
+  kc -n istio-system get networkpolicy allow-profile-pods-to-gateway -o json | jq -e '.spec.ingress == [{"from": [{"namespaceSelector":
+    {"matchLabels": {"app.kubernetes.io/part-of": "kubeflow-profile"}}}], "ports": [{"protocol": "TCP", "port": 8080}]}]' >/dev/null
+}
+hl_check "pods of Profile namespaces (only) may reach the gateway's listener, as a pipeline step needs (NetworkPolicy istio-system/allow-profile-pods-to-gateway)" steps_to_gateway
 hl_check "no MLflowConfig CRD (a namespace cannot point MLflow at storage of its own)" no_config_crd
 
 names=""
@@ -299,21 +304,22 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": os.env
     }
 
     # Around the gateway: pods in A call the server directly, claiming to be
-    # A's default-editor. In the mesh (a mesh identity, not the gateway's),
-    # Istio answers 403 RBAC: access denied; out of it (no identity at all),
-    # the same or no answer. A 2xx would mean the forged identity was believed.
+    # A's default-editor. The NetworkPolicy drops it (no answer, 000), or
+    # past it Istio refuses it (403); a 2xx would mean the forged identity
+    # was believed. The control, from the same pod: the gateway answers.
     # shellcheck disable=SC2016   # expanded in the pod, not here
-    forge='code=$(curl -s -o /tmp/body -w "%{http_code}" --max-time 10 -H "kubeflow-userid: system:serviceaccount:'"$A"':default-editor" -H "X-MLFLOW-WORKSPACE: '"$A"'" -H "Content-Type: application/json" -d "{}" http://mlflow.kubeflow:5000/mlflow/api/2.0/mlflow/experiments/search); echo "GOT=$code"; echo "BODY=$(head -c 100 /tmp/body 2>/dev/null)"'
+    forge='code=$(curl -s -o /tmp/body -w "%{http_code}" --max-time 10 -H "kubeflow-userid: system:serviceaccount:'"$A"':default-editor" -H "X-MLFLOW-WORKSPACE: '"$A"'" -H "Content-Type: application/json" -d "{}" http://mlflow.kubeflow:5000/mlflow/api/2.0/mlflow/experiments/search); echo "GOT=$code"; echo "CTRL=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 http://istio-ingressgateway.istio-system/mlflow/health)"'
     direct() {
-      local got body
-      run_pod hl-smoke-direct "sleep 5; $forge" || return 1
-      got="$(sed -n 's/^GOT=//p' "$tmp/hl-smoke-direct.log")"; body="$(sed -n 's/^BODY=//p' "$tmp/hl-smoke-direct.log")"
-      [[ "$got" == 403 && "$body" == "RBAC: access denied" ]] || { echo "in the mesh: $got '$body'"; return 1; }
-      run_pod hl-smoke-direct-plain "$forge" false || return 1
-      got="$(sed -n 's/^GOT=//p' "$tmp/hl-smoke-direct-plain.log")"
-      [[ "$got" == 403 || "$got" == 000 ]] || { echo "out of the mesh: $got"; return 1; }
+      local name mesh got ctrl
+      for name in hl-smoke-direct hl-smoke-direct-plain; do
+        mesh=true; [[ "$name" == *-plain ]] && mesh=false
+        run_pod "$name" "sleep 5; $forge" "$mesh" || return 1
+        got="$(sed -n 's/^GOT=//p' "$tmp/$name.log")"; ctrl="$(sed -n 's/^CTRL=//p' "$tmp/$name.log")"
+        [[ "$ctrl" =~ ^(200|302|401|403)$ ]] || { echo "$name: the gateway did not answer this pod ($ctrl), so its refusal proves nothing"; return 1; }
+        [[ "$got" == 403 || "$got" == 000 ]] || { echo "$name (mesh $mesh): the server answered $got"; return 1; }
+      done
     }
-    hl_check "smoke: refused: pods in A calling the server directly with a forged kubeflow-userid, in the mesh (Istio: RBAC: access denied) and out of it" direct
+    hl_check "smoke: refused: pods in A calling the server directly with a forged kubeflow-userid, in the mesh and out of it (each reaching the gateway, the control)" direct
 
     # Around MLflow: A's own store key and MLflow's prefix. The object is
     # first found where MLflow put it (the control), then asked for with A's key.

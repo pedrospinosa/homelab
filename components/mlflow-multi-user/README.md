@@ -24,6 +24,20 @@ checks is there), and its NetworkPolicy admits only the gateway's pods to
 its port. `verify.sh --smoke` calls it directly from a pod in a Profile
 namespace with a forged identity, in the mesh and out of it: refused.
 
+### A pipeline step and the gateway
+
+The Kubeflow distribution walls the gateway's listeners from the pod
+network (`istio-system`'s NetworkPolicy `allow-gateway-listeners-from-outside`
+admits every address but the pods'), so a step could not reach MLflow the
+way a person does. MLflow cannot check a step's token itself instead: the
+integration runs one mode per server, and trusting the gateway's identity
+header is the mode a person in the browser needs. So this component adds
+`allow-profile-pods-to-gateway` in `istio-system` (`manifests/04-gateway.yaml`):
+pods of Profile namespaces, and only those, may reach the gateway's HTTP
+listener. Every route behind it still needs a valid login or token, and those
+pods already reach Pipelines' API directly. A deviation from the
+distribution, in spec section 12.
+
 ## How a request is decided
 
 1. The gateway authenticates it (a person through Dex, a service account by
@@ -108,6 +122,7 @@ trimmed to match: it reads no Secrets in other namespaces.
 | `render.sh` | Regenerates `manifests/` from the integration's chart, checked against `MLFLOW_K8S_CHART_SHA256`. Asserts what it expects the chart to make, reads the server's arguments and environment whole, trims its ClusterRole, and writes our roles. |
 | `manifests/01-roles.yaml` | Ours: `kubeflow-mlflow-edit` / `-view`. |
 | `manifests/02-cluster.yaml` | The server's ClusterRole (namespaces, SubjectAccessReviews, the absent MLflowConfig CRD) and its binding. The chart's impersonation role is dropped: it serves name-scoped grants, and the roles here are workspace-wide. |
+| `manifests/04-gateway.yaml` | Ours, in `istio-system`: pods of Profile namespaces may reach the gateway's listener. |
 | `manifests/03-mlflow.yaml` | In `kubeflow`: the server (SQLite on its PVC, one replica), its Service and NetworkPolicy, its Istio route (`/mlflow/` on `kubeflow-gateway`), DestinationRule and AuthorizationPolicy. |
 | `install.sh` | The Secret and the store user, then the Application (GitOps) or the files, then waits for the server. |
 | `uninstall.sh` | Removes it, its database volume and its artifacts, the Secret and the store user. |

@@ -160,10 +160,12 @@ elif STEP == "others":
             st, r = call("b", "POST", "/api/2.0/mlflow/runs/log-parameter", ws, {"run_id": s["run_a"], "key": "planted", "value": "1"})
             expect(refused(st), f"B logged a parameter to A's run asking in workspace {ws}: {st}")
         # The same path without its workspace prefix, asked in B: MLflow
-        # resolves it under B's own, where there is nothing.
+        # resolves it under B's own, where there is nothing (it answers 500,
+        # a failed download, not 404).
         bare = s["art_a"].split("/", 2)[2] if s["art_a"].startswith("workspaces/") else s["art_a"]
         st, r = call("b", "GET", f"/api/2.0/mlflow-artifacts/artifacts/{bare}/hello.txt", B)
-        expect(st == 404, f"B asking for A's path without its workspace, in B: {st} {str(r)[:120]}")
+        expect(not 200 <= st < 300 and s["body_a"].encode() not in (r if isinstance(r, bytes) else b""),
+               f"B asking for A's path without its workspace, in B: {st} {str(r)[:120]}")
         # B's search in its own workspace lists its own experiment, not A's.
         st, r = call("b", "POST", "/api/2.0/mlflow/experiments/search", B, {"max_results": 1000})
         ids = [e["experiment_id"] for e in (r.get("experiments") or [])] if st == 200 else []

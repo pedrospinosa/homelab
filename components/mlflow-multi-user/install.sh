@@ -89,7 +89,7 @@ if hl_gitops; then
   fi
 else
   hl_restore_replicas "$m/03-mlflow.yaml"
-  hl_apply -f "$m/01-roles.yaml" -f "$m/02-cluster.yaml" -f "$m/03-mlflow.yaml" >/dev/null
+  hl_apply -f "$m/01-roles.yaml" -f "$m/02-cluster.yaml" -f "$m/03-mlflow.yaml" -f "$m/04-gateway.yaml" >/dev/null
 fi
 # The server reads its Secret at start: a pod older than the Secret restarts.
 made="$(kc -n "$ns" get secret "$secret" -o jsonpath='{.metadata.creationTimestamp}')" || die "mlflow-multi-user: cannot read its Secret"

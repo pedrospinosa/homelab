@@ -10,6 +10,18 @@
 #   manifests/02-cluster.yaml  the server's ClusterRoles and bindings
 #   manifests/03-mlflow.yaml   in kubeflow: the server, its Service, PVC and
 #                              NetworkPolicy, and its Istio route and policy
+#   manifests/04-gateway.yaml  ours, in istio-system: pods in a Profile's
+#                              namespace may reach the gateway's listener
+#
+# Why 04. A pipeline step reaches MLflow the way a person does, through the
+# gateway, which checks its service account's token and writes its identity.
+# The distribution walls the gateway's listeners from the pod network
+# (istio-system's allow-gateway-listeners-from-outside admits every address
+# but the pods'), so no step could. MLflow cannot take a step's token itself
+# instead: its integration runs one mode per server, and trusting the
+# gateway's header is the mode a person in the browser needs. So pods of
+# Profile namespaces (only those) may reach the listener; every route behind
+# it still needs a valid login or token.
 #
 # From the integration's own chart (oci://ghcr.io/kubeflow/charts/mlflow at
 # MLFLOW_K8S_PLUGINS_VERSION), fetched with the pinned helm and checked
@@ -267,7 +279,13 @@ roles = [role("kubeflow-mlflow-edit", ["get", "list", "create", "update", "delet
 
 cluster = [d for d in docs if d["kind"] in CLUSTER]
 namespaced = [d for d in docs if d["kind"] not in CLUSTER]
-save("01.yaml", roles); save("02.yaml", cluster); save("03.yaml", namespaced)
+steps = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+         "metadata": {"name": "allow-profile-pods-to-gateway", "namespace": "istio-system"},
+         "spec": {"podSelector": {"matchLabels": {"app": "istio-ingressgateway", "istio": "ingressgateway"}},
+                  "policyTypes": ["Ingress"],
+                  "ingress": [{"from": [{"namespaceSelector": {"matchLabels": {"app.kubernetes.io/part-of": "kubeflow-profile"}}}],
+                               "ports": [{"protocol": "TCP", "port": 8080}]}]}}
+save("01.yaml", roles); save("02.yaml", cluster); save("03.yaml", namespaced); save("04.yaml", [steps])
 PY
 
 mkdir -p "$here/manifests"
@@ -279,3 +297,4 @@ out() {  # out FILE NAME SOURCE
 out 01.yaml 01-roles.yaml "components/mlflow-multi-user/render.sh (ours: the roles)"
 out 02.yaml 02-cluster.yaml "$src (cluster-scoped)"
 out 03.yaml 03-mlflow.yaml "$src (kubeflow)"
+out 04.yaml 04-gateway.yaml "components/mlflow-multi-user/render.sh (ours: pipeline steps to the gateway)"
