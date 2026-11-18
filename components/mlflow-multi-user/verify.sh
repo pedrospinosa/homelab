@@ -52,7 +52,6 @@ here="$HL_ROOT/components/mlflow-multi-user"
 ns=kubeflow
 GW="http://127.0.0.1:${GATEWAY_HTTP_PORT}"
 GATEWAY_SA="cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
-X=experiments.mlflow.kubeflow.org
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -113,11 +112,22 @@ gateway_only() {
     .spec.action == "ALLOW" and .spec.rules == [{"from": [{"source": {"principals": [$p]}}]}]' >/dev/null
 }
 no_config_crd() { [[ -z "$(kc get crd mlflowconfigs.mlflow.kubeflow.org --ignore-not-found -o name)" ]]; }
+# mlflow_may USER VERB RESOURCE NAMESPACE: Kubernetes' answer to the
+# question MLflow asks (a SubjectAccessReview naming the user alone, with no
+# groups, on a mlflow.kubeflow.org pseudo-resource). Prints true or false.
+# Not `kubectl auth can-i`: it answers no for a resource no API serves, and
+# adds a service account's groups, which MLflow does not send.
+mlflow_may() {
+  printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"%s","resourceAttributes":{"group":"mlflow.kubeflow.org","resource":"%s","verb":"%s","namespace":"%s"}}}' \
+    "$1" "$3" "$2" "$4" | kc create -f - -o jsonpath='{.status.allowed}'
+}
+mlflow_can() { [[ "$(mlflow_may "$@")" == true ]]; }
+mlflow_cannot() { [[ "$(mlflow_may "$@")" == false ]]; }
 # allowed SUBJECT NAMESPACE / refused SUBJECT NAMESPACE (C7).
 allowed() {
   local s="$1" n="$2" r v bad=()
   for r in experiments registeredmodels datasets; do
-    for v in get list create update delete; do hl_can "$s" "$v" "$r.mlflow.kubeflow.org" -n "$n" || bad+=("$v $r"); done
+    for v in get list create update delete; do mlflow_can "$s" "$v" "$r" "$n" || bad+=("$v $r"); done
   done
   (( ${#bad[@]} == 0 )) || { printf 'not allowed: %s\n' "${bad[*]}"; return 1; }
 }
@@ -126,12 +136,12 @@ refused() {
   # MLflow's AI gateway keeps provider API keys; assistants, skills and MCP
   # servers are not offered either.
   for r in gatewaysecrets gatewayendpoints assistants skills mcpservers; do
-    hl_cannot "$s" create "$r.mlflow.kubeflow.org" -n "$n" || bad+=("create $r")
-    hl_cannot "$s" get "$r.mlflow.kubeflow.org" -n "$n" || bad+=("get $r")
+    mlflow_cannot "$s" create "$r" "$n" || bad+=("create $r")
+    mlflow_cannot "$s" get "$r" "$n" || bad+=("get $r")
   done
   for o in default kubeflow kube-system; do
-    hl_cannot "$s" get "$X" -n "$o" || bad+=("get experiments in $o")
-    hl_cannot "$s" create "$X" -n "$o" || bad+=("create experiments in $o")
+    mlflow_cannot "$s" get experiments "$o" || bad+=("get experiments in $o")
+    mlflow_cannot "$s" create experiments "$o" || bad+=("create experiments in $o")
   done
   (( ${#bad[@]} == 0 )) || { printf 'not refused: %s\n' "${bad[*]}"; return 1; }
 }
@@ -166,7 +176,7 @@ listed() {
     others="$(grep -vxF "$n" <<<"$names" || true)"
     while read -r o; do
       [[ -n "$o" ]] || continue
-      if ! hl_cannot "system:serviceaccount:$n:default-editor" get "$X" -n "$o" || ! hl_cannot "system:serviceaccount:$n:default-editor" create "$X" -n "$o"; then
+      if ! mlflow_cannot "system:serviceaccount:$n:default-editor" get experiments "$o" || ! mlflow_cannot "system:serviceaccount:$n:default-editor" create experiments "$o"; then
         echo "$n: its default-editor is not refused experiments in $o"; rc=1
       fi
     done <<<"$others"
