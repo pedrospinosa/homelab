@@ -1,0 +1,207 @@
+# What the guard (manifests/02-guard.yaml, rules in render.sh) lets through
+# and what it refuses. verify.sh sends every case to the API server as a
+# server-side dry run, once as a SparkApplication and once as the template of
+# a ScheduledSparkApplication, and reads the answer: nothing is created.
+#
+#   spec    merged into `base` (maps merge key by key; anything else replaces)
+#   drop    paths removed from the result, each a list of keys
+#   refuse  a piece of the refusal the API server must give; without it the
+#           case must be accepted
+#
+# `cases_count` is the number of cases below: guard_cases.py refuses any other
+# count, so a case is never dropped without this number changing with it.
+cases_count: 55
+base:
+  type: Scala
+  mode: cluster
+  image: example.invalid/spark:0
+  sparkVersion: 4.0.0   # not a pin: nothing runs a case
+  mainClass: org.apache.spark.examples.SparkPi
+  mainApplicationFile: local:///opt/spark/examples/jars/spark-examples.jar
+  # For an ordinary main class these come after the application file, so
+  # they are the program's own; for Spark's shells and servers they would be
+  # spark-submit's (the mainClass cases below).
+  arguments: ["--conf", "spark.kubernetes.namespace=kube-system"]
+  sparkConf:
+    spark.hadoop.fs.s3a.endpoint: http://seaweedfs.kubeflow:8333
+    spark.hadoop.fs.s3a.bucket.my-bucket.path.style.access: "true"
+    spark.sql.session.timeZone: UTC
+    spark.executorEnv.MY_VAR: x
+    spark.serializer: org.apache.spark.serializer.KryoSerializer
+  hadoopConf:
+    fs.s3a.path.style.access: "true"
+  driver:
+    cores: 1
+    memory: 512m
+    serviceAccount: default-editor
+    labels: {sidecar.istio.io/inject: "false"}
+  executor:
+    instances: 1
+    cores: 1
+    memory: 512m
+    labels: {sidecar.istio.io/inject: "false"}
+cases:
+# --- let through --------------------------------------------------------------
+- name: the base
+- name: a main file the driver fetches
+  spec: {mainApplicationFile: "s3a://bucket/app.py", type: Python}
+- name: dependencies in the image and over https
+  spec: {deps: {jars: ["local:///opt/x.jar", "https://example.invalid/y.jar"], files: ["http://example.invalid/f"], pyFiles: ["local:///opt/z.py"], archives: ["https://example.invalid/a.tgz#a"]}}
+- name: a named spark.kubernetes setting
+  spec: {sparkConf: {spark.kubernetes.executor.deleteOnTermination: "false", spark.kubernetes.allocation.batch.size: "2"}}
+- name: pod templates without a namespace
+  spec: {driver: {template: {metadata: {labels: {a: b}}, spec: {containers: [{name: spark-kubernetes-driver}]}}}, executor: {template: {spec: {containers: [{name: spark-kubernetes-executor}]}}}}
+- name: empty package lists
+  spec: {deps: {packages: [], repositories: []}}
+# --- refused: where the driver is made, and as whom ---------------------------
+- name: the driver in another namespace
+  spec: {sparkConf: {spark.kubernetes.namespace: kube-system}}
+  refuse: "carry here: spark.kubernetes.namespace."
+- name: a driver pod template that names a namespace
+  spec: {driver: {template: {metadata: {namespace: kube-system}}}}
+  refuse: driver.template must not name a namespace
+- name: an executor pod template that names a namespace
+  spec: {executor: {template: {metadata: {namespace: kube-system}}}}
+  refuse: executor.template must not name a namespace
+- name: another API server
+  spec: {sparkConf: {spark.master: "k8s://https://example.invalid"}}
+  refuse: "carry here: spark.master."
+- name: another kubeconfig context
+  spec: {sparkConf: {spark.kubernetes.context: other}}
+  refuse: spark.kubernetes.context
+# --- refused: the operator's files, copied out ----------------------------------
+- name: the operator's token as the driver's
+  spec: {sparkConf: {spark.kubernetes.authenticate.driver.oauthTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token}}
+  refuse: spark.kubernetes.authenticate.driver.oauthTokenFile
+- name: a file of the operator's as a client key
+  spec: {sparkConf: {spark.kubernetes.authenticate.driver.clientKeyFile: /var/run/secrets/kubernetes.io/serviceaccount/token}}
+  refuse: spark.kubernetes.authenticate.driver.clientKeyFile
+- name: submission credentials
+  spec: {sparkConf: {spark.kubernetes.authenticate.submission.oauthToken: x}}
+  refuse: spark.kubernetes.authenticate.submission.oauthToken
+- name: a keytab
+  spec: {sparkConf: {spark.kerberos.keytab: /var/run/secrets/kubernetes.io/serviceaccount/token, spark.kerberos.principal: a}}
+  refuse: spark.kerberos.keytab
+- name: a keytab under its old name
+  spec: {sparkConf: {spark.yarn.keytab: /var/run/secrets/kubernetes.io/serviceaccount/token}}
+  refuse: spark.yarn.keytab
+- name: a krb5 file
+  spec: {sparkConf: {spark.kubernetes.kerberos.krb5.path: /etc/passwd}}
+  refuse: spark.kubernetes.kerberos.krb5.path
+- name: an upload path
+  spec: {sparkConf: {spark.kubernetes.file.upload.path: "hdfs://example.invalid/x"}}
+  refuse: spark.kubernetes.file.upload.path
+- name: a pod template file of the operator's
+  spec: {sparkConf: {spark.kubernetes.driver.podTemplateFile: /etc/passwd}}
+  refuse: spark.kubernetes.driver.podTemplateFile
+- name: a bare path as a dependency
+  spec: {deps: {files: [/var/run/secrets/kubernetes.io/serviceaccount/token]}}
+  refuse: "deps.files: each entry must be"
+- name: a file URL as a dependency
+  spec: {deps: {archives: ["file:///etc"]}}
+  refuse: "deps.archives: each entry must be"
+- name: two paths in one entry
+  spec: {deps: {pyFiles: ["local:///a.py,/etc/passwd"]}}
+  refuse: "deps.pyFiles: each entry must be"
+- name: dependencies in sparkConf
+  spec: {sparkConf: {spark.files: /etc/passwd, spark.jars: /etc/passwd, spark.submit.pyFiles: /etc/passwd, spark.archives: /etc/passwd}}
+  refuse: "spark.archives, spark.files, spark.jars, spark.submit.pyFiles"
+- name: a bare path as the main file
+  spec: {mainApplicationFile: /opt/app.py}
+  refuse: mainApplicationFile must be a URL
+- name: a file URL as the main file
+  spec: {mainApplicationFile: "file:///opt/app.py"}
+  refuse: mainApplicationFile must be a URL
+# --- refused: code and options inside the operator -------------------------------
+- name: client mode
+  spec: {mode: client}
+  refuse: mode must be cluster
+- name: client mode in sparkConf
+  spec: {sparkConf: {spark.submit.deployMode: client}}
+  refuse: spark.submit.deployMode
+- name: an option where the main file goes
+  spec: {mainApplicationFile: "--conf"}
+  refuse: mainApplicationFile must be a URL
+- name: an empty main file
+  spec: {mainApplicationFile: ""}
+  refuse: mainApplicationFile must be a URL
+- name: packages
+  spec: {deps: {packages: ["org.example:x:1"]}}
+  refuse: deps.packages, deps.excludePackages and deps.repositories are refused
+- name: a Maven repository
+  spec: {deps: {repositories: ["http://example.invalid/"]}}
+  refuse: deps.packages, deps.excludePackages and deps.repositories are refused
+- name: excluded packages
+  spec: {deps: {excludePackages: ["org.example:x"]}}
+  refuse: deps.packages, deps.excludePackages and deps.repositories are refused
+- name: packages in sparkConf
+  spec: {sparkConf: {spark.jars.packages: "org.example:x:1", spark.jars.repositories: "http://example.invalid/", spark.jars.ivySettings: /etc/passwd}}
+  refuse: "spark.jars.ivySettings, spark.jars.packages, spark.jars.repositories"
+- name: a dependency spark-submit opens itself
+  spec: {deps: {jars: ["s3a://bucket/x.jar"]}}
+  refuse: "deps.jars: each entry must be"
+- name: a proxy user
+  spec: {proxyUser: root}
+  refuse: proxyUser is refused
+# --- refused: a main class that makes `arguments` spark-submit's options ---
+- name: the Scala shell as the main class
+  spec: {mainClass: org.apache.spark.repl.Main}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the Connect shell as the main class
+  spec: {mainClass: org.apache.spark.sql.application.ConnectRepl}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the SQL CLI as the main class
+  spec: {mainClass: org.apache.spark.sql.hive.thriftserver.SparkSQLCLIDriver}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the Thrift server as the main class
+  spec: {mainClass: org.apache.spark.sql.hive.thriftserver.HiveThriftServer2}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: the Connect server as the main class
+  spec: {mainClass: org.apache.spark.sql.connect.service.SparkConnectServer}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: Spark's own submit class as the main class
+  spec: {mainClass: org.apache.spark.deploy.SparkSubmit}
+  refuse: "mainClass must be one Java class name, not one of Spark's own"
+- name: an option as the main class
+  spec: {mainClass: "--conf"}
+  refuse: "mainClass must be one Java class name"
+- name: two words as the main class
+  spec: {mainClass: "a.B --deploy-mode client"}
+  refuse: "mainClass must be one Java class name"
+# --- refused: what spark-submit's own JVM reads ----------------------------------
+- name: a classpath for spark-submit itself
+  spec: {sparkConf: {spark.driver.defaultExtraClassPath: /tmp/x.jar}}
+  refuse: spark.driver.defaultExtraClassPath
+- name: the driver's JVM settings as sparkConf
+  spec: {sparkConf: {spark.driver.extraClassPath: /x, spark.driver.extraLibraryPath: /x, spark.driver.extraJavaOptions: -Dx=1, spark.driver.defaultJavaOptions: -Dx=1}}
+  refuse: "spark.driver.defaultJavaOptions, spark.driver.extraClassPath, spark.driver.extraJavaOptions, spark.driver.extraLibraryPath"
+- name: a main class of the user's own
+  spec: {mainClass: com.example.jobs.Train$Main}
+- name: no main class (Python)
+  spec: {type: Python, mainApplicationFile: "local:///opt/app.py"}
+  drop: [[mainClass]]
+- name: other driver settings
+  spec: {sparkConf: {spark.driver.maxResultSize: 1g, spark.driver.cores: "1"}}
+- name: feature steps
+  spec: {sparkConf: {spark.kubernetes.driver.pod.featureSteps: x.Y}}
+  refuse: spark.kubernetes.driver.pod.featureSteps
+# --- refused: names that are not a setting's -------------------------------------
+- name: a name with a space before it
+  spec: {sparkConf: {" spark.sql.x": "1"}}
+  refuse: "carry here:  spark.sql.x."
+- name: a name with a value in it
+  spec: {sparkConf: {"spark.sql.x=spark.kubernetes.namespace": kube-system}}
+  refuse: "spark.sql.x=spark.kubernetes.namespace"
+- name: a family's name alone
+  spec: {sparkConf: {spark.files: x}}
+  refuse: "carry here: spark.files."
+- name: a setting nobody listed
+  spec: {sparkConf: {spark.myapp.setting: x}}
+  refuse: spark.myapp.setting
+# --- refused: pods in the mesh ---------------------------------------------------
+- name: a driver without the label
+  drop: [[driver, labels]]
+  refuse: driver.labels must carry sidecar.istio.io/inject
+- name: executors in the mesh
+  spec: {executor: {labels: {sidecar.istio.io/inject: "true"}}}
+  refuse: executor.labels must carry sidecar.istio.io/inject

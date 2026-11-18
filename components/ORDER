@@ -18,6 +18,8 @@ dashboard
 kfp-multi-user
 # Trainer and JobSet: TrainJobs in every Profile namespace.
 trainer-multi-user
+# The Spark Operator, behind its guard: SparkApplications in every Profile namespace.
+spark-operator-multi-user
 # The standalone profiles.
 kfp
 trainer
