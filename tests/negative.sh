@@ -57,11 +57,6 @@ CASES=(
   # A store user whose namespace is gone, as a deleted Profile leaves: up
   # deletes it, with its keys.
   "kfp-store-orphan|kfp-multi-user|no store user outlives its namespace|printf 's3.configure -user hl-negative-gone -access_key hlnegorphan -secret_key hlnegorphanhlnegorphan -actions Read -buckets mlpipeline/private-artifacts/hl-negative-gone/* -apply\\n' | kc -n kubeflow exec -i deploy/seaweedfs -c seaweedfs -- weed shell"
-  # The Spark guard (P4-7): the two admission policies that keep a
-  # SparkApplication from steering the operator's spark-submit. A binding
-  # deleted is put back by Argo CD (and `up`); without it verify no longer
-  # finds the guard in place.
-  "spark-guard|spark-operator-multi-user|the guard is in place|kc delete validatingadmissionpolicybinding homelab-sparkapplication-guard"
   # Argo CD itself (P4-12): what it cannot heal on its own. A break in a
   # component it applies is undone by its self-heal (T8), not by `hl up`.
   "argocd-repo-secret|argocd|repository Secret repo-homelab holds the deploy key|kc -n argocd delete secret repo-homelab"

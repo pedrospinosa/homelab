@@ -155,6 +155,12 @@ exact-match requirement rejects).
 
 ## Tests that do not apply
 
+- T5 (a break `verify` reports and `up` repairs): everything this component
+  makes is an object Argo CD applies and self-heals, faster than a check can
+  see it gone. A deleted guard binding came back in about 5 s on
+  `platform-test` (T8, in the clean-clone run). install.sh makes nothing
+  outside the manifests, so there is nothing for `up` alone to repair.
+
 - The guard's live-cluster proof of the escape itself (submitting a
   SparkApplication that steers the operator with the guard removed) is not in
   `verify.sh`: it would need the guard's bindings deleted on a running
