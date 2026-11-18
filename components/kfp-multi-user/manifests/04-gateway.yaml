@@ -1,4 +1,4 @@
-# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/pipeline/overlays (istio-system: the gateway serves MLMD's reads only). Do not edit.
+# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.10.0 applications/pipeline/overlays (istio-system: the gateway serves MLMD's reads only). Do not edit.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:

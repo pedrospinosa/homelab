@@ -1,4 +1,4 @@
-# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.03.1 common/istio/istio-namespace/base (+ the gateway's listeners from outside the cluster). Do not edit.
+# Rendered by components/istio/render.sh from kubeflow/manifests @ 26.10.0 common/istio/istio-namespace/base (+ the gateway's listeners from outside the cluster). Do not edit.
 apiVersion: v1
 kind: Namespace
 metadata:

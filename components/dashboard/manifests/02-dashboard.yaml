@@ -1,4 +1,4 @@
-# Rendered by components/dashboard/render.sh from kubeflow/manifests @ 26.03.1 applications/dashboard/overlays/istio (the API an allow list at its route, no /kfam/ route, webhook closed to pods, CRDs kept by Argo CD, Pipelines in the menu, no caBundle or aggregated rules, ConfigMaps without the hash suffix). Do not edit.
+# Rendered by components/dashboard/render.sh from kubeflow/manifests @ 26.10.0 applications/dashboard/overlays/istio (the API an allow list at its route, no /kfam/ route, webhook closed to pods, CRDs kept by Argo CD, Pipelines in the menu, no caBundle or aggregated rules, ConfigMaps without the hash suffix). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -586,7 +586,7 @@ spec:
         envFrom:
         - configMapRef:
             name: dashboard-parameters
-        image: ghcr.io/kubeflow/dashboard/dashboard:v2.0.0
+        image: ghcr.io/kubeflow/dashboard/dashboard:v2.0.1
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -652,7 +652,7 @@ spec:
       - args:
         - --tlsCertFile=/etc/webhook/certs/tls.crt
         - --tlsKeyFile=/etc/webhook/certs/tls.key
-        image: ghcr.io/kubeflow/dashboard/poddefaults-webhook:v2.0.0
+        image: ghcr.io/kubeflow/dashboard/poddefaults-webhook:v2.0.1
         name: poddefaults-webhook
         ports:
         - containerPort: 4443
@@ -722,7 +722,7 @@ spec:
         envFrom:
         - configMapRef:
             name: profiles-config
-        image: ghcr.io/kubeflow/dashboard/access-management:v2.0.0
+        image: ghcr.io/kubeflow/dashboard/access-management:v2.0.1
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -764,7 +764,7 @@ spec:
         envFrom:
         - configMapRef:
             name: profiles-config
-        image: ghcr.io/kubeflow/dashboard/profile-controller:v2.0.0
+        image: ghcr.io/kubeflow/dashboard/profile-controller:v2.0.1
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -837,7 +837,7 @@ metadata:
 spec:
   selfSigned: {}
 ---
-apiVersion: networking.istio.io/v1alpha3
+apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
   labels:
@@ -869,6 +869,12 @@ spec:
       ignoreUriCase: true
     - uri:
         prefix: /api/workgroup/remove-contributor/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/add-viewer/
+      ignoreUriCase: true
+    - uri:
+        prefix: /api/workgroup/remove-viewer/
       ignoreUriCase: true
     - uri:
         prefix: /api/activities/

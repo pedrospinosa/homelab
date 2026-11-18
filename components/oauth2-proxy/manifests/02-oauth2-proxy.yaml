@@ -1,4 +1,4 @@
-# Rendered by components/oauth2-proxy/render.sh from kubeflow/manifests @ 26.03.1 common/oauth2-proxy/overlays/m2m-dex-and-kind (oauth2-proxy; its Secret left to install.sh, ConfigMaps without the hash suffix). Do not edit.
+# Rendered by components/oauth2-proxy/render.sh from kubeflow/manifests @ 26.10.0 common/oauth2-proxy/overlays/m2m-dex-and-kind (oauth2-proxy; its Secret left to install.sh, ConfigMaps without the hash suffix). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -7,10 +7,10 @@ metadata:
 ---
 apiVersion: v1
 data:
-  oauth2_proxy.cfg: "provider = \"oidc\"\nscope = \"profile email groups openid\"\nauthenticated_emails_file = \"/etc/oauth2_proxy/users/emails\"\n\n# serve a static HTTP 200 upstream on for authentication success\n# we are using oauth2-proxy as an ExtAuthz to \"check\" each request, not pass it on\nupstreams = [ \"static://200\" ]\n\n# skip authentication for these paths\nskip_auth_routes = [\n  \"^/dex/\",\n]\n\n# requests to paths matching these regex patterns will receive a 401 Unauthorized response\n# when not authenticated, instead of being redirected to the login page with a 302,\n# this prevents background requests being redirected to the login page,\n# and the accumulation of CSRF cookies\napi_routes = [\n  # Generic\n  # NOTE: included because most background requests contain these paths\n  \"/api/\",\n  \"/apis/\",\n\n  # Kubeflow Pipelines\n  # NOTE: included because KFP UI makes MANY background requests to these paths but because they are\n  #       not `application/json` requests,\
-    \ oauth2-proxy will redirect them to the login page\n  \"^/ml_metadata\",\n]\n\n# OIDC Discovery has to be skipped and login url has to be provided directly\n# in order to enable relative auth redirect. Using OIDC Discovery would set\n# the redirect location to http://dex.auth.svc.cluster.local:5556 in the example\n# installation. This address is usually not available through the Web Browser.\n# If you have a setup where dex has it's url as other than the in-cluster\n# service, this is optional.\nskip_oidc_discovery = true\nlogin_url = \"/dex/auth\"\nredeem_url = \"http://dex.auth.svc.cluster.local:5556/dex/token\"\noidc_jwks_url = \"http://dex.auth.svc.cluster.local:5556/dex/keys\"\n\n# if `false`, a sign-in page is displayed before starting the login flow\n# prevents background requests starting their own login flow on token expiry,\n# which can lead to many CSRF cookies, potentially exceeding the cookie limit\nskip_provider_button = false\n\n# style the sign-in page\nprovider_display_name\
-    \ = \"Dex\"\ncustom_sign_in_logo = \"/custom-theme/kubeflow-logo.svg\"\nbanner = \"-\"\nfooter = \"-\"\n\n# oauth2-proxy sends \"force\" by default, which causes dex to always prompt for login\n# https://github.com/dexidp/dex/pull/3086\nprompt = \"none\"\n\n# set Authorization Bearer response header. This is needed in order to\n# forward the Authorization Bearer token to Istio and enable authorization\n# based on JWT.\nset_authorization_header = true\n\n# set X-Auth-Request-User, X-Auth-Request-Groups, X-Auth-Request-Email and\n# X-Auth-Request-Preferred-Username. This is optional for Kubeflow but you\n# may have other services that use standard auth headers.\nset_xauthrequest = true\n\ncookie_name = \"oauth2_proxy_kubeflow\"\n\n# Dex default cookie expiration is 24h.\n# If set to 168h (default oauth2-proxy), Istio will not be able to use the JWT after 24h,\n# but oauth2-proxy will still consider the cookie valid.\n# It's possible to configure the JWT Refresh Token to enable longer login\
-    \ session.\ncookie_expire = \"24h\"\ncookie_refresh = 0\n\ncode_challenge_method = \"S256\"\n\nredirect_url = \"/oauth2/callback\"\nrelative_redirect_url = true"
+  oauth2_proxy.cfg: "provider = \"oidc\"\nscope = \"profile email groups openid\"\nauthenticated_emails_file = \"/etc/oauth2_proxy/users/emails\"\n\n# Return a static HTTP 200 response when authentication succeeds.\n# Use OAuth2-Proxy for external authorization to check each request, not forward it.\nupstreams = [ \"static://200\" ]\n\n# skip authentication for these paths\nskip_auth_routes = [\n  \"^/dex/\",\n]\n\n# Unauthenticated requests to paths matching these regular expressions receive\n# a 401 Unauthorized response instead of a 302 redirect to the login page.\n# This prevents background requests from being redirected to the login page\n# and accumulating CSRF cookies.\napi_routes = [\n  # Generic\n  # NOTE: included because most background requests contain these paths\n  \"/api/\",\n  \"/apis/\",\n\n  # Kubeflow Pipelines\n  # NOTE: included because KFP UI makes MANY background requests to these paths but because they are\n  #       not `application/json` requests, oauth2-proxy will\
+    \ redirect them to the login page\n  \"^/ml_metadata\",\n]\n\n# OIDC discovery must be skipped and the login URL provided directly\n# to enable relative authentication redirects. Using OIDC discovery would set\n# the redirect location to http://dex.auth.svc.cluster.local:5556 in the example\n# installation. This address is usually not accessible from a web browser.\n# If the Dex URL points to an address other than the in-cluster service,\n# skipping discovery is optional.\nskip_oidc_discovery = true\nlogin_url = \"/dex/auth\"\nredeem_url = \"http://dex.auth.svc.cluster.local:5556/dex/token\"\noidc_jwks_url = \"http://dex.auth.svc.cluster.local:5556/dex/keys\"\n\n# if `false`, a sign-in page is displayed before starting the login flow\n# prevents background requests starting their own login flow on token expiry,\n# which can lead to many CSRF cookies, potentially exceeding the cookie limit\nskip_provider_button = false\n\n# style the sign-in page\nprovider_display_name = \"Dex\"\ncustom_sign_in_logo\
+    \ = \"/custom-theme/kubeflow-logo.svg\"\nbanner = \"-\"\nfooter = \"-\"\n\n# oauth2-proxy sends \"force\" by default, which causes dex to always prompt for login\n# https://github.com/dexidp/dex/pull/3086\nprompt = \"none\"\n\n# set Authorization Bearer response header. This is needed in order to\n# forward the Authorization Bearer token to Istio and enable authorization\n# based on JWT.\nset_authorization_header = true\n\n# set X-Auth-Request-User, X-Auth-Request-Groups, X-Auth-Request-Email and\n# X-Auth-Request-Preferred-Username. This is optional for Kubeflow but you\n# may have other services that use standard authentication headers.\nset_xauthrequest = true\n\ncookie_name = \"oauth2_proxy_kubeflow\"\n\n# Dex default cookie expiration is 24h.\n# If set to 168h (default oauth2-proxy), Istio will not be able to use the JWT after 24h,\n# but oauth2-proxy will still consider the cookie valid.\n# Refresh tokens can be configured to enable longer login sessions.\ncookie_expire = \"24h\"\
+    \ncookie_refresh = 0\n\ncode_challenge_method = \"S256\"\n\nredirect_url = \"/oauth2/callback\"\nrelative_redirect_url = true\n"
 kind: ConfigMap
 metadata:
   name: oauth2-proxy
@@ -69,7 +69,7 @@ spec:
       labels:
         app.kubernetes.io/name: oauth2-proxy
       annotations:
-        homelab.dagship.io/config-sha256: ef59234b710c09876af14a69fbd3834739c8a2f8b86059058465b047a360bf63
+        homelab.dagship.io/config-sha256: 7d29e03bbc0a9209635684206e99be68be2e43576df467bc9916c6becade0b58
     spec:
       containers:
       - args:
@@ -116,7 +116,7 @@ spec:
             configMapKeyRef:
               name: oauth2-proxy-platform
               key: OIDC_ISSUER_URL
-        image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.2
+        image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
         livenessProbe:
           httpGet:
             path: /ping
@@ -156,6 +156,7 @@ spec:
         - name: users
           mountPath: /etc/oauth2_proxy/users
           readOnly: true
+      serviceAccountName: oauth2-proxy
       volumes:
       - configMap:
           name: oauth2-proxy

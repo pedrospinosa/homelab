@@ -311,22 +311,26 @@ YAML
         && body /api/workgroup/env-info "$real" | jq -e '.namespaces == []' >/dev/null
     }
     (( HL_LAST_OK )) && hl_check "smoke: the dashboard lists the namespace for its owner, and for no one else" listing
-    # Contributors, through the dashboard to KFAM (cluster-admin): another
-    # identity cannot add one, nor remove one; the owner can do both.
+    # Contributors and (dashboard 2.0.1) viewers, through the dashboard to
+    # KFAM (cluster-admin): another identity cannot add one, nor remove one;
+    # the owner can do both, and a viewer is bound to kubeflow-view.
     bindings() { kc -n "$ns" get rolebindings,authorizationpolicies.security.istio.io -o name | LC_ALL=C sort; }
-    contributors() {
-      local before got c='{"contributor":"hl-smoke-contributor@example.invalid"}'
+    grantee() {  # grantee ROLE KIND: KIND (contributor or viewer) added, removed, with ROLE
+      local role="$1" kind="$2" before got c='{"contributor":"hl-smoke-contributor@example.invalid"}'
       before="$(bindings)" || return 1
-      got="$(body "/api/workgroup/add-contributor/$ns" "$real" -X POST -d "$c" -o /dev/null -w '%{http_code}')"
-      [[ "$got" != 2* && "$(bindings)" == "$before" ]] || { echo "another identity added one: $got"; return 1; }
-      got="$(body "/api/workgroup/add-contributor/$ns" "$own" -X POST -d "$c" -o /dev/null -w '%{http_code}')"
-      [[ "$got" == 200 && "$(bindings)" != "$before" ]] || { echo "the owner could not add one: $got"; return 1; }
-      got="$(body "/api/workgroup/remove-contributor/$ns" "$real" -X DELETE -d "$c" -o /dev/null -w '%{http_code}')"
-      [[ "$got" != 2* && "$(bindings)" != "$before" ]] || { echo "another identity removed one: $got"; return 1; }
-      got="$(body "/api/workgroup/remove-contributor/$ns" "$own" -X DELETE -d "$c" -o /dev/null -w '%{http_code}')"
-      [[ "$got" == 200 && "$(bindings)" == "$before" ]] || { echo "the owner could not remove one: $got"; return 1; }
+      got="$(body "/api/workgroup/add-$kind/$ns" "$real" -X POST -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" != 2* && "$(bindings)" == "$before" ]] || { echo "another identity added a $kind: $got"; return 1; }
+      got="$(body "/api/workgroup/add-$kind/$ns" "$own" -X POST -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" == 200 && "$(bindings)" != "$before" ]] || { echo "the owner could not add a $kind: $got"; return 1; }
+      got="$(kc -n "$ns" get rolebindings -o json | jq -r '[.items[] | select(.subjects // [] | any(.name == "hl-smoke-contributor@example.invalid")) | .roleRef.name] | join(",")')"
+      [[ "$got" == "$role" ]] || { echo "a $kind is bound to '$got', not $role"; return 1; }
+      got="$(body "/api/workgroup/remove-$kind/$ns" "$real" -X DELETE -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" != 2* && "$(bindings)" != "$before" ]] || { echo "another identity removed a $kind: $got"; return 1; }
+      got="$(body "/api/workgroup/remove-$kind/$ns" "$own" -X DELETE -d "$c" -o /dev/null -w '%{http_code}')"
+      [[ "$got" == 200 && "$(bindings)" == "$before" ]] || { echo "the owner could not remove a $kind: $got"; return 1; }
     }
-    (( HL_LAST_OK )) && hl_check "smoke: refused: another identity adding or removing a contributor through the dashboard; the owner does both" contributors
+    (( HL_LAST_OK )) && hl_check "smoke: refused: another identity adding or removing a contributor through the dashboard; the owner does both" grantee kubeflow-edit contributor
+    (( HL_LAST_OK )) && hl_check "smoke: refused: another identity adding or removing a viewer through the dashboard; the owner does both, bound to kubeflow-view" grantee kubeflow-view viewer
     # Each curl prints its HTTP code, 000 when no answer came. Expanded in the pod.
     # shellcheck disable=SC2016
     probe='for u in https://kubernetes.default.svc/healthz http://dashboard.kubeflow/healthz http://profiles-kfam.kubeflow:8081/metrics https://poddefaults-webhook-service.kubeflow/apply-poddefault; do printf "%s " "$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "$u")"; done; echo; true'

@@ -3,7 +3,7 @@
 # install.sh — Kubeflow Pipelines in multi-user mode (P4-2). Server-side
 # apply, nothing fetched, safe to re-run.
 #
-# Two Secrets, never in git (D5), made here with random values when absent
+# Three Secrets, never in git (D5), made here with random values when absent
 # and then kept (5.3), never printed or put on a command line:
 #   mlpipeline-minio-artifact  the store's administrator (SeaweedFS's
 #                              `kubeflow-admin`): the API server, the UI
@@ -14,6 +14,12 @@
 #                              it was first started with, so once its volume
 #                              exists a lost Secret cannot be made again:
 #                              that is refused, not guessed.
+#   ml-pipeline-ui-tensorboard-proxy  the UI server's signing key (KFP 2.18):
+#                              32 random bytes, base64url, as upstream's
+#                              initializer Job would write them (render.sh
+#                              drops that Job). A lost one is simply made
+#                              again: it only invalidates open TensorBoard
+#                              links.
 #
 # On a GITOPS=1 profile Argo CD applies the manifests (C13); elsewhere the
 # files are applied in order. Then it waits until each listed person's
@@ -70,6 +76,27 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
   ok "kfp-multi-user: Secret mysql-secret made (random root password)"
 elif (( rc != 0 )); then
   die "kfp-multi-user: cannot read Secret $ns/mysql-secret"
+fi
+rc=0; secret_exists ml-pipeline-ui-tensorboard-proxy || rc=$?
+if (( rc == 1 )); then
+  python3 -I -c '
+import base64, json, secrets
+print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+                  "metadata": {"name": "ml-pipeline-ui-tensorboard-proxy", "namespace": "kubeflow", "labels": {"app.kubernetes.io/part-of": "homelab"}},
+                  "data": {"signing-secret": base64.b64encode(secrets.token_urlsafe(32).encode()).decode()}}))' | hl_apply -f - >/dev/null
+  ok "kfp-multi-user: Secret ml-pipeline-ui-tensorboard-proxy made (random UI signing key)"
+elif (( rc != 0 )); then
+  die "kfp-multi-user: cannot read Secret $ns/ml-pipeline-ui-tensorboard-proxy"
+fi
+
+# KFP 2.18 runs the UI with the Recreate strategy. A Deployment made before
+# keeps the rolling-update parameters Kubernetes stored, which server-side
+# apply does not remove, so the apply is refused (spec.strategy.rollingUpdate:
+# Forbidden) until they go: the distribution's upgrade note for KUBEFLOW_DIST_VERSION.
+# Changes nothing once the Deployment is Recreate, or when there is none yet.
+if [[ "$(kc -n "$ns" get deploy ml-pipeline-ui --ignore-not-found -o jsonpath='{.spec.strategy.type}')" == RollingUpdate ]]; then
+  kc -n "$ns" patch deployment ml-pipeline-ui --type=merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}' >/dev/null
+  ok "kfp-multi-user: ml-pipeline-ui switched to the Recreate strategy (KFP 2.18's upgrade note)"
 fi
 
 if hl_gitops; then

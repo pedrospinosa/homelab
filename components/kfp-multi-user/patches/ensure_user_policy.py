@@ -1,9 +1,8 @@
-        # The namespace's store user's policy, as kubeflow/pipelines 2.18.0's
-        # profile controller sets it (sync.py, put_user_policy), which adds
-        # s3:DeleteObject to the policy upstream ships here: without it nobody deletes even their
-        # own objects. Put on every sync, not only when the user is made, so a
-        # namespace made before also gets it (components/kfp-multi-user/render.sh
-        # inserts this).
+        # The namespace's store user's policy, exactly as upstream's profile
+        # controller sets it (render.sh asserts that), as a method: put on
+        # every sync, not only when the user is made, so a namespace made
+        # before gets it and a policy that goes is put back
+        # (components/kfp-multi-user/render.sh inserts this).
         def ensure_user_policy(self, namespace):
             # Per-user policy grants object access only. ListBucket scoping is
             # handled by the bucket policy (ensure_bucket_list_policy) because
