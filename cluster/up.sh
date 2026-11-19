@@ -49,7 +49,7 @@ hl_tool kubectl
 #
 # A sibling container, not a cluster workload: it outlives every cluster, so
 # images survive `hl down && hl up`, and all profiles share it (spec R4).
-# Published on all interfaces so the laptop can push to homelab:5001;
+# Published on all interfaces so the laptop can push to <host>:5001;
 # unauthenticated by design, since no dagship compiler emits imagePullSecrets.
 # https://kind.sigs.k8s.io/docs/user/local-registry/
 
@@ -122,9 +122,10 @@ fi
 
 # --- registry wiring, on every node of this cluster --------------------------
 #
-# Any image ref spelled localhost:5001/..., homelab:5001/... or
-# homelab.local:5001/... resolves to the registry container over the `kind`
-# Docker network, so an image pushed from the laptop as homelab:5001/foo
+# Any image ref spelled localhost:5001/..., <host>:5001/... or
+# <host>.local:5001/... (<host> this box's hostname) resolves to the registry
+# container over the `kind` Docker network, so an image pushed from the
+# laptop as <host>:5001/foo
 # pulls without rewriting the ref. Rewritten each run: cheap, and it is how
 # a node added by a rebuild gets it.
 

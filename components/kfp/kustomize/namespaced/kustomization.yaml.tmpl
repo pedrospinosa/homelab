@@ -53,6 +53,30 @@ patches:
 # on the host. Large so the claim never becomes the thing that fills up first
 # in a Kubernetes that does enforce it. MySQL keeps the upstream 20Gi.
 - path: patches/seaweedfs-pvc.yaml
+# MLMD's first start on a new database creates its schema, which took about
+# 17 s before it listened; upstream's liveness probe gives it 18 s (3 s, then
+# three 5 s periods), so on a fresh cluster it was killed again and again
+# (seen from a clean clone with the ci profile: CrashLoopBackOff, and `e2e`
+# failing while it was down). A startup probe gives it 150 s; liveness is
+# upstream's once it is up.
+- target:
+    kind: Deployment
+    name: metadata-grpc-deployment
+  patch: |-
+    - op: test
+      path: /spec/template/spec/containers/0/livenessProbe
+      value:
+        tcpSocket: {port: grpc-api}
+        initialDelaySeconds: 3
+        periodSeconds: 5
+        timeoutSeconds: 2
+    - op: add
+      path: /spec/template/spec/containers/0/startupProbe
+      value:
+        tcpSocket: {port: grpc-api}
+        periodSeconds: 5
+        timeoutSeconds: 2
+        failureThreshold: 30
 # kind enforces NetworkPolicy (kube-network-policies, since kind v0.24.0), and
 # upstream's seaweedfs policy only admits same-namespace pods. NodePort traffic
 # from the host arrives SNATed from the node, which no podSelector matches, so

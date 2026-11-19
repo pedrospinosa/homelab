@@ -37,7 +37,7 @@ NS
 } > "$tmp/01-namespace.yaml"
 # shellcheck disable=SC2016   # the literal variable names envsubst replaces
 { hl_rendered_header components/mlflow/render.sh "$src"
-  envsubst '${MLFLOW_IMAGE} ${MLFLOW_IMAGE_SOURCE_HASH} ${KFP_NAMESPACE}' < "$here/extra/mlflow.yaml.tmpl"; } > "$tmp/02-mlflow.yaml"
+  envsubst '${MLFLOW_IMAGE} ${MLFLOW_IMAGE_SOURCE_HASH} ${KFP_NAMESPACE} ${LAN_HOST_NAME}' < "$here/extra/mlflow.yaml.tmpl"; } > "$tmp/02-mlflow.yaml"
 
 mkdir -p "$here/manifests"
 for f in 01-namespace.yaml 02-mlflow.yaml; do

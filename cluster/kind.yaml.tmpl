@@ -96,7 +96,7 @@ nodes:
   # `kubectl port-forward`.
   extraPortMappings:
   # ---- installed by this repo ----------------------------------------------
-  # KFP UI server. This is THE endpoint for dagship (`--endpoint http://homelab:8080`):
+  # KFP UI server. This is THE endpoint for dagship (`--endpoint http://<host>:8080`):
   # the adapter needs the UI server's /k8s/pod/logs and /artifacts/get bridges,
   # which the API server does not have; pointing at the API server silently
   # degrades `dship logs`.
@@ -176,7 +176,7 @@ nodes:
 # containerd's registry config_path, so this patch is a no-op on the pinned kind —
 # kept because it is the documented form and makes the mechanism explicit:
 # the per-registry hosts.toml files that cluster/up.sh drops under this directory
-# on every node are what actually redirect localhost:5001 / homelab:5001 to
+# on every node are what actually redirect localhost:5001 / <host>:5001 to
 # the registry container. https://kind.sigs.k8s.io/docs/user/local-registry/
 containerdConfigPatches:
 - |-

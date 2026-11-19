@@ -16,10 +16,23 @@ after that is here, and nothing here needs root.
 
 On an amd64 Linux host with:
 
-- Docker, this user in the `docker` group, and the inotify limits raised. On
-  the homelab box that is
-  [`scripts/05-k8s-host.sh`](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/scripts/05-k8s-host.sh),
-  the one step that needs root.
+- Docker, this user in the `docker` group, and the inotify limits raised:
+  the one step that needs root. On any box:
+
+  ```bash
+  sudo usermod -aG docker "$USER"     # then log in again
+  printf 'fs.inotify.max_user_watches = 1048576\nfs.inotify.max_user_instances = 8192\n' \
+    | sudo tee /etc/sysctl.d/99-kind-inotify.conf && sudo sysctl --system
+  ```
+
+  (kind's multi-node clusters fail with "too many open files" below about
+  524288 and 512; these are the values dagship's nightly runs on. On the
+  homelab box the host repository's `scripts/05-k8s-host.sh` does this.)
+- Room: the `test` profile's whole standalone stack uses about 2.2 GB of pods
+  and 3.5 GB in its two kind nodes at idle (below, "What it costs at idle"),
+  more while it builds images and runs workloads: 16 GB of memory and 4 CPUs
+  is comfortable. Less will do with the `ci` profile, which runs Kubeflow
+  Pipelines plus one component (Tests, below).
 - `git`, `curl`, `jq`, `tar`, `envsubst` (`gettext-base`) and `python3` with
   PyYAML (`python3-yaml`), from the distribution. Each script checks for the
   ones it uses before it starts.
@@ -39,6 +52,11 @@ A first `up` pulls a few gigabytes of images, builds three (the dagship
 runner, Spark and MLflow), and takes a quarter of an hour or more; later ones
 are quick. Every verb is safe to run again after an
 interruption.
+
+Your box is not called `homelab`: set `LAN_HOST_NAME` in
+`profiles/common.env` to its name, which the standalone MLflow admits as a
+Host and an Origin (the cluster's registry already uses the machine's own
+hostname). The platform profiles' address is `PLATFORM_URL` in each of them.
 
 Rendering the Trainer component also needs a checkout of
 [dagship](https://github.com/dagship-io/dagship) with its release tags, at
@@ -127,13 +145,14 @@ ships in its manifests; see [components/kfp/README.md](components/kfp/README.md)
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
 
-On the platform profiles (P4, the multi-user cluster, being built):
+On the platform profiles (the multi-user cluster of P4 and P5, not yet cut
+over to; P6), in install order:
 
 | Component | Namespace | What it does there |
 |---|---|---|
 | [`argocd`](components/argocd/README.md) | `argocd` | Applies every other component from git (C13); applied by script itself |
 | [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Certificates: Kubeflow's webhooks now, the gateway's wildcard later |
-| [`istio`](components/istio/README.md) | `istio-system` | The mesh, and the one gateway every request comes in through |
+| [`istio`](components/istio/README.md) | `istio-system` | The mesh, and the one gateway every request comes in through; a cluster-local gateway for callers inside the cluster |
 | [`oauth2-proxy`](components/oauth2-proxy/README.md) | `oauth2-proxy` | Signs people in at the gateway, and accepts service-account tokens |
 | [`dex`](components/dex/README.md) | `auth` | The identity provider oauth2-proxy asks, with GitHub behind it |
 | [`kubeflow-roles`](components/kubeflow-roles/README.md) | (cluster-wide) | The roles a Profile binds people to in their namespace |
@@ -142,6 +161,8 @@ On the platform profiles (P4, the multi-user cluster, being built):
 | [`trainer-multi-user`](components/trainer-multi-user/README.md) | `kubeflow-system` | TrainJobs in a person's namespace (dagship's Dispatch Step) |
 | [`spark-operator-multi-user`](components/spark-operator-multi-user/README.md) | `kubeflow` | SparkApplications in a person's namespace, behind an admission guard |
 | [`mlflow-multi-user`](components/mlflow-multi-user/README.md) | `kubeflow` | MLflow with a workspace per namespace, decided by Kubernetes RBAC |
+| [`knative-serving`](components/knative-serving/README.md) | `knative-serving` | Scales a served model to zero and back, behind the gateway |
+| [`kserve`](components/kserve/README.md) | `kserve` | InferenceServices: a Profile's models served at `<name>.<namespace>.<SERVING_DOMAIN>` |
 
 ### What it costs at idle
 
@@ -239,3 +260,17 @@ commit to the demo; a new service the demo needs is a component here first.
 | T5 | `verify` fails when things are broken | `HL_PROFILE=test tests/negative.sh` |
 | T6 | The live cluster matches git | `./hl -p homelab diff`, then `up`, `verify`, `e2e` |
 | T7 | The cluster comes back after a reboot | `HL_PROFILE=test tests/reboot.sh`; then a real reboot of the box |
+
+**The stranger's clean clone (P7-3)** is `.github/workflows/stack.yml`:
+`up`, `verify --smoke` and `e2e` with the `ci` profile on a GitHub-hosted
+runner, weekly and on demand. A hosted runner cannot hold the whole
+standalone stack, so each job is Kubeflow Pipelines plus **one** component
+(Trainer, Spark Operator, Redis, MLflow), named by `HL_CI_COMPONENT`. The
+same on any box:
+
+```bash
+HL_CI_COMPONENT=mlflow ./hl -p ci up && HL_CI_COMPONENT=mlflow ./hl -p ci verify --smoke
+```
+
+The platform profiles (Istio, Dex, multi-user Kubeflow) are not tried there:
+they need a login, and far more than a runner has.

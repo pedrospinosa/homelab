@@ -74,7 +74,7 @@ So `purge.py` calls gc's own implementation with explicit lists.
   *replaces* its default list (localhost and private IPs) rather than adding
   to it. The list here is the Service's three names, `homelab` and
   `homelab.local` at any port, and localhost. So the box's LAN address
-  (`http://192.168.15.15:8888`) is refused: use the name. `/health` and
+  (`http://<LAN address>:8888`) is refused: use the name. `/health` and
   `/version` are exempt. This was the proposal's open question about the
   `Host` header.
 - **So is `Origin`, for writes.** MLflow 3 refuses every POST, PUT, PATCH and
