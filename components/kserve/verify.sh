@@ -81,5 +81,6 @@ if hl_gitops; then
 fi
 
 if (( smoke )); then
-  "$HL_ROOT/components/kserve/smoke.sh"
+  "$HL_ROOT/components/kserve/smoke.sh" || HL_FAILED=1
 fi
+hl_verify_done

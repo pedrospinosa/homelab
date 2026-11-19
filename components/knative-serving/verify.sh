@@ -59,3 +59,4 @@ hl_check "each listed person's namespace: its default-editor creates Knative ser
 if hl_gitops; then
   hl_check "Argo CD synced knative-serving at its branch's GitHub commit, and finds it healthy" hl_app_synced knative-serving
 fi
+hl_verify_done
