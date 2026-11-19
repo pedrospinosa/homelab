@@ -63,9 +63,26 @@ hops() {  # every rule in a Profile namespace that admits the gateway also admit
       .items[] | .metadata.name as $ap | .spec.rules[]? | select([.from[]? | .source.principals // [] | index("cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account")] | any)
       | select(([.from[]? | .source.principals // [] | index("cluster.local/ns/knative-serving/sa/activator")] | any) | not) | "\($n)/\($ap) "')"
   done
+  for n in $(kc get ns -l app.kubernetes.io/part-of=kubeflow-profile -o jsonpath='{.items[*].metadata.name}'); do
+    bad+="$(kc -n "$n" get authorizationpolicies.security.istio.io -o json | jq -r --arg n "$n" '
+      .items[] | select([.spec.rules[]? | .when[]? | select(.key == "source.namespace" and .values == [$n])] | any)
+      | select(([.spec.rules[]? | .when[]? | select(.key == "request.headers[kubeflow-userid]" and .values == ["system:serviceaccount:\($n):*"])] | any) | not)
+      | "\($n)/\(.metadata.name) (its own service accounts) "')"
+  done
   [[ -z "$bad" ]] || { echo "without the hops: $bad"; return 1; }
 }
-hl_check "every Profile namespace's policy rule that admits the gateway admits its two hops too (cluster-local gateway, activator)" hops
+hl_check "every Profile namespace's policy rule that admits the gateway admits its two hops too, and so do its own service accounts through them" hops
+# Argo CD reported the Application Synced while the API server refused an
+# invalid MutatingAdmissionPolicy and kept the old one (seen on platform-test).
+policy_live() {
+  local want got
+  want="$(python3 -I -c 'import json, sys, yaml
+for d in yaml.safe_load_all(open(sys.argv[1])):
+    if d and d["kind"] == "MutatingAdmissionPolicy": print(json.dumps(d["spec"]["mutations"], sort_keys=True))' "$HL_ROOT/components/knative-serving/manifests/03-cluster.yaml")"
+  got="$(kc get mutatingadmissionpolicy knative-gateway-principals -o json | jq -cS '.spec.mutations')"
+  [[ "$(jq -cS . <<<"$want")" == "$got" ]] || { echo "the live policy is not the rendered one"; return 1; }
+}
+hl_check "the live MutatingAdmissionPolicy is the rendered one" policy_live
 if hl_gitops; then
   hl_check "Argo CD synced knative-serving at its branch's GitHub commit, and finds it healthy" hl_app_synced knative-serving
 fi

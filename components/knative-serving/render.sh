@@ -158,8 +158,9 @@ docs += [
              '?"when": has(r.when) ? optional.of(dyn(r.when)) : optional.none()}) '
              ': dyn(r))) + dyn('
              f'object.spec.rules.exists(r, {own_ns}) && !object.spec.rules.exists(r, has(r.from) && has(r.when) && {own_ns_hops}) '
-             '? [dyn({"from": [{"source": {"principals": variables.hops}}], '
-             '"when": [{"key": "request.headers[kubeflow-userid]", "values": ["system:serviceaccount:" + object.metadata.namespace + ":*"]}]})] '
+             '? [dyn({"from": dyn([{"source": {"principals": variables.hops}}]), '
+             '"when": dyn([{"key": dyn("request.headers[kubeflow-userid]"), '
+             '"values": dyn(["system:serviceaccount:" + object.metadata.namespace + ":*"])}])})] '
              ': [])}]'}}]}},
     {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingAdmissionPolicyBinding",
      "metadata": {"name": "knative-gateway-principals"},

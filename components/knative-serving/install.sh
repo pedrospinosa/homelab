@@ -38,7 +38,12 @@ for n in $(kc get ns -l app.kubernetes.io/part-of=kubeflow-profile -o jsonpath='
     kc -n "$n" annotate authorizationpolicies.security.istio.io "$ap" homelab.dagship.io/knative-hops="$(date +%s)" --overwrite >/dev/null \
       || die "knative-serving: cannot touch $n/$ap"
     ok "knative-serving: $n/$ap now admits the gateway's hops"
-  done < <(kc -n "$n" get authorizationpolicies.security.istio.io -o json | jq -r --arg gw "$gw" --arg hop "$hop" \
-    '.items[] | select([.spec.rules[]? | .from[]? | .source.principals // [] | index($gw)] | any) | select(([.spec.rules[]? | .from[]? | .source.principals // [] | index($hop)] | any) | not) | .metadata.name')
+  done < <(kc -n "$n" get authorizationpolicies.security.istio.io -o json | jq -r --arg gw "$gw" --arg hop "$hop" --arg n "$n" '
+    .items[] | select(
+      ( ([.spec.rules[]? | .from[]? | .source.principals // [] | index($gw)] | any)
+        and (([.spec.rules[]? | .from[]? | .source.principals // [] | index($hop)] | any) | not) )
+      or ( ([.spec.rules[]? | .when[]? | select(.key == "source.namespace" and .values == [$n])] | any)
+        and (([.spec.rules[]? | .when[]? | select(.key == "request.headers[kubeflow-userid]" and .values == ["system:serviceaccount:\($n):*"])] | any) | not) )
+    ) | .metadata.name')
 done
 ok "knative-serving: ready; services answer at <name>.<namespace>.$SERVING_DOMAIN on the gateway"

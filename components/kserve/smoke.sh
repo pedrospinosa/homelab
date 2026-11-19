@@ -186,20 +186,25 @@ steps() {  # a pipeline step's identity: A's default-editor, through the gateway
 }
 hl_check "smoke: A's default-editor (a pipeline step there) gets the prediction; refused: B's default-editor" steps
 
-# 3. To zero and back.
-cold() {
-  local i s got
+# 3. To zero and back: A's first request from zero is timed (the cold
+# start); then, at zero again, B's goes through Knative's activator and is
+# refused there.
+to_zero() {
+  local i
   for (( i = 0; i < 120; i++ )); do
-    [[ -z "$(kc -n "$A" get pods -l "serving.kserve.io/inferenceservice=$MODEL" -o name 2>/dev/null)" ]] && break
+    [[ -z "$(kc -n "$A" get pods -l "serving.kserve.io/inferenceservice=$MODEL" -o name 2>/dev/null)" ]] && return 0
     sleep 5
   done
-  (( i < 120 )) || { echo "not scaled to zero after 10 min"; return 1; }
-  # From zero the request goes through Knative's activator: B is refused there
-  # too, before A wakes it.
-  got="$(predict "$tmp/h.$B")"; [[ "$got" =~ ^403\  && "$got" != *" 7"* ]] || { echo "B's owner, from zero: $got"; return 1; }
+  echo "not scaled to zero after 10 min"; return 1
+}
+cold() {
+  local s got
+  to_zero || return 1
   s=$SECONDS
-  got="$(predict "$tmp/h.$A")"; [[ "$got" == "200 7"* ]] || { echo "after zero: $got"; return 1; }
+  got="$(predict "$tmp/h.$A")"; [[ "$got" == "200 7"* ]] || { echo "A's owner, from zero: $got"; return 1; }
   echo "$(( SECONDS - s ))" > "$tmp/cold"
+  to_zero || return 1
+  got="$(predict "$tmp/h.$B")"; [[ "$got" =~ ^403\  && "$got" != *" 7"* ]] || { echo "B's owner, from zero: $got"; return 1; }
 }
 hl_check "smoke: the service scales to zero when idle; from zero B's owner is refused (through the activator), and A's owner wakes it" cold
 [[ -s "$tmp/cold" ]] && info "kserve smoke: cold start (zero to first answer) $(cat "$tmp/cold")s"
