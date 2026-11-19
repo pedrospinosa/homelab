@@ -367,12 +367,14 @@ print(json.dumps({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "hl-sm
 
     # From a user's namespace, as a pipeline step would: the MLflow client in
     # a pod in A, as A's default-editor, through the gateway's in-cluster
-    # address with the pod's own token.
+    # address with the pod's own token. A new experiment name each run: the
+    # one deleted last time is only soft-deleted, MLflow keeps a workspace's
+    # data after its namespace goes, and a deleted name cannot be set again.
     client_py='import mlflow, os, tempfile
 os.environ["MLFLOW_TRACKING_TOKEN"] = open("/var/run/secrets/kubernetes.io/serviceaccount/token").read().strip()
 mlflow.set_tracking_uri("http://istio-ingressgateway.istio-system/mlflow")
 mlflow.set_workspace("'"$A"'")
-mlflow.set_experiment("hl-smoke-client")
+mlflow.set_experiment("hl-smoke-client-'"$(date +%s)"'")
 with mlflow.start_run() as run:
     mlflow.log_param("from", "pod")
     p = os.path.join(tempfile.mkdtemp(), "c.txt"); open(p, "w").write("from a pod\n")
