@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+#
+# verify.sh — Knative Serving (P5-1): its controllers, the hostnames, that no
+# domain is claimed by itself, and who may do what. Read-only. The serving
+# path end to end, through the gateway with a token, is components/kserve's
+# smoke (an InferenceService is a Knative service).
+
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source "$(dirname "$0")/../../lib/common.sh"
+hl_load_profile
+case "${1:-}" in --smoke*|"") ;; *) die "Unknown argument: $1" ;; esac
+ns=knative-serving
+
+available() {
+  local d
+  for d in activator autoscaler controller webhook net-istio-controller net-istio-webhook; do
+    [[ "$(kc -n "$ns" get deploy "$d" -o jsonpath='{.status.conditions[?(@.type=="Available")].status}')" == True ]] || { echo "$d"; return 1; }
+  done
+}
+hl_check "Knative Serving's activator, autoscaler, controller, webhook and net-istio Available" available
+established() { [[ "$(kc get crd "$1" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" == True ]]; }
+hl_check "CRD services.serving.knative.dev established" established services.serving.knative.dev
+domain() { [[ "$(kc -n "$ns" get cm config-domain -o json | jq -c '.data | del(._example)')" == "{\"$SERVING_DOMAIN\":\"\"}" ]]; }
+hl_check "a service's host is <name>.<namespace>.$SERVING_DOMAIN" domain
+claims() { [[ "$(kc -n "$ns" get cm config-network -o jsonpath='{.data.autocreate-cluster-domain-claims}')" == false ]]; }
+hl_check "no domain claimed by itself (autocreate-cluster-domain-claims false): a DomainMapping is routed only for a ClusterDomainClaim" claims
+no_hpa() { [[ -z "$(kc -n "$ns" get hpa -o name)" ]]; }
+hl_check "no HorizontalPodAutoscaler in knative-serving (kind has no metrics server)" no_hpa
+
+# Who may do what, in each listed person's namespace: its default-editor
+# makes Knative services there, and nowhere else (C7).
+names=""
+if users="$(hl_users)" && desired="$(printf '%s\n' "$users" | python3 -I "$HL_ROOT/components/dashboard/profiles.py")"; then
+  names="$(jq -r '.items[].metadata.name' <<<"$desired")"
+fi
+KS=services.serving.knative.dev
+listed() {
+  [[ -n "$names" ]] || { echo "no list of who may log in, so no namespace to check"; return 1; }
+  local n o e rc=0
+  while read -r n; do
+    e="system:serviceaccount:$n:default-editor"
+    hl_can "$e" create "$KS" -n "$n" || { echo "$n: cannot create Knative services"; rc=1; }
+    hl_cannot "$e" create clusterdomainclaims.networking.internal.knative.dev || { echo "$n: can claim a domain"; rc=1; }
+    hl_cannot "$e" create "$KS" -n "$ns" || { echo "$n: can create in $ns"; rc=1; }
+    while read -r o; do
+      [[ -n "$o" && "$o" != "$n" ]] || continue
+      hl_cannot "$e" create "$KS" -n "$o" || { echo "$n: can create in $o"; rc=1; }
+    done <<<"$names"
+  done <<<"$names"
+  return "$rc"
+}
+hl_check "each listed person's namespace: its default-editor creates Knative services there, and is refused another's, knative-serving, and claiming a domain" listed
+if hl_gitops; then
+  hl_check "Argo CD synced knative-serving at its branch's GitHub commit, and finds it healthy" hl_app_synced knative-serving
+fi

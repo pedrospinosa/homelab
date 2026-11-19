@@ -90,6 +90,12 @@ for crd in gateways.networking.istio.io virtualservices.networking.istio.io dest
   hl_check "CRD $crd established" established "$crd"
 done
 hl_check "istiod and istio-ingressgateway rolled out, one replica each" rolled_out istio-system deploy istiod istio-ingressgateway
+hl_check "cluster-local-gateway rolled out (P5-1: Knative's in-cluster names)" rolled_out istio-system deploy cluster-local-gateway
+local_jwt() {  # every call to the cluster-local gateway needs a service account's token
+  [[ "$(kc -n istio-system get authorizationpolicy cluster-local-gateway-require-jwt -o jsonpath='{.spec.action}')" == DENY ]] \
+    && [[ "$(kc -n istio-system get requestauthentication cluster-local-gateway-jwt -o jsonpath='{.spec.jwtRules[*].outputClaimToHeaders[*].header}')" == "kubeflow-userid kubeflow-userid" ]]
+}
+hl_check "the cluster-local gateway refuses a call without a token, and names the caller in kubeflow-userid" local_jwt
 hl_check "Istio CNI ready on every node" cni_everywhere
 for ns in istio-system kubeflow kubeflow-system; do
   hl_check "$ns enforces the restricted Pod Security standard" restricted "$ns"

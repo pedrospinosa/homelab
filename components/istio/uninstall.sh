@@ -58,7 +58,7 @@ fi
 if hl_gitops; then
   hl_app_uninstall istio   # and the namespaces and CRDs Argo CD keeps
 else
-  for f in 04-kubeflow.yaml 03-istio.yaml 02-istio-system.yaml 01-crds.yaml; do
+  for f in 05-cluster-local-gateway.yaml 04-kubeflow.yaml 03-istio.yaml 02-istio-system.yaml 01-crds.yaml; do
     kc delete --ignore-not-found --timeout=300s -f "$m/$f" >/dev/null
   done
 fi

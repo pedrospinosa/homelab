@@ -83,6 +83,7 @@ kustomize build "$dist/common/istio/istio-crds/base" > "$tmp/crds.yaml"
 kustomize build "$dist/common/istio/istio-namespace/base" > "$tmp/ns.yaml"
 kustomize build "$dist/common/istio/istio-install/overlays/oauth2-proxy" > "$tmp/istio.yaml"
 { kustomize build "$dist/common/kubeflow-namespace/base"; echo "---"; kustomize build "$dist/common/istio/kubeflow-istio-resources/base"; } > "$tmp/kubeflow.yaml"
+kustomize build "$dist/common/istio/cluster-local-gateway/overlays/m2m-auth" > "$tmp/local.yaml"
 
 python3 -I - "$tmp" <<'PY'
 import sys, yaml
@@ -166,7 +167,28 @@ ns.append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
                     "ingress": [{"from": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [POD_CIDR]}}],
                                  "ports": [{"protocol": "TCP", "port": 8080}, {"protocol": "TCP", "port": 8443}]}],
                     "policyTypes": ["Ingress"]}})
-save("istio.yaml", istio); save("kubeflow.yaml", kf); save("ns.yaml", ns)
+
+# The cluster-local gateway (P5-1): what Knative's in-cluster names route
+# through (components/knative-serving), so a pod reaches a served model
+# without leaving the cluster. Every call needs a service account's token,
+# whose subject becomes kubeflow-userid (as on the Kubeflow gateway), so the
+# model's namespace policy judges the caller.
+local = load("local.yaml")
+assert {d["metadata"].get("namespace") for d in local} == {"istio-system"}, "the local gateway left istio-system"
+LOCAL = {"app": "cluster-local-gateway", "istio": "cluster-local-gateway"}
+deny = one(local, "AuthorizationPolicy", "cluster-local-gateway-require-jwt")
+assert deny["spec"]["action"] == "DENY" and deny["spec"]["selector"]["matchLabels"] == LOCAL \
+    and [r["from"] for r in deny["spec"]["rules"]] == [[{"source": {"notRequestPrincipals": ["*"]}}]], deny["spec"]
+ra = one(local, "RequestAuthentication", "cluster-local-gateway-jwt")
+assert sorted(r["issuer"] for r in ra["spec"]["jwtRules"]) == ["https://kubernetes.default.svc", "https://kubernetes.default.svc.cluster.local"]
+assert all(r["outputClaimToHeaders"] == [{"claim": "sub", "header": "kubeflow-userid"}] for r in ra["spec"]["jwtRules"]), ra["spec"]
+assert all(r["jwksUri"] == "http://cluster-jwks-proxy.istio-system.svc.cluster.local/openid/v1/jwks" for r in ra["spec"]["jwtRules"])
+# No HPA (kind has no metrics server), as for the Kubeflow gateway.
+assert [d["metadata"]["name"] for d in local if d["kind"] == "HorizontalPodAutoscaler"] == ["cluster-local-gateway"]
+local = [d for d in local if d["kind"] != "HorizontalPodAutoscaler"]
+assert one(local, "Service", "cluster-local-gateway")["spec"]["type"] == "ClusterIP"
+
+save("istio.yaml", istio); save("kubeflow.yaml", kf); save("ns.yaml", ns); save("local.yaml", local)
 PY
 
 mkdir -p "$here/manifests"
@@ -174,7 +196,8 @@ mkdir -p "$here/manifests"
 { hl_rendered_header components/istio/render.sh "$src common/istio/istio-namespace/base (+ the gateway's listeners from outside the cluster)"; cat "$tmp/ns.yaml"; } > "$tmp/02-istio-system.yaml"
 { hl_rendered_header components/istio/render.sh "$src common/istio/istio-install/overlays/oauth2-proxy (+ the gateway as a NodePort on the control plane, one replica each and no HPAs, no controller-owned fields)"; cat "$tmp/istio.yaml"; } > "$tmp/03-istio.yaml"
 { hl_rendered_header components/istio/render.sh "$src common/kubeflow-namespace/base + common/istio/kubeflow-istio-resources/base (+ the two kubeflow Sidecars, namespaces kept on Application deletion)"; cat "$tmp/kubeflow.yaml"; } > "$tmp/04-kubeflow.yaml"
-for f in 01-crds.yaml 02-istio-system.yaml 03-istio.yaml 04-kubeflow.yaml; do
+{ hl_rendered_header components/istio/render.sh "$src common/istio/cluster-local-gateway/overlays/m2m-auth (+ no HPA)"; cat "$tmp/local.yaml"; } > "$tmp/05-cluster-local-gateway.yaml"
+for f in 01-crds.yaml 02-istio-system.yaml 03-istio.yaml 04-kubeflow.yaml 05-cluster-local-gateway.yaml; do
   mv "$tmp/$f" "$here/manifests/$f"
   ok "rendered manifests/$f ($(grep -c '^kind:' "$here/manifests/$f") objects)"
 done

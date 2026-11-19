@@ -22,6 +22,8 @@ trainer-multi-user
 spark-operator-multi-user
 # MLflow with Kubeflow's integration: each Profile's namespace a workspace.
 mlflow-multi-user
+# Model serving (P5): Knative Serving, then KServe on it.
+knative-serving
 # The standalone profiles.
 kfp
 trainer
