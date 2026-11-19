@@ -116,6 +116,11 @@ render rather than the cluster.
     first: installed, it made `kubectl -n argocd get application X` answer
     NotFound, `hl up` included (seen on `platform-test`; every script now
     also names `applications.argoproj.io`).
+15. **Cross-namespace cache isolation.** An upstream Kubeflow Pipelines
+    weakness in multi-user mode, which upstream defers to KFP 3.0. Closed here
+    by two independent walls: `CACHEENABLED=false` on the apiserver and an Istio
+    DENY (`ml-pipeline-no-v1-tasks`) on the v1 task API; `verify --smoke` asserts
+    the refusal. Exploitation details are withheld here.
 
 ## Secrets
 
@@ -203,13 +208,10 @@ baseline forbids sharing the host's process namespace.)
   come with 2.18. Argo's v4 changes (outputs of skipped steps now resolve,
   an output expression evaluating to `nil` fails) concern the templates
   Pipelines generates; dagship's runs and the smoke pass on it.
-- **Pipelines' TaskService and v2 cache authorization**, which upstream's
-  2.18 upgrade guide defers to 3.0: the v1 task API checks no caller, and the
-  cache lookup trusts the namespace a task's creator writes, so a step in one
-  namespace could, in principle, plant an execution another namespace's
-  cached step reuses. Not widened by the upgrade (2.16.1 is the same), not
-  tried here. dagship's own cache (B2) lives in each run's store and is not
-  this.
+- **Pipelines' TaskService and v2 cache authorization** stay unauthorized in
+  2.18, as upstream's upgrade guide says (deferred to 3.0). No longer accepted
+  here: it is a cross-namespace cache-poisoning path, reproduced on
+  `platform-test`, and closed — see patch 15 and "what has gone wrong" below.
 
 ## Install, verify, uninstall
 
@@ -267,6 +269,7 @@ baseline forbids sharing the host's process namespace.)
     profile controller deletes any enabled lifecycle rule on the bucket when
     it makes a store user, as artifact retention is off (none is set here).
 
+- **Cross-namespace cache poisoning (P4-10, patch 15):** reproduced on `platform-test`; the two walls above refuse it. Exploitation details withheld.
 - **The independent review's findings (before merge), each checked on
   `platform-test` first:** the UI's artifact bridge read anyone's artifact
   (patch 8); a Viewer ran a view-only contributor's pod as an editor
