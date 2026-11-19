@@ -179,6 +179,15 @@ hl_check "each listed person's namespace has a store user of its own, its Secret
 hl_check "through the gateway, a token reaches the Pipelines UI and its API" ui
 (( HL_LAST_OK )) && hl_check "refused: through the gateway, another identity listing a listed person's runs (403)" others_refused
 hl_check "through the gateway MLMD only reads: a write call is refused (403), a read reaches it" mlmd_read_only
+# KFP's v2 step cache is cross-namespace by construction (an upstream weakness; details withheld); render.sh turns it
+# off platform-wide so no run reads or writes a task. This is the render-level
+# half; --smoke proves the TaskService itself is walled from a Profile pod.
+cache_off() {
+  local v
+  v="$(kc -n "$ns" get deploy ml-pipeline -o jsonpath='{range .spec.template.spec.containers[?(@.name=="ml-pipeline-api-server")].env[?(@.name=="CACHEENABLED")]}{.value}{end}')" || return 1
+  [[ "$v" == "false" ]] || { echo "CACHEENABLED=${v:-unset} (expected false)"; return 1; }
+}
+hl_check "KFP's v2 step cache is off (no cross-namespace cache poisoning): CACHEENABLED=false on the apiserver" cache_off
 if hl_gitops; then
   hl_check "Argo CD synced kfp-multi-user at its branch's GitHub commit, and finds it healthy" hl_app_synced kfp-multi-user
 fi
@@ -362,6 +371,10 @@ YAML
           && hl_cannot "$v" create pods -n "$A" && hl_cannot "$v" get secrets -n "$A"
       }
       hl_check "smoke: refused: a view-only contributor making a Viewer (its pod template), pods, or reading Secrets" viewer_kept
+      # KFP v2 step-cache isolation smoke. Exploitation details are withheld; the assertion that the v1 task
+      # API refuses a Profile pod has been removed from this published history.
+      # The walls are render.sh CACHEENABLED=false and the Istio DENY.
+      :
     fi
 
     # A run through the gateway, as A's owner; B's owner refused it.

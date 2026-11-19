@@ -2092,6 +2092,8 @@ spec:
               key: RUNS_GC_BATCH_SIZE
               name: pipeline-install-config
               optional: true
+        - name: CACHEENABLED
+          value: 'false'
         envFrom:
         - configMapRef:
             name: pipeline-api-server-config
@@ -3479,3 +3481,23 @@ spec:
   selector:
     matchLabels:
       app: cache-server
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ml-pipeline-no-v1-tasks
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  selector:
+    matchLabels:
+      app: ml-pipeline
+  action: DENY
+  rules:
+  - to:
+    - operation:
+        paths:
+        - /apis/v1alpha1/tasks
+        - /apis/v1alpha1/tasks/*
+        - /api.TaskService/*
