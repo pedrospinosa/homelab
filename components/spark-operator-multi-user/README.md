@@ -30,7 +30,7 @@ account to, in that Profile's namespace only.
 |---|---|---|
 | Owner, edit contributor, `default-editor` (what a pipeline step runs as) | create, patch, watch and delete SparkApplications and ScheduledSparkApplications; read their status; the pods, services and configmaps their driver needs | nothing |
 | View contributor | read SparkApplications and their status | nothing |
-| Anyone | not: writing a status (the operator's, a faked `COMPLETED`); not: SparkConnects (a long-lived server; upstream grants it to no one) | not: a SparkApplication in another namespace |
+| Anyone | not: writing a status (the operator's, a faked `COMPLETED`); not: SparkConnects (a long-lived server the guard does not check: 26.10 grants them through `kubeflow-spark-edit`/`-view`, and `render.sh` takes that out again) | not: a SparkApplication in another namespace |
 
 The `default-editor` is the service account a SparkApplication's driver runs
 as (`spec.driver.serviceAccount: default-editor`), and the account a
@@ -152,6 +152,16 @@ exact-match requirement rejects).
 | `guard-cases.yaml` | What the guard allows and refuses, one row per case. |
 | `guard_cases.py` | Renders the cases as manifests for `verify.sh`'s dry runs. |
 | `smoke/spark-pi.yaml.tmpl` | The smoke SparkApplication (the operator's own `spark-pi`), run in a Profile namespace as its `default-editor`. |
+
+## The upgrade to 26.10.0 (P4-10)
+
+Spark Operator 2.5.2. Three things changed, each read:
+- the person-facing roles grant SparkConnects (above): taken out again;
+- the controller and the webhook take `--kube-api-qps`/`--kube-api-burst`
+  and a submit-latency metric: no object they make, so pinned as they are;
+- the operator's own rights shrank (no PVCs, nodes or `deletecollection`),
+  and the webhooks declare `sideEffects: None`, so the guard's server-side
+  dry runs reach them too.
 
 ## Tests that do not apply
 
