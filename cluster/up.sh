@@ -75,9 +75,11 @@ ok "registry $REGISTRY_NAME (localhost:$REGISTRY_PORT)"
 
 tmpkube="$(mktemp)"
 trap 'rm -f "$tmpkube"' EXIT
+created=0
 if hl_cluster_exists; then
   ok "kind cluster '$CLUSTER_NAME' exists"
 else
+  created=1
   info "creating kind cluster '$CLUSTER_NAME' from cluster/kind.yaml.tmpl"
   config="$(mktemp)"
   "$HL_ROOT/cluster/render-kind.sh" > "$config"
@@ -104,6 +106,19 @@ ok "context $KCTX (current context unchanged)"
 # Record each node's address, once, while every source agrees on it, so a
 # later recover can pin it (hl_record_node_ips).
 hl_record_node_ips
+
+# A new cluster's nodes are pinned at once: until a node is pinned, Docker
+# restarting it (at boot, by kind's on-failure policy) gives it whatever
+# address is free, another cluster's included (2026-11-18: platform-test,
+# made that morning, took the live worker's at the next reboot). Pinning
+# needs a stopped node, so they are stopped and recover starts them pinned.
+# A cluster made before this is pinned the next time recover starts it.
+if (( created )); then
+  mapfile -t new_nodes < <(hl_nodes)
+  info "pinning the new nodes to their recorded addresses"
+  docker stop "${new_nodes[@]}" >/dev/null
+  "$HL_ROOT/cluster/recover.sh" --cluster-only
+fi
 
 # --- registry wiring, on every node of this cluster --------------------------
 #

@@ -9,7 +9,7 @@
 #   2. start each stopped node, control plane first, on the address it was
 #      created with (pinned as a static IP; see "node addresses" in
 #      lib/common.sh). A node already running on another address is
-#      stopped and started again the same way. Another cluster's node
+#      stopped and started again the same way. A disposable profile's node
 #      holding one of those addresses, off its own, is stopped (its own
 #      recover puts it back); anything else holding one is refused.
 #   3. wait for each node's kubelet
@@ -99,6 +99,28 @@ holder_of() {  # the container on the kind network holding address $1, if any
     | awk -v ip="$1" '{ split($2, a, "/"); if (a[1] == ip) print $1 }'
 }
 
+# May the holder of address $2 be stopped? Prints "stop <profile>" for a
+# node of a disposable profile's cluster on an address other than its own
+# recorded one, else "refuse <why>". Each read tolerates the holder going
+# away meanwhile.
+holder_verdict() {
+  local holder="$1" want="$2" cluster theirs f long holder_profile=""
+  cluster="$(docker inspect -f '{{with index .Config.Labels "io.x-k8s.kind.cluster"}}{{.}}{{end}}' "$holder" 2>/dev/null || true)"
+  [[ -n "$cluster" ]] || { echo "refuse it is not a kind node"; return; }
+  for f in "$HL_ROOT"/profiles/*.env; do
+    f="$(basename "$f" .env)"
+    [[ "$f" == common ]] && continue
+    [[ "$(hl_profile_cluster "$f")" == "$cluster" ]] && { holder_profile="$f"; break; }
+  done
+  [[ -n "$holder_profile" ]] || { echo "refuse a node of cluster $cluster, which no profile here makes"; return; }
+  long="$(sed -n 's/^LONG_LIVED=\(.*\)$/\1/p' "$HL_ROOT/profiles/$holder_profile.env")"
+  [[ "$long" == 0 ]] || { echo "refuse a node of long-lived profile $holder_profile"; return; }
+  theirs="$(hl_node_recorded_ip "$holder")"
+  [[ -n "$theirs" ]] || { echo "refuse a node of profile $holder_profile with no recorded address"; return; }
+  [[ "$theirs" != "$want" ]] || { echo "refuse as its own recorded address: two clusters recorded $want"; return; }
+  echo "stop $holder_profile"
+}
+
 # If the registry is taken off the network to free an address, it goes back
 # on however this exits: every cluster pulls from it.
 registry_moved=0
@@ -146,17 +168,21 @@ for node in "${nodes[@]}"; do
       # (kind's restart policy, on-failure, restarts what a shutdown killed)
       # and given whatever address was free: seen on 2026-11-18, when
       # platform-test's worker took the live worker's. A node off its own
-      # recorded address is broken anyway (see the restart above), so it is
-      # stopped; its cluster's recover, or `up`, starts it again on its own.
-      # One on its own address means two clusters recorded the same one:
-      # nothing here can settle that.
-      cluster="$(docker inspect -f '{{with index .Config.Labels "io.x-k8s.kind.cluster"}}{{.}}{{end}}' "$holder")"
-      theirs="$(hl_node_recorded_ip "$holder")"
-      if [[ -n "$cluster" && -n "$theirs" && "$theirs" != "$want" ]]; then
-        info "recover: stopping $holder (cluster $cluster), which holds $want but was made on $theirs; \`hl -p <its profile> recover\` starts it there again"
-        docker stop "$holder" >/dev/null
+      # recorded address is broken anyway (see the restart above), so if it
+      # belongs to a disposable profile it is stopped, and its own recover,
+      # or `up`, starts it again on its own. Anything else is refused: a
+      # long-lived profile's node (a person's cluster, which nothing here
+      # would start again), a cluster no profile makes, one on its own
+      # recorded address (two clusters recorded the same one), or something
+      # that is not a kind node.
+      verdict="$(holder_verdict "$holder" "$want")"
+      if [[ "$verdict" == stop\ * ]]; then
+        holder_profile="${verdict#stop }"
+        info "recover: stopping $holder (profile $holder_profile), which holds $want but was made on $(hl_node_recorded_ip "$holder"); \`hl -p $holder_profile recover\` starts it there again"
+        docker stop "$holder" >/dev/null 2>&1 || [[ -z "$(holder_of "$want")" ]] \
+          || die "recover: could not stop $holder, which holds $want"
       else
-        die "recover: $node needs $want, but $holder holds it${theirs:+ as its own recorded address}. Stop $holder and run recover again."
+        die "recover: $node needs $want, but $holder holds it (${verdict#refuse }). Stop $holder and run recover again."
       fi
     fi
     if [[ "$(static_ip "$node")" != "$want" ]]; then
