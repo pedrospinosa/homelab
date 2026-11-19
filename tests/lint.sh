@@ -161,6 +161,7 @@ EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": TRAINER,
                    "kubeflow-trainer-webhook-cert": TRAINER,
                    "webhook-certs": "components/knative-serving/manifests/",
                    "net-istio-webhook-certs": "components/knative-serving/manifests/",
+                   "kserve-webhook-server-secret": "components/kserve/manifests/",
                    "argocd-secret": "components/argocd/manifests/",
                    "argocd-notifications-secret": "components/argocd/manifests/"}
 bad = []
@@ -199,6 +200,7 @@ CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "Clust
                   "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
                   "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
                   "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
+                  "ClusterServingRuntime", "ClusterStorageContainer", "ClusterDomainClaim",
                   "ClusterWorkflowTemplate", "ClusterIssuer"}
 bad = []
 for path in open(sys.argv[1]).read().split():

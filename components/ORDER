@@ -24,6 +24,7 @@ spark-operator-multi-user
 mlflow-multi-user
 # Model serving (P5): Knative Serving, then KServe on it.
 knative-serving
+kserve
 # The standalone profiles.
 kfp
 trainer
