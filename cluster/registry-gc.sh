@@ -12,7 +12,7 @@
 # A tag is kept when anything refers to it:
 #   - an image in a pod, a workload template or a Trainer runtime in ANY kind
 #     cluster on the box (with a profile or not), by any of the names nodes
-#     pull it under (localhost:5001/..., homelab:5001/..., homelab.local:5001/...;
+#     pull it under (localhost:5001/..., <host>:5001/..., <host>.local:5001/...;
 #     a reference without a tag means :latest), or
 #   - its tag equals a value in versions.env (the runner and e2e images are
 #     tagged with DAGSHIP_VERSION), or

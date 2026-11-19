@@ -3,7 +3,7 @@
 #
 # MLflow's tracking server, model registry and artifact proxy for the demo
 # (spec P3-4). Steps reach it at http://mlflow.mlflow.svc.cluster.local:5000,
-# the host at http://homelab:8888 (NodePort 30888). Runs and the registry
+# the host at http://${LAN_HOST_NAME}:8888 (NodePort 30888). Runs and the registry
 # live in SQLite on a PVC; artifacts go through the server to
 # s3://mlpipeline/mlflow on KFP's seaweedfs, so only this pod holds S3
 # credentials (the mlflow-s3 Secret, which install.sh copies from KFP's).
@@ -69,7 +69,7 @@ spec:
         # --cors-allowed-origins: MLflow 3 refuses every POST, PUT, PATCH and
         # DELETE to the API that carries a non-localhost Origin unless it is
         # listed, and the UI's own same-origin requests carry one. Without
-        # it the UI at homelab:8888 cannot even list runs.
+        # it the UI at ${LAN_HOST_NAME}:8888 cannot even list runs.
         command:
         - mlflow
         - server
@@ -79,8 +79,8 @@ spec:
         - --backend-store-uri=sqlite:////mlflow/mlflow.db
         - --serve-artifacts
         - --artifacts-destination=s3://mlpipeline/mlflow
-        - --allowed-hosts=mlflow.mlflow.svc.cluster.local:5000,mlflow.mlflow.svc:5000,mlflow.mlflow:5000,homelab:*,homelab.local:*,localhost:*,127.0.0.1:*
-        - --cors-allowed-origins=http://homelab:*,http://homelab.local:*
+        - --allowed-hosts=mlflow.mlflow.svc.cluster.local:5000,mlflow.mlflow.svc:5000,mlflow.mlflow:5000,${LAN_HOST_NAME}:*,${LAN_HOST_NAME}.local:*,localhost:*,127.0.0.1:*
+        - --cors-allowed-origins=http://${LAN_HOST_NAME}:*,http://${LAN_HOST_NAME}.local:*
         env:
         # MLflow 3's job runner (GenAI scorers and evaluations, trace
         # archival, periodic tasks) starts eight more Python processes, about

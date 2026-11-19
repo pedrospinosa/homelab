@@ -93,11 +93,11 @@ hl_check "NodePort mlflow-nodeport is 30888 (host port $port)" nodeport
 hl_check "from the host: /health answers OK" healthy
 hl_check "from the host: /version is $MLFLOW_SKINNY_VERSION" version
 hl_check "the backend is the SQL store (SQLite on the PVC)" sql_store
-for h in "homelab:$port" "homelab.local:$port" "127.0.0.1:$port" mlflow.mlflow.svc.cluster.local:5000; do
+for h in "$LAN_HOST_NAME:$port" "$LAN_HOST_NAME.local:$port" "127.0.0.1:$port" mlflow.mlflow.svc.cluster.local:5000; do
   hl_check "the API accepts Host $h" host_ok "$h"
 done
 hl_check "the API refuses any other Host (evil.example:$port gets 403)" host_refused "evil.example:$port"
-hl_check "the UI's own POSTs pass (Origin http://homelab:$port)" origin_ok "http://homelab:$port"
+hl_check "the UI's own POSTs pass (Origin http://$LAN_HOST_NAME:$port)" origin_ok "http://$LAN_HOST_NAME:$port"
 hl_check "a POST from any other Origin is refused (http://evil.example gets 403)" origin_refused http://evil.example
 hl_check "MLflow's job runner is not running (no huey processes)" no_job_runner
 hl_check "boto3 imports in the running server (P3-4 check c)" boto3_imports
@@ -116,7 +116,7 @@ if (( smoke )); then
   # seaweedfs's in-cluster address (see the README).
   host_client() {
     docker run --rm -i --pull always --network host \
-      -e MLFLOW_TRACKING_URI="http://homelab:${port}" \
+      -e MLFLOW_TRACKING_URI="http://${LAN_HOST_NAME}:${port}" \
       -e MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false -e MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD=false \
       -e GIT_PYTHON_REFRESH=quiet -e HOME=/tmp \
       "$image" python - "$@" < "$here/smoke/client.py"

@@ -368,7 +368,7 @@ This is host configuration, so it lives with the other host scripts, not in
   are untouched by a driver reload, and the watchdog has no load or memory
   triggers that a cluster start could trip. Its *reboot* path is a different
   matter — see below.
-- **Subnets.** The LAN is 192.168.15.0/24. Docker's default bridge is
+- **Subnets.** The LAN is a /24 in 192.168.0.0/16. Docker's default bridge is
   172.17.0.0/16, kind's network is 172.18.0.0/16, pods 10.244.0.0/16,
   services 10.96.0.0/16. Nothing overlaps.
 - **Memory.** 62 GB with 60 free; KFP's requests total well under 2 GB.
