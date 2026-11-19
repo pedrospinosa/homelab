@@ -63,6 +63,34 @@ anyway; Pod Security `baseline` holds for it.
 4. **Argo CD keeps the namespace and the CRDs** (`Delete=false`); the stock
    ClusterServingRuntimes come after the CRDs (a sync wave).
 
+## Serving is CPU only (P5-5)
+
+No GPU here: the stock runtimes that want one (vLLM, SGLang, Triton,
+Hugging Face's GPU image) are installed as upstream ships them and never
+scheduled, and LLMInferenceServices are not given to anyone. Measured on
+`platform-test` (2026-11-19, three kind nodes, by `tests/idle-resources.sh`
+and the smoke):
+
+| | |
+|---|---|
+| Idle, nothing served | Knative Serving 43 millicores and 365 MiB, KServe 13 millicores and 363 MiB, the cluster-local gateway about 75 MiB |
+| Requested | Knative 650 millicores and 420 MiB, KServe 300 millicores and 700 MiB, the cluster-local gateway 100 millicores and 128 MiB: about 1.05 CPU |
+| Cold start, from zero to the first answer | **23 s**, for the smoke's model, with MLServer's image already on the node |
+| MLServer's image (`kserve-mlserver`, the MLflow runtime) | **16.2 GB**: its first pull on a node takes many minutes on this box's network, and a model's first start waits for it |
+
+### What a model needs to be served
+
+- **Logged with cloudpickle and scikit-learn `KSERVE_MLSERVER_SKLEARN_VERSION`**
+  (1.7.0): MLServer 1.7.1 carries MLflow 2.22.1, which cannot read MLflow
+  3's default scikit-learn format (skops: "Unrecognized serialization
+  format"). `mlflow.sklearn.log_model(m, ..., serialization_format="cloudpickle")`.
+- **`minReplicas: 0`** to scale to zero: KServe keeps one replica otherwise.
+- **`serviceAccountName: kserve-models`**, and `storageUri` the model's
+  `s3://` location: MLflow reports `mlflow-artifacts:/X`, which is
+  `s3://mlpipeline/mlflow-multi-user/X`.
+- **A model without a signature** is asked with the request-level
+  parameter `"content_type": "np"` (Open Inference Protocol v2).
+
 ## Install, verify, uninstall
 
 `up` installs it after `knative-serving` (`components/ORDER`). `verify.sh`
