@@ -204,3 +204,17 @@ commit to the demo; a new service the demo needs is a component here first.
 | T5 | `verify` fails when things are broken | `HL_PROFILE=test tests/negative.sh` |
 | T6 | The live cluster matches git | `./hl -p homelab diff`, then `up`, `verify`, `e2e` |
 | T7 | The cluster comes back after a reboot | `HL_PROFILE=test tests/reboot.sh`; then a real reboot of the box |
+
+**The stranger's clean clone (P7-3)** is `.github/workflows/stack.yml`:
+`up`, `verify --smoke` and `e2e` with the `ci` profile on a GitHub-hosted
+runner, weekly and on demand. A hosted runner cannot hold the whole
+standalone stack, so each job is Kubeflow Pipelines plus **one** component
+(Trainer, Spark Operator, Redis, MLflow), named by `HL_CI_COMPONENT`. The
+same on any box:
+
+```bash
+HL_CI_COMPONENT=mlflow ./hl -p ci up && HL_CI_COMPONENT=mlflow ./hl -p ci verify --smoke
+```
+
+The platform profiles (Istio, Dex, multi-user Kubeflow) are not tried there:
+they need a login, and far more than a runner has.
