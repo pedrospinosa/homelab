@@ -2,8 +2,9 @@
 
 Kubeflow Pipelines in multi-user mode, as the Kubeflow Community
 Distribution ships it at `KUBEFLOW_DIST_VERSION`, from
-`applications/pipeline/overlays` (KFP `KFP_VERSION`, 2.16.1 when written,
-the same as components/kfp and dagship's nightly), in namespace `kubeflow`
+`applications/pipeline/overlays` (KFP `KUBEFLOW_DIST_KFP_VERSION`, 2.18.0
+since P4-10; components/kfp keeps `KFP_VERSION`, dagship's nightly's), in
+namespace `kubeflow`
 (components/istio's), on the platform profiles (spec P4-2, P4-8). It comes
 after `dashboard` in `components/ORDER`: runs live in Profile namespaces.
 
@@ -49,25 +50,21 @@ render rather than the cluster.
    no password). `install.sh` makes both with random values instead, and
    MySQL takes its root password from `mysql-secret` in place of upstream's
    `MYSQL_ALLOW_EMPTY_PASSWORD`.
-2. **SeaweedFS runs `SEAWEEDFS_IMAGE`** (4.51), as components/kfp does:
-   upstream's 4.00 breaks every Spark write, which P4-7 needs.
-3. **The bucket policy from KFP 2.18, backported** into the Pipelines
-   profile controller (`patches/ensure_bucket_list_policy.py`, verbatim).
-   SeaweedFS 4.51 checks `ListBucket` against the bucket, and upstream's
-   per-namespace policy grants listing on its object prefixes only. On
-   `platform-test`, the second step of a run failed with AccessDenied
-   listing its own input. KFP 2.18, which moved to that SeaweedFS, added a
-   bucket policy:
+2. **SeaweedFS is `SEAWEEDFS_IMAGE`** (4.51), checked: KFP 2.18 ships it,
+   the image components/kfp overlays on 2.16 (4.00 breaks every Spark write).
+3. **The bucket policy on every sync.** SeaweedFS 4.51 checks `ListBucket`
+   against the bucket, and the per-namespace policy grants object access
+   only (on 2.16.1 the second step of a run failed with AccessDenied listing
+   its own input). KFP 2.18's profile controller sets a bucket policy
+   (`ensure_bucket_list_policy`), which this backported until P4-10:
    - each namespace may list its own private prefixes and the shared ones;
    - listing another namespace's private prefix is denied;
    - the top level may be browsed.
 
-   It runs on every sync here, not only when a namespace's user is made, so
-   the policy comes back if it goes. **It replaces the bucket's whole
-   policy**, so no other policy can live on `mlpipeline`: a later component
-   that needs one (MLflow, KServe) puts its own bucket elsewhere. Drop the
-   backport when `KUBEFLOW_DIST_VERSION` brings KFP 2.18 (render fails until
-   then).
+   Upstream sets it only when it makes a namespace's store user. Here it runs
+   on every sync, so the policy comes back if it goes. **It replaces the
+   bucket's whole policy**, so no other policy can live on `mlpipeline`: a
+   later component that needs one (KServe) puts its own bucket elsewhere.
 4. **Argo CD keeps the volumes and the CRDs** (`Delete=false`) when the
    Application is deleted by hand. They hold every person's runs and
    artifacts. `uninstall.sh` deletes them.
@@ -90,12 +87,12 @@ render rather than the cluster.
    naming no namespace has nothing to read with. The cost: logs the UI shows
    from Argo's archive (a step whose pod is already gone) no longer load;
    a live pod's logs do, and the UI checks the namespace for those.
-9. **People only read Viewers.** A Viewer carries a pod template that the
-   viewer controller runs in the namespace: upstream lets `kubeflow-view`
-   create them, so a view-only contributor ran a pod of their own as the
-   namespace's `default-editor` (seen on `platform-test`). The UI server
-   still makes Viewers (TensorBoard), with its own service account and pod
-   template, after asking the API server whether the person may.
+9. **Viewers only read Viewers**, checked. A Viewer carries a pod template
+   that the viewer controller runs in the namespace: KFP 2.16.1 let
+   `kubeflow-view` create them, so a view-only contributor ran a pod of their
+   own as the namespace's `default-editor` (seen on `platform-test`; patched
+   here until P4-10). KFP 2.18 gives `create`/`delete` to `kubeflow-edit`
+   only, which could already make such a pod directly.
 10. **Only Kubeflow Pipelines labels a Workflow with a run.** The
     persistence agent reports a Workflow's state to the run its
     `pipeline/runid` label names, wherever the Workflow is: a Workflow made
@@ -103,13 +100,27 @@ render rather than the cluster.
     succeeded to FAILED (seen on `platform-test`). A ValidatingAdmissionPolicy
     (`kfp-run-label`) refuses setting or changing that label to anyone but the
     `kubeflow` namespace's service accounts; a step runs as its namespace's.
-11. **KFP 2.18's per-namespace policy**, with `s3:DeleteObject`, which
-    2.16.1's lacks (nobody could delete even their own objects), put on every
-    sync (`patches/ensure_user_policy.py`), so a namespace made before gets it.
+11. **The per-namespace user policy on every sync** (`patches/ensure_user_policy.py`,
+    asserted equal to upstream's call), not only when the store user is
+    made, so a policy that goes is put back. (2.16.1's lacked
+    `s3:DeleteObject`; this backported 2.18's until P4-10.)
 12. **The gateway serves MLMD's reads only** (`manifests/04-gateway.yaml`,
    an Istio policy refusing every `/ml_metadata` call but `Get*`). The
    Pipelines UI only reads. Through a write, a person could point another
    person's cached step at data of their own (below).
+13. **The UI signing key is made by `install.sh`** (Secrets, below), not by
+    upstream's one-off Job, which is dropped with its rights.
+14. **No `applications.app.k8s.io`.** KFP 2.18 ships kubernetes-sigs'
+    Application CRD and one Application describing itself (metadata nothing
+    reads). Its plural is Argo CD's, and kubectl resolves `application` to it
+    first: installed, it made `kubectl -n argocd get application X` answer
+    NotFound, `hl up` included (seen on `platform-test`; every script now
+    also names `applications.argoproj.io`).
+15. **Cross-namespace cache isolation.** An upstream Kubeflow Pipelines
+    weakness in multi-user mode, which upstream defers to KFP 3.0. Closed here
+    by two independent walls: `CACHEENABLED=false` on the apiserver and an Istio
+    DENY (`ml-pipeline-no-v1-tasks`) on the v1 task API; `verify --smoke` asserts
+    the refusal. Exploitation details are withheld here.
 
 ## Secrets
 
@@ -140,7 +151,12 @@ baseline forbids sharing the host's process namespace.)
   again: `install.sh` refuses, saying so. Restore the Secret, or delete the
   volume and lose every pipeline and run.
 
-`drift.sh` reports either Secret missing, or one without its keys.
+- `ml-pipeline-ui-tensorboard-proxy` (KFP 2.18): the UI server's signing
+  key, 32 random bytes in base64url, as upstream's initializer Job would
+  write. A lost one is simply made again; it only invalidates open
+  TensorBoard links.
+
+`drift.sh` reports a Secret missing, or one without its keys.
 
 ## Accepted, as upstream ships it
 
@@ -180,6 +196,23 @@ baseline forbids sharing the host's process namespace.)
 - **The images** are upstream's tags, like every distribution image, but
   SeaweedFS's.
 
+### Accepted from 2.18
+
+- **Workflow defaults** (`workflow-controller-configmap`): every Workflow is
+  deleted an hour after it ends, and every step retried twice on an Argo
+  error (an evicted or deleted pod). The run stays in Pipelines' database;
+  its pods, and so their logs, go after the hour, since archived logs are off
+  (patch 8). A retried Dispatch Step pod dispatches again, which dagship's
+  lifecycle resumes by looking the job up.
+- **Argo Workflows v4.1.6** (from v3.7.3) and **metacontroller v4.17.6**
+  come with 2.18. Argo's v4 changes (outputs of skipped steps now resolve,
+  an output expression evaluating to `nil` fails) concern the templates
+  Pipelines generates; dagship's runs and the smoke pass on it.
+- **Pipelines' TaskService and v2 cache authorization** stay unauthorized in
+  2.18, as upstream's upgrade guide says (deferred to 3.0). No longer accepted
+  here: it is a cross-namespace cache-poisoning path, reproduced on
+  `platform-test`, and closed — see patch 15 and "what has gone wrong" below.
+
 ## Install, verify, uninstall
 
 - `install.sh` refuses without the dashboard's Profiles. It makes the
@@ -211,6 +244,32 @@ baseline forbids sharing the host's process namespace.)
 
 ## What has gone wrong before
 
+- **The upgrade to KFP 2.18 (P4-10, `KUBEFLOW_DIST_VERSION` 26.10.0), in
+  place on `platform-test`:**
+  - Upstream ships three of this component's patches (SeaweedFS 4.51, the
+    bucket policy, read-only Viewers), so they became checks.
+  - Argo CD's sync of the UI was refused (`spec.strategy.rollingUpdate:
+    Forbidden`): 2.18 runs it with `Recreate`, and server-side apply leaves
+    the rolling-update parameters Kubernetes stored. `install.sh` patches the
+    strategy before the sync, as upstream's upgrade note says.
+  - The sig-apps Application CRD hid Argo CD's Applications from kubectl
+    (patch 14). Deleted by hand there, as pruning is off.
+  - The profile controller's image (`alpine/k8s`) has botocore only inside
+    the AWS CLI. `install.sh` and `verify.sh` imported botocore alone, failed
+    in the pod, and read that as SeaweedFS refusing the administrator's key.
+    They now import it as upstream's sync does.
+  - 2.18's refusals name the namespace (`hl-smoke-kfp-a`), so the smoke's
+    "B gets none of A's artifact" read a correct 403 as a leak: the
+    artifact's content is now a token no name contains.
+  - 26.10 opens `ml-pipeline` on 8443 from any source, for 2.18's
+    PipelineVersion webhook; that webhook runs only with pipelines stored as
+    Kubernetes objects, not with MySQL as here, so components/istio strips
+    the rule. Accepted from 2.18: the cache image and two init containers are
+    pulled from Docker Hub; and the
+    profile controller deletes any enabled lifecycle rule on the bucket when
+    it makes a store user, as artifact retention is off (none is set here).
+
+- **Cross-namespace cache poisoning (P4-10, patch 15):** reproduced on `platform-test`; the two walls above refuse it. Exploitation details withheld.
 - **The independent review's findings (before merge), each checked on
   `platform-test` first:** the UI's artifact bridge read anyone's artifact
   (patch 8); a Viewer ran a view-only contributor's pod as an editor

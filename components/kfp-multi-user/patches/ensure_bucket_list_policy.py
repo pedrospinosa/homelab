@@ -1,6 +1,6 @@
-        # Backported verbatim from kubeflow/pipelines 2.18.0,
-        # manifests/kustomize/base/installs/multi-user/pipelines-profile-controller/sync.py
-        # (components/kfp-multi-user/render.sh inserts it).
+        # The bucket policy this platform relies on, as KUBEFLOW_DIST_KFP_VERSION
+        # ships it (sync.py). Not inserted: render.sh asserts upstream's method
+        # is exactly this, so a release that widens the policy stops the render.
         def ensure_bucket_list_policy(self, bucket_name):
             """Bucket-wide ListBucket isolation, keyed on ${aws:username}.
 

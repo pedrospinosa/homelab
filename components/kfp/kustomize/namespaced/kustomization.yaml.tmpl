@@ -27,7 +27,7 @@ resources:
 - object-store.yaml
 
 patches:
-# seaweedfs at SEAWEEDFS_IMAGE, the image KFP 2.18.0 ships, with 2.18's requests: 2.16's
+# seaweedfs at SEAWEEDFS_IMAGE, the image KFP 2.18 ships, with 2.18's requests: 2.16's
 # bundled one makes S3A (Spark) see directories as files. See versions.env
 # and docs/kubeflow-pipelines.md.
 - target:

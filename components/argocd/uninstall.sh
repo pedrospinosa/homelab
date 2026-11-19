@@ -28,7 +28,7 @@ fi
 # controller is gone, and the CRD's deletion would wait on it forever; so a
 # failed list is a stop, not an empty one.
 if kc get crd applications.argoproj.io >/dev/null 2>&1; then
-  left="$(kc -n argocd get applications -o name)" || die "argocd: cannot list Applications; not removing anything"
+  left="$(kc -n argocd get applications.argoproj.io -o name)" || die "argocd: cannot list Applications; not removing anything"
   [[ -z "$left" ]] || die "argocd: Applications still exist (${left//$'\n'/ }); uninstall those components first."
 fi
 

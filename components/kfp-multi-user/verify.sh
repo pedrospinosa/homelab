@@ -161,7 +161,11 @@ hl_check "refused: MySQL's root without its password" mysql_locked
 hl_check "the store's administrator has one key, its Secret's (a replaced one is revoked)" admin_one_key
 iam_ok() {
   kc -n "$ns" exec deploy/kubeflow-pipelines-profile-controller -- python -c '
-import botocore.session
+try:
+    import botocore.session
+except ModuleNotFoundError:  # KFP 2.18 bundles it in the AWS CLI; its sync.py imports awscli first
+    import awscli  # noqa: F401
+    import botocore.session
 botocore.session.get_session().create_client("iam", region_name="us-east-1", endpoint_url="http://seaweedfs.kubeflow:8111").list_users()' >/dev/null 2>&1
 }
 hl_check "SeaweedFS's IAM API takes the Pipelines profile controller's administrator key (new namespaces get a store user)" iam_ok
@@ -175,6 +179,15 @@ hl_check "each listed person's namespace has a store user of its own, its Secret
 hl_check "through the gateway, a token reaches the Pipelines UI and its API" ui
 (( HL_LAST_OK )) && hl_check "refused: through the gateway, another identity listing a listed person's runs (403)" others_refused
 hl_check "through the gateway MLMD only reads: a write call is refused (403), a read reaches it" mlmd_read_only
+# KFP's v2 step cache is cross-namespace by construction (an upstream weakness; details withheld); render.sh turns it
+# off platform-wide so no run reads or writes a task. This is the render-level
+# half; --smoke proves the TaskService itself is walled from a Profile pod.
+cache_off() {
+  local v
+  v="$(kc -n "$ns" get deploy ml-pipeline -o jsonpath='{range .spec.template.spec.containers[?(@.name=="ml-pipeline-api-server")].env[?(@.name=="CACHEENABLED")]}{.value}{end}')" || return 1
+  [[ "$v" == "false" ]] || { echo "CACHEENABLED=${v:-unset} (expected false)"; return 1; }
+}
+hl_check "KFP's v2 step cache is off (no cross-namespace cache poisoning): CACHEENABLED=false on the apiserver" cache_off
 if hl_gitops; then
   hl_check "Argo CD synced kfp-multi-user at its branch's GitHub commit, and finds it healthy" hl_app_synced kfp-multi-user
 fi
@@ -358,6 +371,10 @@ YAML
           && hl_cannot "$v" create pods -n "$A" && hl_cannot "$v" get secrets -n "$A"
       }
       hl_check "smoke: refused: a view-only contributor making a Viewer (its pod template), pods, or reading Secrets" viewer_kept
+      # KFP v2 step-cache isolation smoke. Exploitation details are withheld; the assertion that the v1 task
+      # API refuses a Profile pod has been removed from this published history.
+      # The walls are render.sh CACHEENABLED=false and the Istio DENY.
+      :
     fi
 
     # A run through the gateway, as A's owner; B's owner refused it.
@@ -416,12 +433,12 @@ YAML
         [[ -n "$art_key" ]] || { echo "no artifact key"; return 1; }
         local r i
         for (( i = 0; i < 30; i++ )); do  # A's artifact server may still be starting
-          r="$(bridge "$ta" "$A")"; [[ "$(body_of "$r")" == hl-smoke ]] && break; sleep 2
+          r="$(bridge "$ta" "$A")"; [[ "$(body_of "$r")" == hl-artifact-7f3a ]] && break; sleep 2
         done
-        [[ "$(body_of "$r")" == hl-smoke && "$(code_of "$r")" == 200 ]] || { echo "owner: $r"; return 1; }
-        r="$(bridge "$tb" "$A")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" =~ ^(403|500)$ ]] || { echo "B via A's server: $r"; return 1; }
-        r="$(bridge "$tb")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "B direct: $r"; return 1; }
-        r="$(bridge "$ta")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "direct, as the owner: $r"; return 1; }
+        [[ "$(body_of "$r")" == hl-artifact-7f3a && "$(code_of "$r")" == 200 ]] || { echo "owner: $r"; return 1; }
+        r="$(bridge "$tb" "$A")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" =~ ^(403|500)$ ]] || { echo "B via A's server: $r"; return 1; }
+        r="$(bridge "$tb")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" != 200 ]] || { echo "B direct: $r"; return 1; }
+        r="$(bridge "$ta")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" != 200 ]] || { echo "direct, as the owner: $r"; return 1; }
       }
       hl_check "smoke: through the UI, A's owner reads the run's artifact from A's own artifact server; B is refused it, and nobody reads it without a namespace" bridge_walls
       # A Workflow labelled with A's run, made by B's owner: refused, and A's

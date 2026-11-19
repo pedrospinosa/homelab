@@ -153,12 +153,15 @@ python3 -I - "$tmp/files" > "$tmp/secrets.out" <<'PY'
 import sys, yaml
 # C8: upstream KFP ships these with public default credentials. Trainer and
 # JobSet ship their webhook-certificate Secrets empty, for the controllers to
-# fill in, and Argo CD its server and notifications Secrets, which it fills
-# itself; they must stay empty.
+# fill in, as do Knative Serving's webhooks, and Argo CD its server and
+# notifications Secrets, which it fills itself; they must stay empty.
 CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
 TRAINER = ("components/trainer/manifests/", "components/trainer-multi-user/manifests/")
 EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": TRAINER,
                    "kubeflow-trainer-webhook-cert": TRAINER,
+                   "webhook-certs": "components/knative-serving/manifests/",
+                   "net-istio-webhook-certs": "components/knative-serving/manifests/",
+                   "kserve-webhook-server-secret": "components/kserve/manifests/",
                    "argocd-secret": "components/argocd/manifests/",
                    "argocd-notifications-secret": "components/argocd/manifests/"}
 bad = []
@@ -196,7 +199,9 @@ import sys, yaml
 CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "ClusterRoleBinding",
                   "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
                   "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+                  "MutatingAdmissionPolicy", "MutatingAdmissionPolicyBinding",
                   "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
+                  "ClusterServingRuntime", "ClusterStorageContainer", "ClusterDomainClaim",
                   "ClusterWorkflowTemplate", "ClusterIssuer"}
 bad = []
 for path in open(sys.argv[1]).read().split():

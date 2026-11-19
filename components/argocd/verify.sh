@@ -29,7 +29,7 @@ rolled_out() {
     | awk '$2 != $3 || $2 != $4 || $2 != $5 || $6 != $7 { print $1 }')"
   [[ -z "$bad" ]]
 }
-apps() { kc -n argocd get applications -o json; }
+apps() { kc -n argocd get applications.argoproj.io -o json; }
 # Argo CD reads the repository: no Application reports a ComparisonError
 # (which is what a refused clone or a bad path shows as).
 reads_repo() { [[ "$(apps | jq '[.items[] | .status.conditions[]? | select(.type == "ComparisonError")] | length')" == 0 ]]; }

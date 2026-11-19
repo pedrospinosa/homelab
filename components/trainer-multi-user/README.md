@@ -120,6 +120,15 @@ a listed person's:
 
 ## Cluster notes
 
+- **The upgrade to 26.10.0 (P4-10):** Trainer v2.4.0 with JobSet v0.13.0.
+  Trainer 2.4 adds OptimizationJob (hyperparameter search): its CRD and the
+  controller's rights to it arrive, and no role a person holds grants it
+  (`render.sh` now pins the person-facing grants exactly). The controller
+  also gains cluster-wide Deployments, Services and token and access
+  reviews. The stock runtimes moved to `pytorch/pytorch:2.15.0`. In place on
+  `platform-test`, both controllers first exceeded their progress deadline
+  while their images pulled on this box's network; a re-sync passed.
+
 - **The first pull of the stock torch image is slow.**
   `pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime` is 4.4 GB on a node, and
   each node that runs a rank pulls it. Seen on `platform-test`:

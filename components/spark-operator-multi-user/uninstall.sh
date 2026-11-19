@@ -45,7 +45,7 @@ fi
 # On GitOps, Argo CD would put back what is deleted below (self-heal):
 # its automated sync goes off first.
 if hl_gitops && (( rc == 0 )); then
-  kc -n argocd patch application spark-operator-multi-user --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null \
+  kc -n argocd patch applications.argoproj.io spark-operator-multi-user --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null \
     || die "spark-operator-multi-user: could not turn off its Application's automated sync; nothing was removed"
 fi
 # The applications first, while the operator that owns their pods (and

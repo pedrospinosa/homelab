@@ -1,4 +1,4 @@
-# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/pipeline/overlays (cluster-scoped, aggregated rules out of git). Do not edit.
+# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.10.0 applications/pipeline/overlays (cluster-scoped, aggregated rules out of git). Do not edit.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -40,6 +40,7 @@ rules:
   - unarchive
   - reportMetrics
   - readArtifact
+  - readLog
 - apiGroups:
   - pipelines.kubeflow.org
   resources:
@@ -55,6 +56,13 @@ rules:
   - scheduledworkflows
   verbs:
   - '*'
+- apiGroups:
+  - kubeflow.org
+  resources:
+  - viewers
+  verbs:
+  - create
+  - delete
 - apiGroups:
   - argoproj.io
   resources:
@@ -96,6 +104,7 @@ rules:
   - get
   - list
   - readArtifact
+  - readLog
 - apiGroups:
   - kubeflow.org
   resources:
@@ -597,6 +606,22 @@ rules:
   - tokenreviews
   verbs:
   - create
+- apiGroups:
+  - ''
+  resourceNames:
+  - kfp-launcher
+  resources:
+  - configmaps
+  verbs:
+  - get
+- apiGroups:
+  - ''
+  resourceNames:
+  - kfp-mlflow-credentials
+  resources:
+  - secrets
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -652,7 +677,6 @@ rules:
   resources:
   - workflows
   verbs:
-  - create
   - get
   - list
   - watch
@@ -665,6 +689,12 @@ rules:
   - runs
   verbs:
   - create
+- apiGroups:
+  - pipelines.kubeflow.org
+  resources:
+  - pipelines
+  verbs:
+  - get
 - apiGroups:
   - kubeflow.org
   resources:
@@ -708,13 +738,6 @@ rules:
   resources:
   - events
   verbs:
-  - list
-- apiGroups:
-  - ''
-  resources:
-  - secrets
-  verbs:
-  - get
   - list
 - apiGroups:
   - kubeflow.org
