@@ -438,9 +438,21 @@ kubelet's node-ip and (on a control plane) the API server's advertise address
 all agree. `recover` pins that address as a static IP before the node starts,
 restarts a node it finds running on another address, and moves the registry
 aside if it holds the address (a trap puts it back however recover ends):
-nodes reach the registry by name, so its own address does not matter. A node
-without a record (a cluster made before this) is started on whatever Docker
-gives, with a warning.
+nodes reach the registry by name, so its own address does not matter. If a
+disposable profile's node (`LONG_LIVED=0`) holds the address while off its
+own recorded one, `recover` stops it: it is broken there anyway, and its own
+profile's `recover` (or `up`) starts it again on its own address. Every other
+holder is refused, with the reason: a long-lived profile's node, which
+nothing here would start again; a node of a cluster no profile makes, or one
+with no recorded address; one on its own recorded address (two clusters
+recorded the same one); anything that is not a kind node. A node without a
+record (a cluster made before this) is started on whatever Docker gives, with
+a warning.
+
+A new cluster's nodes are pinned by `up` as soon as they are recorded (it
+stops them and `recover` starts them pinned), so no node is left unpinned
+until its first reboot. A cluster made before that is pinned the next time
+`recover` starts a node of it.
 
 The dead-sandbox cleanup is still there, as a last resort: only if the API
 server is not ready after two minutes, and only the NotReady sandboxes of
@@ -468,10 +480,29 @@ from stale on that node. This time it made no difference (`verify` passed);
 `recover` pins a node the next time it starts one, or finds it on the wrong
 address.
 
+### What the second one did
+
+2026-11-18, with `test` and `platform-test` on the box beside `homelab`.
+Docker started every cluster's nodes at boot. `platform-test`, made that
+morning, had never been through `recover`, so none of its nodes was pinned,
+and they took the lowest free addresses: its second worker took .3, the live
+worker's. `recover` stopped the live worker (it was on .2), started the
+control plane on .2, and then refused, because `homelab-kf-test-worker2` held
+.3: `homelab` was left with its worker NotReady and its pods Pending until
+someone stopped the test nodes and ran `recover` for each profile. That
+refusal is what `recover` now replaces with stopping the misplaced node
+(T7's `neighbour` stage), and `up` now pins a new cluster at once. Only
+`homelab` is recovered at boot (`HOMELAB_PROFILES` in
+`/etc/default/homelab-kind`): a test cluster's node stopped this way stays
+down, and its other nodes may be running unpinned on other addresses, until
+its own `recover` or `up`.
+
 `tests/reboot.sh` does all of this on purpose on a disposable profile: a
 clean stop, a kill with the cleanup forced, the registry holding the control
-plane's address while the worker starts first, a node already running on
-another address, and nodes started by hand rather than by recover.
+plane's address while the worker starts first, another disposable profile's
+node holding it (stopped by recover) and one recording it as its own
+(refused), a node already running on another address, and nodes started by
+hand rather than by recover.
 
 ## Tear down and recreate
 
