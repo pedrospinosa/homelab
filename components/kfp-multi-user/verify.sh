@@ -420,12 +420,12 @@ YAML
         [[ -n "$art_key" ]] || { echo "no artifact key"; return 1; }
         local r i
         for (( i = 0; i < 30; i++ )); do  # A's artifact server may still be starting
-          r="$(bridge "$ta" "$A")"; [[ "$(body_of "$r")" == hl-smoke ]] && break; sleep 2
+          r="$(bridge "$ta" "$A")"; [[ "$(body_of "$r")" == hl-artifact-7f3a ]] && break; sleep 2
         done
-        [[ "$(body_of "$r")" == hl-smoke && "$(code_of "$r")" == 200 ]] || { echo "owner: $r"; return 1; }
-        r="$(bridge "$tb" "$A")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" =~ ^(403|500)$ ]] || { echo "B via A's server: $r"; return 1; }
-        r="$(bridge "$tb")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "B direct: $r"; return 1; }
-        r="$(bridge "$ta")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "direct, as the owner: $r"; return 1; }
+        [[ "$(body_of "$r")" == hl-artifact-7f3a && "$(code_of "$r")" == 200 ]] || { echo "owner: $r"; return 1; }
+        r="$(bridge "$tb" "$A")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" =~ ^(403|500)$ ]] || { echo "B via A's server: $r"; return 1; }
+        r="$(bridge "$tb")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" != 200 ]] || { echo "B direct: $r"; return 1; }
+        r="$(bridge "$ta")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" != 200 ]] || { echo "direct, as the owner: $r"; return 1; }
       }
       hl_check "smoke: through the UI, A's owner reads the run's artifact from A's own artifact server; B is refused it, and nobody reads it without a namespace" bridge_walls
       # A Workflow labelled with A's run, made by B's owner: refused, and A's
