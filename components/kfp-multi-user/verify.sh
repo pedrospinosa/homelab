@@ -163,7 +163,7 @@ iam_ok() {
   kc -n "$ns" exec deploy/kubeflow-pipelines-profile-controller -- python -c '
 try:
     import botocore.session
-except ModuleNotFoundError:  # KFP 2.18's image bundles it in the AWS CLI, as its sync.py does
+except ModuleNotFoundError:  # KFP 2.18 bundles it in the AWS CLI; its sync.py imports awscli first
     import awscli  # noqa: F401
     import botocore.session
 botocore.session.get_session().create_client("iam", region_name="us-east-1", endpoint_url="http://seaweedfs.kubeflow:8111").list_users()' >/dev/null 2>&1
