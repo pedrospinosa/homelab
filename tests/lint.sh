@@ -199,6 +199,7 @@ import sys, yaml
 CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "ClusterRoleBinding",
                   "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
                   "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+                  "MutatingAdmissionPolicy", "MutatingAdmissionPolicyBinding",
                   "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
                   "ClusterServingRuntime", "ClusterStorageContainer", "ClusterDomainClaim",
                   "ClusterWorkflowTemplate", "ClusterIssuer"}

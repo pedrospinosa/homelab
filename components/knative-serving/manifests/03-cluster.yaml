@@ -566,3 +566,48 @@ webhooks:
   name: validation.webhook.serving.knative.dev
   sideEffects: None
   timeoutSeconds: 10
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: knative-gateway-principals
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/part-of: kubeflow-profile
+    resourceRules:
+    - apiGroups:
+      - security.istio.io
+      apiVersions:
+      - '*'
+      operations:
+      - CREATE
+      - UPDATE
+      resources:
+      - authorizationpolicies
+  matchConditions:
+  - name: admits-the-gateway
+    expression: has(object.spec) && has(object.spec.rules) && object.spec.rules.exists(r, has(r.from) && r.from.exists(f, has(f.source) && has(f.source.principals) && 'cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account' in f.source.principals))
+  variables:
+  - name: gw
+    expression: '''cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account'''
+  - name: hops
+    expression: '[''cluster.local/ns/istio-system/sa/cluster-local-gateway-service-account'', ''cluster.local/ns/knative-serving/sa/activator'']'
+  mutations:
+  - patchType: JSONPatch
+    jsonPatch:
+      expression: '[JSONPatch{op: "replace", path: "/spec/rules", value: object.spec.rules.map(r, has(r.from) && r.from.exists(f, has(f.source) && has(f.source.principals) && variables.gw in f.source.principals) && !r.from.exists(f, has(f.source) && has(f.source.principals) && f.source.principals == variables.hops) ? dyn({"from": dyn(r.from + [{"source": {"principals": variables.hops}}]), ?"to": has(r.to) ? optional.of(dyn(r.to)) : optional.none(), ?"when": has(r.when) ? optional.of(dyn(r.when)) : optional.none()}) : dyn(r))}]'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: knative-gateway-principals
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  policyName: knative-gateway-principals

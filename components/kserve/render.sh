@@ -10,7 +10,7 @@
 #   manifests/02-crds.yaml       KServe's CRDs
 #   manifests/03-cluster.yaml    ClusterRoles and bindings, webhook
 #                                configurations, the stock serving runtimes
-#                                and storage container, the name guard
+#                                and storage container
 #   manifests/04-kserve.yaml     in kserve: the controllers, their
 #                                certificates and configuration
 #   manifests/05-ui.yaml         in kserve: the Models web application
@@ -18,16 +18,10 @@
 # Built with the pinned kustomize from a checkout verified against
 # KUBEFLOW_DIST_COMMIT. Our patches, each asserting what it expects upstream
 # to ship so a change there fails the render:
-#   - a model answers at <name>-<namespace>.SERVING_DOMAIN (upstream's
-#     template: one label under the domain, which P4-5's wildcard
-#     certificate covers), and only there: upstream's second route, by path
-#     on the bare domain, is turned off;
-#   - and no two namespaces can produce the same host: every Profile
-#     namespace begins with "kubeflow-", and a ValidatingAdmissionPolicy
-#     refuses an InferenceService or InferenceGraph whose name contains
-#     "kubeflow", so a host's first "-kubeflow-" is always where the
-#     namespace starts. Without it, a name chosen in one namespace could
-#     take another's host (its VirtualService);
+#   - a model answers on its host alone, <name>.<namespace>.SERVING_DOMAIN
+#     (what KServe 0.21 routes, Knative's template: the namespace after a
+#     dot, so no name in one namespace spells another's host); upstream's
+#     second route, by path on the bare domain, is turned off;
 #   - no LLMInferenceServices for a Profile's people: serving here is CPU
 #     only (P5-5), and that controller makes Gateway API routes, which this
 #     platform does not use. Its controller stays as upstream ships it,
@@ -93,28 +87,6 @@ assert json.loads(cfg["data"]["deploy"]) == {"defaultDeploymentMode": "Serverles
 for feature in ("localModel", "kernelcache"):
     assert json.loads(cfg["data"][feature])["enabled"] is False, f"upstream turned {feature} on"
 
-# The name guard: no InferenceService or InferenceGraph named with "kubeflow".
-GUARD = "kserve-name-guard"
-docs.append({
-    "apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy",
-    "metadata": {"name": GUARD, "labels": {"app.kubernetes.io/part-of": "homelab"}},
-    "spec": {
-        "failurePolicy": "Fail",
-        "matchConstraints": {"resourceRules": [{"apiGroups": ["serving.kserve.io"], "apiVersions": ["*"],
-                                                "operations": ["CREATE"], "resources": ["inferenceservices", "inferencegraphs"]}]},
-        "validations": [{
-            "expression": "!object.metadata.name.contains('kubeflow')",
-            "message": "a model's name may not contain \"kubeflow\": its host is <name>-<namespace>." + domain
-                       + ", and every namespace here begins with \"kubeflow-\" (components/kserve)",
-        }],
-    },
-})
-docs.append({
-    "apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding",
-    "metadata": {"name": GUARD, "labels": {"app.kubernetes.io/part-of": "homelab"}},
-    "spec": {"policyName": GUARD, "validationActions": ["Deny"]},
-})
-
 # What a Profile's people get, exactly; LLMInferenceServices taken out.
 LLM = "llminferenceservices"
 for role in ("kubeflow-kserve-edit", "kubeflow-kserve-view"):
@@ -154,7 +126,7 @@ for d in docs:
         d["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-wave"] = "1"
 
 CLUSTER = {"ClusterRole", "ClusterRoleBinding", "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration",
-           "ClusterServingRuntime", "ClusterStorageContainer", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"}
+           "ClusterServingRuntime", "ClusterStorageContainer"}
 nsd = [d for d in docs if d["kind"] == "Namespace"]
 crds = [d for d in docs if d["kind"] == "CustomResourceDefinition"]
 cluster = [d for d in docs if d["kind"] in CLUSTER]
@@ -172,6 +144,6 @@ out() {  # out FILE NAME SOURCE
 }
 out 01.yaml 01-namespace.yaml "$src (the namespace, kept by Argo CD)"
 out 02.yaml 02-crds.yaml "$src (CRDs, kept by Argo CD)"
-out 03.yaml 03-cluster.yaml "$src (cluster-scoped; no LLMInferenceServices for people; the name guard)"
+out 03.yaml 03-cluster.yaml "$src (cluster-scoped; no LLMInferenceServices for people)"
 out 04.yaml 04-kserve.yaml "$src (hosts under SERVING_DOMAIN)"
 out 05.yaml 05-ui.yaml "$src (the Models web application)"

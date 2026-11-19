@@ -14,7 +14,6 @@
 #     no token is refused, and B's owner is refused (A's namespace policy);
 #   - the service scales to zero and back, and the cold start is timed;
 #   - B's reader is refused A's model in the store (its own prefix answers);
-#   - an InferenceService named with "kubeflow" is refused (the name guard).
 # Everything made is deleted when it ends, success or not.
 
 set -euo pipefail
@@ -31,10 +30,13 @@ A=hl-smoke-ks-a B=hl-smoke-ks-b
 MODEL="hl-smoke-linear"
 REG="hl-smoke-linear-$(date +%s)"
 GW="http://127.0.0.1:${GATEWAY_HTTP_PORT}"
-HOST="$MODEL-$A.$SERVING_DOMAIN"
+HOST="$MODEL.$A.$SERVING_DOMAIN"
 IMG="$("$HL_ROOT/images/mlflow-kubeflow/build.sh" --print-image)"
 tmp=""
 cleanup() {
+  # HL_SMOKE_KEEP=1 leaves what the smoke made, to look at (then run it again
+  # without, which cleans up first).
+  if [[ "${HL_SMOKE_KEEP:-0}" == 1 && -n "$tmp" ]]; then info "kserve smoke: kept $A, $B and their objects"; return 0; fi
   kc -n "$A" delete inferenceservices.serving.kserve.io --all --wait=true --timeout=300s >/dev/null 2>&1 || true
   kc delete profiles.kubeflow.org "$A" "$B" --ignore-not-found --wait=true --timeout=300s >/dev/null 2>&1 || true
   kc -n default delete sa "$A-owner" "$B-owner" --ignore-not-found >/dev/null 2>&1 || true
@@ -153,13 +155,15 @@ YAML
 hl_check "smoke: an InferenceService in A serves it from s3:// (MLflow format, read as kserve-models), at $HOST" served
 (( HL_LAST_OK )) || exit 1
 
-body='{"inputs":[{"name":"x","shape":[1,1],"datatype":"FP64","data":[3.0]}]}'
+# The model has no signature, so MLServer is told the input is a NumPy array.
+body='{"parameters":{"content_type":"np"},"inputs":[{"name":"x","shape":[1,1],"datatype":"FP64","data":[3.0]}]}'
 predict() {  # predict HEADER-FILE-OR-EMPTY: prints "<code> <first output value>"
   local h=() code
   [[ -n "$1" ]] && h=(-H @"$1")
   code="$(curl -s --noproxy '*' -o "$tmp/out" -w '%{http_code}' --max-time 300 "${h[@]}" -H "Host: $HOST" \
     -H 'Content-Type: application/json' -d "$body" "$GW/v2/models/$MODEL/infer")"
-  printf '%s %s\n' "$code" "$(jq -r '.outputs[0].data[0] // empty' "$tmp/out" 2>/dev/null)"
+  # The value rounded: the model answers 6.999999999999998.
+  printf '%s %s\n' "$code" "$(jq -r '.outputs[0].data[0] // empty | . * 1000 | round / 1000' "$tmp/out" 2>/dev/null)"
 }
 gateway() {
   local got
@@ -204,17 +208,4 @@ walled() {
   fi
 }
 hl_check "smoke: refused: B's model reader reading or listing A's model (its own prefix answers)" walled
-
-guarded() {
-  local out
-  out="$(kc -n "$A" --as="system:serviceaccount:$A:default-editor" create --dry-run=server -f - 2>&1 <<YAML
-apiVersion: serving.kserve.io/v1beta1
-kind: InferenceService
-metadata: {name: x-kubeflow-y}
-spec: {predictor: {model: {modelFormat: {name: mlflow}, storageUri: "$uri"}}}
-YAML
-)" && { echo "admitted"; return 1; }
-  grep -q 'may not contain "kubeflow"' <<<"$out" || { echo "$out"; return 1; }
-}
-hl_check "smoke: refused: A's default-editor naming an InferenceService with \"kubeflow\"" guarded
 hl_verify_done

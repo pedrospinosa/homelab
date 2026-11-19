@@ -1329,6 +1329,7 @@ apiVersion: v1
 data:
   autocreate-cluster-domain-claims: 'false'
   domain-template: '{{.Name}}.{{.Namespace}}.{{.Domain}}'
+  mesh-compatibility-mode: enabled
 kind: ConfigMap
 metadata:
   annotations:
@@ -2568,3 +2569,18 @@ spec:
   selector:
     matchLabels:
       app: webhook
+---
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: activator-exception
+  namespace: knative-serving
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  workloadSelector:
+    labels:
+      app: activator
+  egress:
+  - hosts:
+    - '*/*'

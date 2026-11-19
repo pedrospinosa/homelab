@@ -1,4 +1,4 @@
-# Rendered by components/kserve/render.sh from kubeflow/manifests @ 26.10.0 applications/kserve/kserve + kserve-ui (cluster-scoped; no LLMInferenceServices for people; the name guard). Do not edit.
+# Rendered by components/kserve/render.sh from kubeflow/manifests @ 26.10.0 applications/kserve/kserve + kserve-ui (cluster-scoped; no LLMInferenceServices for people). Do not edit.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -2308,37 +2308,3 @@ subjects:
 - kind: ServiceAccount
   name: kserve-models-web-application
   namespace: kserve
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: kserve-name-guard
-  labels:
-    app.kubernetes.io/part-of: homelab
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-    - apiGroups:
-      - serving.kserve.io
-      apiVersions:
-      - '*'
-      operations:
-      - CREATE
-      resources:
-      - inferenceservices
-      - inferencegraphs
-  validations:
-  - expression: '!object.metadata.name.contains(''kubeflow'')'
-    message: 'a model''s name may not contain "kubeflow": its host is <name>-<namespace>.models.homelab, and every namespace here begins with "kubeflow-" (components/kserve)'
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: kserve-name-guard
-  labels:
-    app.kubernetes.io/part-of: homelab
-spec:
-  policyName: kserve-name-guard
-  validationActions:
-  - Deny

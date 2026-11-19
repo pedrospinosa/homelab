@@ -49,6 +49,40 @@ checked against Knative's documented default.
    Application is deleted by hand: deleting a CRD deletes every person's
    services of that kind. `uninstall.sh` deletes them.
 
+### Reaching a service in a Profile namespace (found on `platform-test`)
+
+A request to a person's service crosses two hops after the Kubeflow
+gateway: the cluster-local gateway, then Knative's activator (while the
+service is scaled down, or below its burst capacity). Upstream left it
+refused, even for the namespace's owner; its own KServe test opens the
+predictor to everyone instead (`rules: [{}]`), which would let any person
+call anyone's model. Three patches make it work under the namespace's own
+policy:
+
+6. **The activator sees every namespace** (a `Sidecar`,
+   `activator-exception`, for that workload alone). The distribution's
+   mesh-wide `Sidecar` lets a workload see its own namespace and Kubeflow's
+   only, so the activator did not know a Profile namespace's services and
+   its calls left without Istio's mTLS: they arrived with no identity
+   (`rbac_access_denied_matched_policy[none]`). The distribution does the
+   same for the Pipelines UI and the notebook controller.
+7. **`mesh-compatibility-mode: enabled`**: the activator reaches a service
+   through its Service (mTLS), not a pod's IP (passed through in plain
+   text). Tried without it: refused again.
+8. **The two hops trusted as the gateway is** (a MutatingAdmissionPolicy,
+   `knative-gateway-principals`). A Profile namespace's Istio policies (the
+   Profile controller's `ns-owner-access-istio`, and KFAM's one per
+   contributor) admit a person's `kubeflow-userid` only from the Kubeflow
+   gateway's identity. The policy adds the cluster-local gateway's and the
+   activator's identities, under the same conditions, to each rule that
+   admits the gateway, so owners and contributors keep exactly their
+   access. They are as trustworthy: the cluster-local gateway takes
+   `kubeflow-userid` from the token it verifies, and the activator is
+   reachable from the two gateways alone (`allow-istio-gateways-to-activator`)
+   and forwards their headers. The controllers rewrite their policies on
+   each reconcile; the mutation gives the same result each time, so it does
+   not loop (checked: the policy's `resourceVersion` stays put).
+
 ## Install, verify, uninstall
 
 `up` installs it after `mlflow-multi-user` (`components/ORDER`); Argo CD
@@ -60,6 +94,12 @@ installed, and takes every Knative service with it.
 
 ## Accepted
 
-- Knative asks for about 1.45 CPU on its own (spec P5's risk); idle cost is
-  in the README's table.
+- A browser login cannot call a model: through the gateway, the request's
+  `Authorization` is Dex's token, which the cluster-local gateway (it knows
+  Kubernetes' issuers only) refuses. A token (a service account's) works,
+  which is what P5-4 asks.
+- A Profile's pods cannot reach the cluster-local gateway (istio-system's
+  policies admit Knative and istio-system only), so a pipeline step calls a
+  model through the Kubeflow gateway, not by its in-cluster name.
+- Knative asks for about 1.45 CPU on its own (spec P5's risk).
 - Its images are pulled from `gcr.io/knative-releases` by digest.

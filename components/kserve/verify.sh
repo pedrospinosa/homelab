@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # verify.sh — KServe (P5-1, P5-3): its controller and Models web
-# application, hosts under SERVING_DOMAIN, the name guard, who may do what,
+# application, hosts under SERVING_DOMAIN, who may do what,
 # and each listed person's model reader (D18): read-only, on that
 # namespace's MLflow artifacts alone. With --smoke, smoke.sh serves a model
 # registered through MLflow (P5-4).
@@ -23,20 +23,7 @@ available() {
 }
 hl_check "KServe's controller and Models web application Available" available
 domain() { [[ "$(kc -n kserve get cm inferenceservice-config -o jsonpath='{.data.ingress}' | jq -r .ingressDomain)" == "$SERVING_DOMAIN" ]]; }
-hl_check "a model's host is <name>-<namespace>.$SERVING_DOMAIN" domain
-guard() {  # a dry run of an InferenceService named with "kubeflow" is refused by the guard
-  local out
-  out="$(kc -n default create --dry-run=server -f - 2>&1 <<'YAML'
-apiVersion: serving.kserve.io/v1beta1
-kind: InferenceService
-metadata: {name: x-kubeflow-y}
-spec: {predictor: {model: {modelFormat: {name: sklearn}, storageUri: "s3://mlpipeline/none"}}}
-YAML
-)" && { echo "admitted"; return 1; }
-  grep -q 'may not contain "kubeflow"' <<<"$out" || { echo "$out"; return 1; }
-}
-hl_check "refused: an InferenceService named with \"kubeflow\" (its host could be another namespace's)" guard
-
+hl_check "models answer under $SERVING_DOMAIN" domain
 names=""
 if users="$(hl_users)" && desired="$(printf '%s\n' "$users" | python3 -I "$HL_ROOT/components/dashboard/profiles.py")"; then
   names="$(jq -r '.items[].metadata.name' <<<"$desired")"

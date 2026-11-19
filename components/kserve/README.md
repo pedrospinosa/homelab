@@ -8,7 +8,7 @@ platform profiles (spec P5-1, P5-3, P5-4). It serves on Knative Serving
 (components/knative-serving), so a model scales to zero when idle.
 
 A Profile's people make InferenceServices in their own namespace. A model
-answers at `<name>-<namespace>.SERVING_DOMAIN` on the gateway, where
+answers at `<name>.<namespace>.SERVING_DOMAIN` on the gateway, where
 oauth2-proxy authenticates every request, and the namespace's Istio policy
 then admits its owner and contributors only. The web application is at
 `PLATFORM_URL/kserve-endpoints/`.
@@ -43,31 +43,31 @@ anyway; Pod Security `baseline` holds for it.
 
 ## Our patches (render.sh)
 
-1. **Hosts under `SERVING_DOMAIN`** (`profiles/common.env`), with upstream's
-   template `<name>-<namespace>`: one label under the domain, which P4-5's
-   wildcard certificate covers.
-2. **No two namespaces produce the same host.** With that template, a name
-   in one namespace could spell another namespace's host
-   (`a-kubeflow-bob…` against `a` in `kubeflow-bob…`) and take its route.
-   Every Profile namespace begins with `kubeflow-`, so a
-   ValidatingAdmissionPolicy (`kserve-name-guard`) refuses an
-   InferenceService or InferenceGraph whose name contains `kubeflow`: a
-   host's first `-kubeflow-` then always marks where the namespace begins.
-3. **No LLMInferenceServices for people.** Serving here is CPU only (P5-5),
+1. **Hosts under `SERVING_DOMAIN`** (`profiles/common.env`), on the host
+   alone: `<name>.<namespace>.SERVING_DOMAIN`, what KServe 0.21 routes
+   (Knative's template; its own `<name>-<namespace>` template goes unused).
+   The namespace follows a dot, so no name in one namespace spells another
+   namespace's host. Upstream also routes a model by path on the bare
+   domain (`pathTemplate`, and then reports that as its URL); turned off:
+   a second way in, on a host P4-5's wildcard would not cover.
+   **Open for P4-5:** a single wildcard (`*.SERVING_DOMAIN`) does not cover
+   two labels; either a wildcard per namespace, or a flat template, with a
+   guard against names that spell another namespace's host.
+2. **No LLMInferenceServices for people.** Serving here is CPU only (P5-5),
    and that controller makes Gateway API routes, which this platform does
    not use. The grant is taken out of `kubeflow-kserve-edit`/`-view`; the
    controller stays as upstream ships it, with nothing to serve.
-4. **Nothing in git that a controller rewrites** (C12): the aggregated
+3. **Nothing in git that a controller rewrites** (C12): the aggregated
    roles' empty rules. The webhook-certificate Secret stays, empty;
    cert-manager fills the webhooks' `caBundle` (`inject-ca-from`).
-5. **Argo CD keeps the namespace and the CRDs** (`Delete=false`); the stock
+4. **Argo CD keeps the namespace and the CRDs** (`Delete=false`); the stock
    ClusterServingRuntimes come after the CRDs (a sync wave).
 
 ## Install, verify, uninstall
 
 `up` installs it after `knative-serving` (`components/ORDER`). `verify.sh`
-checks the controller and web application, the hosts, the name guard (a
-server-side dry run), each listed person's `default-editor` both ways, and
+checks the controller and web application, the hosts, each listed
+person's `default-editor` both ways, and
 each model reader exactly (its key, its actions, its ServiceAccount).
 `--smoke` runs `smoke.sh` (P5-4). `uninstall.sh` deletes every
 InferenceService first, then the component, then every reader with its
