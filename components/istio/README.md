@@ -127,6 +127,14 @@ are Argo CD's own.
 
 ## What has gone wrong before
 
+- **The upgrade to 26.10.0 (P4-10), Istio 1.31.3:** its images come from
+  Docker Hub (`docker.io/istio`) again, not `registry.istio.io`. The
+  `kubeflow` NetworkPolicies for KServe and the old Training Operator left
+  the distribution; with pruning off (P4-13) they stayed on `platform-test`
+  until deleted by hand, which `up` reports. Its new rule opening
+  `ml-pipeline`'s 8443 to any source (Pipelines 2.18's PipelineVersion
+  webhook) is stripped: that webhook does not run with pipelines in MySQL.
+
 - **The HPAs failed the first sync** (patch 4): five retries, then the
   early stop named them.
 - **The gateway accepted connections and never answered** (patch 3): the

@@ -47,6 +47,11 @@ seconds (T8), so the negative cases for this layer are Argo CD's own
 
 ## What has gone wrong before
 
+- **The upgrade to 26.10.0 (P4-10), cert-manager 1.21.2:** its
+  `cert-manager-tokenrequest` Role and RoleBinding left the release; with
+  pruning off they stayed on `platform-test` until deleted by hand, which
+  `up` reports.
+
 - **Its GitOps uninstall left the six CRDs** (found with Istio's, P4-2).
   Upstream marks them `helm.sh/resource-policy: keep`, which Argo CD
   honours, so deleting the Application kept them; `hl_app_uninstall` now

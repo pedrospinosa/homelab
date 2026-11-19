@@ -217,6 +217,13 @@ wider one, which opens their own pods; `up` replaces a changed one and
 
 ## What has gone wrong before
 
+- **The upgrade to 26.10.0 (P4-10), dashboard 2.0.1:** the menu's stock
+  entries changed (Workspaces replace Notebooks), so the render's pin did;
+  and 2.0.1's viewer management (`/api/workgroup/add-viewer/`,
+  `remove-viewer/`) is routed, KFAM checking the caller owns the namespace
+  as for contributors. The smoke adds and removes a viewer as the owner
+  (bound to `kubeflow-view`) and is refused as anyone else.
+
 - **Anyone could make a Profile** (patch 1), found while reading the
   dashboard's server for this component: the `create` call worked with a
   service account token before the route refused it.

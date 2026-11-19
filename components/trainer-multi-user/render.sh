@@ -143,6 +143,15 @@ for d in docs:
 edit = one("ClusterRole", "kubeflow-trainer-edit")
 assert edit["metadata"]["labels"].get("rbac.authorization.kubeflow.org/aggregate-to-kubeflow-edit") == "true"
 assert one("ClusterRole", "kubeflow-trainer-view")["metadata"]["labels"].get("rbac.authorization.kubeflow.org/aggregate-to-kubeflow-view") == "true"
+# What a Profile's people get is exactly this: a release that grants more
+# (OptimizationJobs, from Trainer 2.4, or any other kind) stops here.
+person = {(g, r, v) for n in ("kubeflow-trainer-edit", "kubeflow-trainer-view")
+          for rule in one("ClusterRole", n)["rules"]
+          for g in rule["apiGroups"] for r in rule["resources"] for v in rule["verbs"]}
+want = {("trainer.kubeflow.org", r, v) for r in ("trainingruntimes", "trainjobs") for v in ("get", "list", "watch")} \
+     | {("trainer.kubeflow.org", "trainjobs", v) for v in ("create", "patch", "delete")} \
+     | {("", r, v) for r in ("pods", "pods/log", "events") for v in ("get", "list", "watch")}
+assert person == want, f"Trainer's person-facing grants changed: +{sorted(person - want)} -{sorted(want - person)}"
 # dagship's dispatcher Role is covered by it: nothing of dagship's RBAC is
 # installed here.
 def grants(rules):
@@ -154,7 +163,12 @@ assert not missing, f"kubeflow-trainer-edit no longer covers dagship's dispatche
 
 # The CRDs outlive a deleted Application.
 crds = [d for d in docs if d["kind"] == "CustomResourceDefinition"]
-assert len(crds) == 4, f"upstream ships {len(crds)} CRDs"
+# Trainer 2.4 adds OptimizationJob (hyperparameter search). No role a person
+# holds grants it (the person-facing grants are pinned above), so only its CRD
+# and the controller's own rights arrive with it.
+assert sorted(d["metadata"]["name"] for d in crds) == [
+    "clustertrainingruntimes.trainer.kubeflow.org", "jobsets.jobset.x-k8s.io", "optimizationjobs.trainer.kubeflow.org",
+    "trainingruntimes.trainer.kubeflow.org", "trainjobs.trainer.kubeflow.org"], f"upstream's CRDs: {[d['metadata']['name'] for d in crds]}"
 for d in crds:
     d["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-options"] = "Delete=false"
 # JobSet's CRD ships a cert-manager annotation with its placeholders never

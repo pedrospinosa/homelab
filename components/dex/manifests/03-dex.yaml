@@ -1,4 +1,4 @@
-# Rendered by components/dex/render.sh from kubeflow/manifests @ 26.03.1 common/dex/overlays/oauth2-proxy (no password database or default user, GitHub login, its Secrets left to install.sh). Do not edit.
+# Rendered by components/dex/render.sh from kubeflow/manifests @ 26.10.0 common/dex/overlays/oauth2-proxy (no password database or default user, GitHub login, its Secrets left to install.sh). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -89,7 +89,7 @@ spec:
             name: dex-oidc-client
         - secretRef:
             name: dex-env
-        image: ghcr.io/dexidp/dex:v2.45.1
+        image: ghcr.io/dexidp/dex:v2.46.1
         name: dex
         ports:
         - containerPort: 5556

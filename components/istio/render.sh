@@ -36,6 +36,8 @@
 #     Local: traffic reaches it with its client's address, unNATed, so the
 #     policy below can tell pods from everyone else (ingress-nginx's kind
 #     pattern; a nodeSelector and a toleration, both allowed by Pod Security);
+#   - no rule opening ml-pipeline's 8443 (26.10's, for a Pipelines webhook
+#     that does not run with pipelines in MySQL);
 #   - a NetworkPolicy admitting the gateway's listeners (8080, 8443) from
 #     everywhere but the cluster's pods: the distribution's
 #     allow-knative-to-istio-gateways selects the gateway pods, so they admit
@@ -150,6 +152,14 @@ kf += moved
 for name in ("kubeflow", "kubeflow-system"):
     one(kf, "Namespace", name)["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-options"] = "Delete=false"
 
+# 26.10 opens ml-pipeline's 8443 to every source, for Pipelines' PipelineVersion
+# webhook. That webhook runs only when pipelines are stored as Kubernetes
+# objects, which this install does not do (kfp-multi-user keeps them in
+# MySQL): nothing listens there and no Service serves it, so the rule goes.
+mlp = one(kf, "NetworkPolicy", "ml-pipeline")
+hook = {"ports": [{"port": 8443, "protocol": "TCP"}]}
+assert mlp["spec"]["ingress"].count(hook) == 1, mlp["spec"]["ingress"]
+mlp["spec"]["ingress"].remove(hook)
 ns.append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
            "metadata": {"name": "allow-gateway-listeners-from-outside", "namespace": "istio-system"},
            "spec": {"podSelector": {"matchLabels": dict(GATEWAY)},
