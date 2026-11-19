@@ -145,12 +145,24 @@ ships in its manifests; see [components/kfp/README.md](components/kfp/README.md)
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
 
-On the platform profiles (P4, the multi-user cluster, being built):
+On the platform profiles (the multi-user cluster of P4 and P5, not yet cut
+over to; P6), in install order:
 
 | Component | Namespace | What it does there |
 |---|---|---|
 | [`argocd`](components/argocd/README.md) | `argocd` | Applies every other component from git (C13); applied by script itself |
 | [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Certificates: Kubeflow's webhooks now, the gateway's wildcard later |
+| [`istio`](components/istio/README.md) | `istio-system` | The mesh and the gateway every person's request comes through; the cluster-local gateway for in-cluster callers |
+| [`oauth2-proxy`](components/oauth2-proxy/README.md) | `istio-system` | Login in front of the gateway |
+| [`dex`](components/dex/README.md) | `auth` | The identity provider oauth2-proxy asks |
+| [`kubeflow-roles`](components/kubeflow-roles/README.md) | (cluster-wide) | The roles a Profile binds its people to |
+| [`dashboard`](components/dashboard/README.md) | `kubeflow` | The central dashboard and Profiles: one namespace per person or team |
+| [`kfp-multi-user`](components/kfp-multi-user/README.md) | `kubeflow` | Pipelines, each Profile's runs and artifacts kept to its namespace |
+| [`trainer-multi-user`](components/trainer-multi-user/README.md) | `kubeflow-system` | TrainJobs in a Profile's own namespace |
+| [`spark-operator-multi-user`](components/spark-operator-multi-user/README.md) | `kubeflow` | SparkApplications in a Profile's own namespace |
+| [`mlflow-multi-user`](components/mlflow-multi-user/README.md) | `kubeflow` | MLflow, one workspace per Profile |
+| [`knative-serving`](components/knative-serving/README.md) | `knative-serving` | Scales a served model to zero and back, behind the gateway |
+| [`kserve`](components/kserve/README.md) | `kserve` | InferenceServices: a Profile's models served at `<name>.<namespace>.<SERVING_DOMAIN>` |
 
 ### What it costs at idle
 
