@@ -56,6 +56,16 @@ listed() {
   return "$rc"
 }
 hl_check "each listed person's namespace: its default-editor creates Knative services there, and is refused another's, knative-serving, and claiming a domain" listed
+hops() {  # every rule in a Profile namespace that admits the gateway also admits the two hops (the MutatingAdmissionPolicy)
+  local n bad=""
+  for n in $(kc get ns -l app.kubernetes.io/part-of=kubeflow-profile -o jsonpath='{.items[*].metadata.name}'); do
+    bad+="$(kc -n "$n" get authorizationpolicies.security.istio.io -o json | jq -r --arg n "$n" '
+      .items[] | .metadata.name as $ap | .spec.rules[]? | select([.from[]? | .source.principals // [] | index("cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account")] | any)
+      | select(([.from[]? | .source.principals // [] | index("cluster.local/ns/knative-serving/sa/activator")] | any) | not) | "\($n)/\($ap) "')"
+  done
+  [[ -z "$bad" ]] || { echo "without the hops: $bad"; return 1; }
+}
+hl_check "every Profile namespace's policy rule that admits the gateway admits its two hops too (cluster-local gateway, activator)" hops
 if hl_gitops; then
   hl_check "Argo CD synced knative-serving at its branch's GitHub commit, and finds it healthy" hl_app_synced knative-serving
 fi

@@ -592,7 +592,7 @@ spec:
       - authorizationpolicies
   matchConditions:
   - name: admits-the-gateway
-    expression: has(object.spec) && has(object.spec.rules) && object.spec.rules.exists(r, has(r.from) && r.from.exists(f, has(f.source) && has(f.source.principals) && 'cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account' in f.source.principals))
+    expression: has(object.spec) && has(object.spec.rules) && (object.spec.rules.exists(r, has(r.from) && r.from.exists(f, has(f.source) && has(f.source.principals) && size(f.source) == 1 && 'cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account' in f.source.principals)) || object.spec.rules.exists(r, has(r.when) && r.when.exists(w, w.key == 'source.namespace' && w.values == [object.metadata.namespace])))
   variables:
   - name: gw
     expression: '''cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account'''
@@ -601,7 +601,8 @@ spec:
   mutations:
   - patchType: JSONPatch
     jsonPatch:
-      expression: '[JSONPatch{op: "replace", path: "/spec/rules", value: object.spec.rules.map(r, has(r.from) && r.from.exists(f, has(f.source) && has(f.source.principals) && variables.gw in f.source.principals) && !r.from.exists(f, has(f.source) && has(f.source.principals) && f.source.principals == variables.hops) ? dyn({"from": dyn(r.from + [{"source": {"principals": variables.hops}}]), ?"to": has(r.to) ? optional.of(dyn(r.to)) : optional.none(), ?"when": has(r.when) ? optional.of(dyn(r.when)) : optional.none()}) : dyn(r))}]'
+      expression: '[JSONPatch{op: "replace", path: "/spec/rules", value: dyn(object.spec.rules.map(r, has(r.from) && r.from.exists(f, has(f.source) && has(f.source.principals) && size(f.source) == 1 && variables.gw in f.source.principals) && !r.from.exists(f, has(f.source) && has(f.source.principals) && f.source.principals == variables.hops) ? dyn({"from": dyn(r.from + [{"source": {"principals": variables.hops}}]), ?"to": has(r.to) ? optional.of(dyn(r.to)) : optional.none(), ?"when": has(r.when) ? optional.of(dyn(r.when)) : optional.none()}) : dyn(r))) + dyn(object.spec.rules.exists(r, has(r.when) && r.when.exists(w, w.key == ''source.namespace'' && w.values == [object.metadata.namespace])) && !object.spec.rules.exists(r, has(r.from) && has(r.when) && r.when.exists(w, w.key == ''request.headers[kubeflow-userid]'' && w.values == [''system:serviceaccount:'' + object.metadata.namespace + '':*''])) ? [dyn({"from": [{"source": {"principals": variables.hops}}], "when": [{"key": "request.headers[kubeflow-userid]",
+        "values": ["system:serviceaccount:" + object.metadata.namespace + ":*"]}]})] : [])}]'
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding

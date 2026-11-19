@@ -63,4 +63,4 @@ while read -r u _; do
   kserve_models_user_delete "$n" || die "kserve: cannot delete $u"
   ok "kserve: model reader $u deleted (its namespace is gone)"
 done <<<"$ids"
-ok "kserve: ready; a model answers at <name>-<namespace>.$SERVING_DOMAIN, read as kserve-models"
+ok "kserve: ready; a model answers at <name>.<namespace>.$SERVING_DOMAIN, read as kserve-models"

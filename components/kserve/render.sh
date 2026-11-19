@@ -67,7 +67,7 @@ def one(kind, name, among=None):
 ns = {d["metadata"].get("namespace") for d in docs}
 assert ns == {None, "kserve"}, f"upstream changed namespaces: {ns}"
 
-# Where a model answers: <name>-<namespace>.SERVING_DOMAIN, on the Kubeflow
+# Where a model answers: <name>.<namespace>.SERVING_DOMAIN, on the Kubeflow
 # gateway (oauth2-proxy authenticates every request there) and, in the
 # cluster, on the cluster-local gateway (a service account's token).
 cfg = one("ConfigMap", "inferenceservice-config")

@@ -35,6 +35,19 @@ kserve_models_user_delete() {
 # kserve_models_identities' answer, read once by the caller.
 kserve_models_reader() {
   local n="$1" ids="$2" ak sk u o
+  # The Secret is in a person's namespace, and its people may edit it: its
+  # keys reach an administrator's weed shell, so only the exact shape this
+  # makes (hex, 32 and 64) is used. Anything else (a newline, a flag such as
+  # " -user mlflow_multi_user") is discarded and a new key made.
+  if kc -n "$n" get secret "$KSERVE_MODELS_SECRET" >/dev/null 2>&1; then
+    ak="$(kc -n "$n" get secret "$KSERVE_MODELS_SECRET" -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)"
+    sk="$(kc -n "$n" get secret "$KSERVE_MODELS_SECRET" -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)"
+    if ! [[ "$ak" =~ ^[0-9a-f]{32}$ && "$sk" =~ ^[0-9a-f]{64}$ ]]; then
+      kc -n "$n" delete secret "$KSERVE_MODELS_SECRET" >/dev/null || die "kserve: cannot replace $n/$KSERVE_MODELS_SECRET"
+      err "kserve: $n/$KSERVE_MODELS_SECRET held keys this did not make; replaced by a new one"
+    fi
+    unset ak sk
+  fi
   if ! kc -n "$n" get secret "$KSERVE_MODELS_SECRET" >/dev/null 2>&1; then
     HL_AK="$(openssl rand -hex 16)" HL_SK="$(openssl rand -hex 32)" HL_NS="$n" HL_SECRET="$KSERVE_MODELS_SECRET" python3 -I -c '
 import base64, json, os
@@ -49,8 +62,12 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
   fi
   ak="$(kc -n "$n" get secret "$KSERVE_MODELS_SECRET" -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)"
   sk="$(kc -n "$n" get secret "$KSERVE_MODELS_SECRET" -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)"
-  [[ -n "$ak" && -n "$sk" ]] || die "kserve: $n/$KSERVE_MODELS_SECRET lacks its keys"
+  [[ "$ak" =~ ^[0-9a-f]{32}$ && "$sk" =~ ^[0-9a-f]{64}$ ]] || die "kserve: $n/$KSERVE_MODELS_SECRET does not hold the keys it was made with"
   u="$(kserve_models_user "$n")"
+  # And the key is nobody else's in the store.
+  if awk -v u="$u" -v k="$ak" '$1 != u { for (i = 2; i <= NF && $i != "|"; i++) if ($i == k) f = 1 } END { exit !f }' <<<"$ids"; then
+    die "kserve: $n's model key is another store user's too; not using it"
+  fi
   # Read and List, on that namespace's MLflow artifacts only.
   printf 's3.configure -user %s -access_key %s -secret_key %s -actions Read,List -buckets %s/* -apply\n' \
     "$u" "$ak" "$sk" "$(kserve_models_prefix "$n")" | kserve_weed || die "kserve: cannot give $u its key"

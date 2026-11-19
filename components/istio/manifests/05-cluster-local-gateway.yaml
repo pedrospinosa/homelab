@@ -414,24 +414,50 @@ metadata:
   namespace: istio-system
 spec:
   jwtRules:
-  - forwardOriginalToken: true
-    fromHeaders:
+  - fromHeaders: &id001
     - name: Authorization
       prefix: 'Bearer '
+    forwardOriginalToken: true
     issuer: https://kubernetes.default.svc.cluster.local
     jwksUri: http://cluster-jwks-proxy.istio-system.svc.cluster.local/openid/v1/jwks
+    audiences:
+    - https://kubernetes.default.svc
+    - pipelines.kubeflow.org
     outputClaimToHeaders:
     - claim: sub
       header: kubeflow-userid
-  - forwardOriginalToken: true
-    fromHeaders:
-    - name: Authorization
-      prefix: 'Bearer '
+  - fromHeaders: *id001
+    forwardOriginalToken: true
     issuer: https://kubernetes.default.svc
     jwksUri: http://cluster-jwks-proxy.istio-system.svc.cluster.local/openid/v1/jwks
+    audiences:
+    - https://kubernetes.default.svc
+    - pipelines.kubeflow.org
     outputClaimToHeaders:
     - claim: sub
       header: kubeflow-userid
+  - fromHeaders: *id001
+    forwardOriginalToken: true
+    issuer: http://homelab:18880/dex
+    jwksUri: http://dex.auth.svc.cluster.local:5556/dex/keys
+    audiences:
+    - kubeflow-oidc-authservice
+    outputClaimToHeaders:
+    - claim: email
+      header: kubeflow-userid
+    - claim: groups
+      header: kubeflow-groups
+  - fromHeaders: *id001
+    forwardOriginalToken: true
+    issuer: http://homelab:8880/dex
+    jwksUri: http://dex.auth.svc.cluster.local:5556/dex/keys
+    audiences:
+    - kubeflow-oidc-authservice
+    outputClaimToHeaders:
+    - claim: email
+      header: kubeflow-userid
+    - claim: groups
+      header: kubeflow-groups
   selector:
     matchLabels:
       app: cluster-local-gateway

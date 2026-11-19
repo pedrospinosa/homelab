@@ -10,10 +10,12 @@ service, which scales to zero when idle and back on the next request.
 It routes on two gateways:
 - the Kubeflow gateway (`kubeflow/kubeflow-gateway`, components/istio),
   where oauth2-proxy authenticates every request (a login or a token);
-- the cluster-local gateway (components/istio,
-  `cluster-local-gateway`), which a pod reaches by a service's in-cluster
-  name, and which wants a service account's token for every call, its
-  subject becoming `kubeflow-userid` as on the Kubeflow gateway.
+- the cluster-local gateway (components/istio, `cluster-local-gateway`):
+  KServe's route from the Kubeflow gateway to a model passes through it.
+  It wants a token for every call, a service account's or a Dex login's (the
+  same issuers and audiences as the Kubeflow gateway), and writes its subject
+  (an email for a login) as `kubeflow-userid`. Only Knative's and
+  istio-system's own pods reach it directly (below).
 
 ## Who may do what
 
@@ -94,10 +96,21 @@ installed, and takes every Knative service with it.
 
 ## Accepted
 
-- A browser login cannot call a model: through the gateway, the request's
-  `Authorization` is Dex's token, which the cluster-local gateway (it knows
-  Kubernetes' issuers only) refuses. A token (a service account's) works,
-  which is what P5-4 asks.
+- A login (a Dex token, a Profile owned by an email) is taken by the
+  cluster-local gateway since its RequestAuthentication carries Dex's
+  issuers. The smoke cannot log in (Dex here has only the GitHub connector),
+  so that path rests on the rendered, asserted issuers; service-account
+  tokens, the namespace's `default-editor` included, are smoke-tested.
+- Both gateways forward the caller's token to the model's container
+  (`forwardOriginalToken`, upstream's): a contributor calling the owner's
+  model hands that container a token good for the contributor's own
+  namespace.
+- Each model also answers on Knative's own host,
+  `<name>-predictor.<namespace>.SERVING_DOMAIN`, on the Kubeflow gateway,
+  under the same namespace policy.
+- Uninstalling Knative leaves the two hops in the namespaces' policies
+  (harmless with nothing behind them; the next Profile reconcile removes them
+  from the Profile controller's).
 - A Profile's pods cannot reach the cluster-local gateway (istio-system's
   policies admit Knative and istio-system only), so a pipeline step calls a
   model through the Kubeflow gateway, not by its in-cluster name.

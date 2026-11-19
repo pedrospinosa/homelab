@@ -61,6 +61,10 @@ profiles() {
     kc -n "$n" get sa default-editor >/dev/null 2>&1 || { echo "no namespace $n with its default-editor"; return 1; }
     ( umask 077; kc -n default create token "$n-owner" --duration=60m > "$tmp/token.$n" ) || return 1
     ( umask 077; printf 'Authorization: Bearer %s\n' "$(cat "$tmp/token.$n")" > "$tmp/h.$n" )
+    # The namespace's default-editor, as a pipeline step there calls a model.
+    ( umask 077; printf 'Authorization: Bearer %s\n' "$(kc -n "$n" create token default-editor --duration=60m)" > "$tmp/e.$n" )
+    # B's token, claiming to be A's owner: the gateway must not believe it.
+    ( umask 077; { cat "$tmp/h.$n"; printf 'kubeflow-userid: system:serviceaccount:default:%s-owner\n' "$A"; } > "$tmp/forged.$n" )
   done
   kserve_models_reader "$A" "" && kserve_models_reader "$B" ""
 }
@@ -172,8 +176,15 @@ gateway() {
   got="$(predict "$tmp/h.$A")"; [[ "$got" == "200 7"* ]] || { echo "A's owner: $got $(head -c 200 "$tmp/out")"; return 1; }
   got="$(predict "")"; [[ "$got" =~ ^(302|401|403)\  ]] || { echo "no token: $got"; return 1; }
   got="$(predict "$tmp/h.$B")"; [[ "$got" =~ ^403\  && "$got" != *" 7"* ]] || { echo "B's owner: $got"; return 1; }
+  got="$(predict "$tmp/forged.$B")"; [[ "$got" =~ ^403\  && "$got" != *" 7"* ]] || { echo "B's owner claiming to be A's: $got"; return 1; }
 }
-hl_check "smoke: through the gateway, A's owner gets the prediction (3 -> 7); refused: no token, and B's owner" gateway
+hl_check "smoke: through the gateway, A's owner gets the prediction (3 -> 7); refused: no token, B's owner, and B's owner claiming to be A's owner" gateway
+steps() {  # a pipeline step's identity: A's default-editor, through the gateway
+  local got
+  got="$(predict "$tmp/e.$A")"; [[ "$got" == "200 7"* ]] || { echo "A's default-editor: $got"; return 1; }
+  got="$(predict "$tmp/e.$B")"; [[ "$got" =~ ^403\  ]] || { echo "B's default-editor: $got"; return 1; }
+}
+hl_check "smoke: A's default-editor (a pipeline step there) gets the prediction; refused: B's default-editor" steps
 
 # 3. To zero and back.
 cold() {
@@ -183,14 +194,38 @@ cold() {
     sleep 5
   done
   (( i < 120 )) || { echo "not scaled to zero after 10 min"; return 1; }
+  # From zero the request goes through Knative's activator: B is refused there
+  # too, before A wakes it.
+  got="$(predict "$tmp/h.$B")"; [[ "$got" =~ ^403\  && "$got" != *" 7"* ]] || { echo "B's owner, from zero: $got"; return 1; }
   s=$SECONDS
   got="$(predict "$tmp/h.$A")"; [[ "$got" == "200 7"* ]] || { echo "after zero: $got"; return 1; }
   echo "$(( SECONDS - s ))" > "$tmp/cold"
 }
-hl_check "smoke: the service scales to zero when idle, and the next request (A's owner) wakes it" cold
+hl_check "smoke: the service scales to zero when idle; from zero B's owner is refused (through the activator), and A's owner wakes it" cold
 [[ -s "$tmp/cold" ]] && info "kserve smoke: cold start (zero to first answer) $(cat "$tmp/cold")s"
 
-# 4. B's reader and A's model.
+# 4. Around the gateway: a pod in B calls Knative's activator directly (the
+# hop the namespace's policy trusts). Refused by its NetworkPolicy: no
+# answer. The control, from the same pod: the gateway answers.
+around_py='import urllib.request
+def code(u):
+    try:
+        return urllib.request.urlopen(u, timeout=10).status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+print("ACT=%s" % code("http://activator-service.knative-serving:80/"))
+print("CTRL=%s" % code("http://istio-ingressgateway.istio-system/"))
+'
+around() {
+  run_pod "$B" hl-smoke-around "$around_py" default || return 1
+  grep -qE '^CTRL=(200|302|401|403)$' "$tmp/hl-smoke-around.log" || { echo "the gateway did not answer this pod, so the refusal proves nothing: $(cat "$tmp/hl-smoke-around.log")"; return 1; }
+  grep -qx 'ACT=0' "$tmp/hl-smoke-around.log" || { echo "a pod in B reached the activator: $(cat "$tmp/hl-smoke-around.log")"; return 1; }
+}
+hl_check "smoke: refused: a pod in B calling Knative's activator directly (the gateway answers it)" around
+
+# 5. B's reader and A's model.
 read_py='import boto3
 s3 = boto3.client("s3", endpoint_url="http://seaweedfs.kubeflow:8333", region_name="us-east-1")
 def can(f):

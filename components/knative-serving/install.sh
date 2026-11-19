@@ -27,4 +27,18 @@ fi
 for d in activator autoscaler controller webhook net-istio-controller net-istio-webhook; do
   kc -n "$ns" rollout status "deploy/$d" --timeout=600s >/dev/null || die "knative-serving: $d did not finish rolling out"
 done
+# Policies made before the MutatingAdmissionPolicy (every Profile's, when
+# the dashboard came first) have no hops yet: it acts on CREATE and UPDATE.
+# Touched, each one that admits the gateway, so the mutation runs on it.
+gw="cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+hop="cluster.local/ns/knative-serving/sa/activator"
+for n in $(kc get ns -l app.kubernetes.io/part-of=kubeflow-profile -o jsonpath='{.items[*].metadata.name}'); do
+  while read -r ap; do
+    [[ -n "$ap" ]] || continue
+    kc -n "$n" annotate authorizationpolicies.security.istio.io "$ap" homelab.dagship.io/knative-hops="$(date +%s)" --overwrite >/dev/null \
+      || die "knative-serving: cannot touch $n/$ap"
+    ok "knative-serving: $n/$ap now admits the gateway's hops"
+  done < <(kc -n "$n" get authorizationpolicies.security.istio.io -o json | jq -r --arg gw "$gw" --arg hop "$hop" \
+    '.items[] | select([.spec.rules[]? | .from[]? | .source.principals // [] | index($gw)] | any) | select(([.spec.rules[]? | .from[]? | .source.principals // [] | index($hop)] | any) | not) | .metadata.name')
+done
 ok "knative-serving: ready; services answer at <name>.<namespace>.$SERVING_DOMAIN on the gateway"

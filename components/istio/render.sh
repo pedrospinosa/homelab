@@ -84,10 +84,14 @@ kustomize build "$dist/common/istio/istio-namespace/base" > "$tmp/ns.yaml"
 kustomize build "$dist/common/istio/istio-install/overlays/oauth2-proxy" > "$tmp/istio.yaml"
 { kustomize build "$dist/common/kubeflow-namespace/base"; echo "---"; kustomize build "$dist/common/istio/kubeflow-istio-resources/base"; } > "$tmp/kubeflow.yaml"
 kustomize build "$dist/common/istio/cluster-local-gateway/overlays/m2m-auth" > "$tmp/local.yaml"
+# Each platform profile's Dex issuer, as components/oauth2-proxy renders the
+# Kubeflow gateway's.
+grep -h '^PLATFORM_URL=' "$HL_ROOT"/profiles/*.env | sed -E 's/^PLATFORM_URL="([^"]+)"$/\1\/dex/' | LC_ALL=C sort -u > "$tmp/issuers"
 
 python3 -I - "$tmp" <<'PY'
 import sys, yaml
 tmp = sys.argv[1]
+DEX_ISSUERS = [l.strip() for l in open(f"{tmp}/issuers") if l.strip()]
 HTTP, HTTPS, POD_CIDR = 30008, 30043, "10.244.0.0/16"  # POD_CIDR: kind's default podSubnet
 GATEWAY = {"app": "istio-ingressgateway", "istio": "ingressgateway"}
 load = lambda n: [d for d in yaml.safe_load_all(open(f"{tmp}/{n}")) if d]
@@ -183,11 +187,38 @@ ra = one(local, "RequestAuthentication", "cluster-local-gateway-jwt")
 assert sorted(r["issuer"] for r in ra["spec"]["jwtRules"]) == ["https://kubernetes.default.svc", "https://kubernetes.default.svc.cluster.local"]
 assert all(r["outputClaimToHeaders"] == [{"claim": "sub", "header": "kubeflow-userid"}] for r in ra["spec"]["jwtRules"]), ra["spec"]
 assert all(r["jwksUri"] == "http://cluster-jwks-proxy.istio-system.svc.cluster.local/openid/v1/jwks" for r in ra["spec"]["jwtRules"])
+# The tokens it takes are the Kubeflow gateway's (components/oauth2-proxy):
+# a service account's, for the audiences the gateway takes (upstream sets
+# none, so any audience was taken), and a Dex login's, its email as
+# kubeflow-userid. Without the latter a person who logs in (a Profile owned
+# by an email) was refused every model: the gateway forwards Dex's token,
+# which this gateway did not know.
+assert DEX_ISSUERS and all(i.endswith("/dex") for i in DEX_ISSUERS), DEX_ISSUERS
+bearer = {"fromHeaders": [{"name": "Authorization", "prefix": "Bearer "}], "forwardOriginalToken": True}
+ra["spec"]["jwtRules"] = [
+    dict(bearer, issuer=iss, jwksUri="http://cluster-jwks-proxy.istio-system.svc.cluster.local/openid/v1/jwks",
+         audiences=["https://kubernetes.default.svc", "pipelines.kubeflow.org"],
+         outputClaimToHeaders=[{"claim": "sub", "header": "kubeflow-userid"}])
+    for iss in ("https://kubernetes.default.svc.cluster.local", "https://kubernetes.default.svc")
+] + [
+    dict(bearer, issuer=iss, jwksUri="http://dex.auth.svc.cluster.local:5556/dex/keys",
+         audiences=["kubeflow-oidc-authservice"],
+         outputClaimToHeaders=[{"claim": "email", "header": "kubeflow-userid"}, {"claim": "groups", "header": "kubeflow-groups"}])
+    for iss in DEX_ISSUERS
+]
 # No HPA (kind has no metrics server), as for the Kubeflow gateway.
 assert [d["metadata"]["name"] for d in local if d["kind"] == "HorizontalPodAutoscaler"] == ["cluster-local-gateway"]
 local = [d for d in local if d["kind"] != "HorizontalPodAutoscaler"]
 assert one(local, "Service", "cluster-local-gateway")["spec"]["type"] == "ClusterIP"
 
+# Who reaches the cluster-local gateway, which components/knative-serving
+# trusts as it trusts the Kubeflow gateway: Knative's namespace and
+# istio-system's own pods, nothing a person runs. Pinned, as that trust
+# rests on it.
+kn = one(ns, "NetworkPolicy", "allow-knative-to-istio-gateways")
+assert kn["spec"]["podSelector"] == {"matchExpressions": [{"key": "app", "operator": "In", "values": ["istio-ingressgateway", "cluster-local-gateway"]}]}, kn["spec"]
+assert kn["spec"]["ingress"] == [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "knative-serving"}}}],
+                                  "ports": [{"port": 8080, "protocol": "TCP"}]}], kn["spec"]["ingress"]
 save("istio.yaml", istio); save("kubeflow.yaml", kf); save("ns.yaml", ns); save("local.yaml", local)
 PY
 

@@ -122,7 +122,18 @@ docs.append({"apiVersion": "networking.istio.io/v1", "kind": "Sidecar",
 GW = "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
 HOPS = ["cluster.local/ns/istio-system/sa/cluster-local-gateway-service-account",
         "cluster.local/ns/knative-serving/sa/activator"]
-admits_gw = "has(f.source) && has(f.source.principals) && variables.gw in f.source.principals"
+# A source that names principals and nothing else (as the Profile controller
+# and KFAM write them): the hops are added beside it, so a rule carrying
+# other conditions on its source is left alone rather than loosened.
+admits_gw = "has(f.source) && has(f.source.principals) && size(f.source) == 1 && variables.gw in f.source.principals"
+# The Profile controller's rule admitting the namespace's own pods
+# (source.namespace): through the hops a pod's namespace is lost, so its
+# counterpart admits the namespace's service accounts by the identity the
+# cluster-local gateway verified (a pipeline step calling its namespace's
+# model as default-editor).
+own_ns = ("has(r.when) && r.when.exists(w, w.key == 'source.namespace' && w.values == [object.metadata.namespace])")
+own_ns_hops = ("r.when.exists(w, w.key == 'request.headers[kubeflow-userid]' "
+               "&& w.values == ['system:serviceaccount:' + object.metadata.namespace + ':*'])")
 has_hops = "has(f.source) && has(f.source.principals) && f.source.principals == variables.hops"
 docs += [
     {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingAdmissionPolicy",
@@ -134,17 +145,22 @@ docs += [
              "resourceRules": [{"apiGroups": ["security.istio.io"], "apiVersions": ["*"],
                                 "operations": ["CREATE", "UPDATE"], "resources": ["authorizationpolicies"]}]},
          "matchConditions": [{"name": "admits-the-gateway", "expression":
-             f"has(object.spec) && has(object.spec.rules) && object.spec.rules.exists(r, has(r.from) && r.from.exists(f, {admits_gw}))"
+             f"has(object.spec) && has(object.spec.rules) && (object.spec.rules.exists(r, has(r.from) && r.from.exists(f, {admits_gw})) "
+             f"|| object.spec.rules.exists(r, {own_ns}))"
              .replace("variables.gw", f"'{GW}'")}],
          "variables": [{"name": "gw", "expression": f"'{GW}'"},
                        {"name": "hops", "expression": "[" + ", ".join(f"'{h}'" for h in HOPS) + "]"}],
          "mutations": [{"patchType": "JSONPatch", "jsonPatch": {"expression":
-             '[JSONPatch{op: "replace", path: "/spec/rules", value: object.spec.rules.map(r, '
+             '[JSONPatch{op: "replace", path: "/spec/rules", value: dyn(object.spec.rules.map(r, '
              f'has(r.from) && r.from.exists(f, {admits_gw}) && !r.from.exists(f, {has_hops}) '
              '? dyn({"from": dyn(r.from + [{"source": {"principals": variables.hops}}]), '
              '?"to": has(r.to) ? optional.of(dyn(r.to)) : optional.none(), '
              '?"when": has(r.when) ? optional.of(dyn(r.when)) : optional.none()}) '
-             ': dyn(r))}]'}}]}},
+             ': dyn(r))) + dyn('
+             f'object.spec.rules.exists(r, {own_ns}) && !object.spec.rules.exists(r, has(r.from) && has(r.when) && {own_ns_hops}) '
+             '? [dyn({"from": [{"source": {"principals": variables.hops}}], '
+             '"when": [{"key": "request.headers[kubeflow-userid]", "values": ["system:serviceaccount:" + object.metadata.namespace + ":*"]}]})] '
+             ': [])}]'}}]}},
     {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingAdmissionPolicyBinding",
      "metadata": {"name": "knative-gateway-principals"},
      "spec": {"policyName": "knative-gateway-principals"}},
@@ -152,6 +168,25 @@ docs += [
 for d in docs:
     if d["kind"].startswith("MutatingAdmissionPolicy"):
         d["metadata"].setdefault("labels", {})["app.kubernetes.io/part-of"] = "homelab"
+
+# What the trust in the activator rests on (the MutatingAdmissionPolicy
+# above): its own policy admits anything (activator-service: rules [{}]), so
+# this NetworkPolicy, the two Istio gateways alone on its ports, is its wall.
+act = one("NetworkPolicy", "allow-istio-gateways-to-activator")
+assert act["spec"]["podSelector"] == {"matchExpressions": [{"key": "app", "operator": "In", "values": ["activator"]}]}, act["spec"]
+assert act["spec"]["ingress"] == [{"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "istio-system"}},
+                                            "podSelector": {"matchExpressions": [{"key": "app", "operator": "In",
+                                                                                  "values": ["istio-ingressgateway", "cluster-local-gateway"]}]}}],
+                                    "ports": [{"port": 8012, "protocol": "TCP"}]}], act["spec"]["ingress"]
+assert one("AuthorizationPolicy", "activator-service")["spec"]["rules"] == [{}]
+# Every role a Profile's people hold through kubeflow-admin too.
+admin = one("ClusterRole", "knative-serving-namespaced-admin")
+assert {(g, r, tuple(rule["verbs"])) for rule in admin["rules"] for g in rule["apiGroups"] for r in rule["resources"]} == \
+    {("serving.knative.dev", "*", ("*",))} | {(g, "*", ("get", "list", "watch")) for g in
+     ("networking.internal.knative.dev", "autoscaling.internal.knative.dev", "caching.internal.knative.dev")}, admin["rules"]
+assert sorted(d["metadata"]["name"] for d in docs if d["kind"] == "ClusterRole"
+              and any(k.startswith("rbac.authorization.kubeflow.org/aggregate-to-kubeflow") for k in d["metadata"].get("labels", {}))) == \
+    ["knative-serving-namespaced-admin", "knative-serving-namespaced-edit", "knative-serving-namespaced-view"]
 
 # No HPAs (kind has no metrics server).
 hpas = sorted(d["metadata"]["name"] for d in docs if d["kind"] == "HorizontalPodAutoscaler")

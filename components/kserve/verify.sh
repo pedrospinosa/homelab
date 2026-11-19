@@ -53,6 +53,7 @@ readers() {  # one reader per listed namespace: Read,List on its MLflow artifact
     u="$(kserve_models_user "$n")"
     line="$(awk -v u="$u" '$1 == u' <<<"$ids")"
     ak="$(kc -n "$n" get secret "$KSERVE_MODELS_SECRET" -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' 2>/dev/null | base64 -d)"
+    [[ "$ak" =~ ^[0-9a-f]{32}$ ]] || { echo "$n: its Secret's key is not the shape install.sh makes"; rc=1; continue; }
     [[ -n "$ak" && "$line" == "$u $ak | "* ]] || { echo "$n: the reader's key is not exactly its Secret's"; rc=1; continue; }
     [[ "${line#*| }" == "$(printf 'List:%s/* Read:%s/*' "$(kserve_models_prefix "$n")" "$(kserve_models_prefix "$n")")" \
        || "${line#*| }" == "$(printf 'Read:%s/* List:%s/*' "$(kserve_models_prefix "$n")" "$(kserve_models_prefix "$n")")" ]] \
