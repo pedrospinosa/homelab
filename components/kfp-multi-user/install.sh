@@ -192,7 +192,11 @@ done <<<"$orphans"
 # the Pipelines profile controller, IAM's one client, with its own key.
 iam_ok() {
   kc -n "$ns" exec deploy/kubeflow-pipelines-profile-controller -- python -c '
-import botocore.session
+try:
+    import botocore.session
+except ModuleNotFoundError:  # KFP 2.18's image bundles it in the AWS CLI, as its sync.py does
+    import awscli  # noqa: F401
+    import botocore.session
 botocore.session.get_session().create_client("iam", region_name="us-east-1", endpoint_url="http://seaweedfs.kubeflow:8111").list_users()' >/dev/null 2>&1
 }
 if ! iam_ok; then
