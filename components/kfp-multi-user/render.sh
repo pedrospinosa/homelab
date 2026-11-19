@@ -41,6 +41,8 @@
 #     fill for another;
 #   - the gateway serves MLMD's reads only (manifests/04-gateway.yaml), so
 #     nobody rewrites another person's lineage or cached outputs through it;
+#   - KFP's v2 step cache off platform-wide (CACHEENABLED=false on the
+#     apiserver) and an Istio DENY on ml-pipeline's v1 TaskService: upstream leaves the cache cross-namespace in multi-user mode (details withheld; the fix is deferred to KFP 3.0);
 #   - nothing in git that a controller rewrites (C12): the aggregated
 #     kubeflow-pipelines-edit and -view roles' empty rules;
 #   - Argo CD keeps the two volumes and the CRDs (Delete=false) when the
@@ -198,6 +200,26 @@ docs.append({
              "action": "DENY",
              "rules": [{"to": [{"operation": {"paths": ["/ml_metadata*"],
                                               "notPaths": ["/ml_metadata.MetadataStoreService/Get*"]}}]}]},
+})
+
+# Caching off, platform-wide, and the v1 task API walled off. Upstream leaves
+# the v2 step cache cross-namespace in multi-user mode and defers the fix to KFP
+# 3.0. Two walls, both asserted here: (1) CACHEENABLED=false on the apiserver, so
+# no run reads or writes a task; (2) an Istio DENY on the v1 task API, so even a
+# forged call is refused (403). Either closes it; together, caching cannot be
+# re-enabled into an open task API. Exploitation details withheld. Drop both once upstream fixes it (KFP >= 3.0).
+apiserver = container("ml-pipeline", "ml-pipeline-api-server")
+assert not [e for e in apiserver["env"] if e["name"] == "CACHEENABLED"], \
+    "upstream now sets CACHEENABLED on the apiserver: reconcile with this patch"
+apiserver["env"].append({"name": "CACHEENABLED", "value": "false"})
+docs.append({
+    "apiVersion": "security.istio.io/v1", "kind": "AuthorizationPolicy",
+    "metadata": {"name": "ml-pipeline-no-v1-tasks", "namespace": "kubeflow",
+                 "labels": {"app.kubernetes.io/part-of": "homelab"}},
+    "spec": {"selector": {"matchLabels": {"app": "ml-pipeline"}},
+             "action": "DENY",
+             "rules": [{"to": [{"operation": {"paths": [
+                 "/apis/v1alpha1/tasks", "/apis/v1alpha1/tasks/*", "/api.TaskService/*"]}}]}]},
 })
 
 # Artifacts through each namespace's own artifact server. Upstream's UI
