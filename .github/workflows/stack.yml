@@ -1,0 +1,41 @@
+# The stranger's clean clone (spec P7-3): `up`, `verify --smoke` and `e2e`
+# on a GitHub-hosted runner, from nothing but this repository and the
+# internet, with the `ci` profile. A hosted runner is too small for the
+# whole standalone stack, so each job is Kubeflow Pipelines plus one
+# component (HL_CI_COMPONENT, profiles/ci.env), and `e2e` runs dagship's
+# iris workflow on it. The platform profiles (Istio, Dex, the multi-user
+# stack) are not tried here: they need a login and far more than a runner.
+# Weekly and on demand; each job takes about 30 to 45 minutes.
+
+name: stack
+
+on:
+  schedule:
+    - cron: "41 4 * * 3"    # Wednesdays, 04:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [trainer, spark-operator, redis, mlflow]
+    env:
+      HL_CI_COMPONENT: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get install -y --no-install-recommends python3-yaml jq gettext-base
+      - name: up
+        run: ./hl -p ci up
+      - name: verify --smoke
+        run: ./hl -p ci verify --smoke
+      - name: e2e
+        run: ./hl -p ci e2e
+      - name: down
+        if: always()
+        run: ./hl -p ci down --yes
