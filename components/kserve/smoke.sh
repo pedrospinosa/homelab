@@ -138,6 +138,8 @@ metadata:
   labels: {$HL_SMOKE_LABEL: "true"}
 spec:
   predictor:
+    # KServe keeps one replica unless asked for none: 0 lets it scale to zero.
+    minReplicas: 0
     serviceAccountName: $KSERVE_MODELS_SA
     model:
       modelFormat: {name: mlflow}
