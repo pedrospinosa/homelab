@@ -78,6 +78,11 @@ elif (( rc != 0 )); then
   die "kfp-multi-user: cannot read Secret $ns/mysql-secret"
 fi
 rc=0; secret_exists ml-pipeline-ui-tensorboard-proxy || rc=$?
+# One without its key would be kept, and the UI would never start: made again
+# (a new key only invalidates open TensorBoard links).
+if (( rc == 0 )) && [[ -z "$(kc -n "$ns" get secret ml-pipeline-ui-tensorboard-proxy -o jsonpath='{.data.signing-secret}')" ]]; then
+  rc=1
+fi
 if (( rc == 1 )); then
   python3 -I -c '
 import base64, json, secrets

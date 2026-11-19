@@ -191,6 +191,26 @@ baseline forbids sharing the host's process namespace.)
 - **The images** are upstream's tags, like every distribution image, but
   SeaweedFS's.
 
+### Accepted from 2.18
+
+- **Workflow defaults** (`workflow-controller-configmap`): every Workflow is
+  deleted an hour after it ends, and every step retried twice on an Argo
+  error (an evicted or deleted pod). The run stays in Pipelines' database;
+  its pods, and so their logs, go after the hour, since archived logs are off
+  (patch 8). A retried Dispatch Step pod dispatches again, which dagship's
+  lifecycle resumes by looking the job up.
+- **Argo Workflows v4.1.6** (from v3.7.3) and **metacontroller v4.17.6**
+  come with 2.18. Argo's v4 changes (outputs of skipped steps now resolve,
+  an output expression evaluating to `nil` fails) concern the templates
+  Pipelines generates; dagship's runs and the smoke pass on it.
+- **Pipelines' TaskService and v2 cache authorization**, which upstream's
+  2.18 upgrade guide defers to 3.0: the v1 task API checks no caller, and the
+  cache lookup trusts the namespace a task's creator writes, so a step in one
+  namespace could, in principle, plant an execution another namespace's
+  cached step reuses. Not widened by the upgrade (2.16.1 is the same), not
+  tried here. dagship's own cache (B2) lives in each run's store and is not
+  this.
+
 ## Install, verify, uninstall
 
 - `install.sh` refuses without the dashboard's Profiles. It makes the
@@ -239,10 +259,11 @@ baseline forbids sharing the host's process namespace.)
   - 2.18's refusals name the namespace (`hl-smoke-kfp-a`), so the smoke's
     "B gets none of A's artifact" read a correct 403 as a leak: the
     artifact's content is now a token no name contains.
-  - Accepted from 2.18: `ml-pipeline` is open on 8443 from any source (its
-    new PipelineVersion webhook, which the API server must reach; the
-    NetworkPolicy is components/istio's); the
-    cache image and two init containers are pulled from Docker Hub; and the
+  - 26.10 opens `ml-pipeline` on 8443 from any source, for 2.18's
+    PipelineVersion webhook; that webhook runs only with pipelines stored as
+    Kubernetes objects, not with MySQL as here, so components/istio strips
+    the rule. Accepted from 2.18: the cache image and two init containers are
+    pulled from Docker Hub; and the
     profile controller deletes any enabled lifecycle rule on the bucket when
     it makes a store user, as artifact retention is off (none is set here).
 

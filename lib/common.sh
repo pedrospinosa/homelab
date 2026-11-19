@@ -633,7 +633,7 @@ hl_app_install() {
     die "gitops: Application $c is being deleted (is Argo CD's controller running?); wait for it to go, then run up again"
   fi
   hl_app_yaml "$c" "$rev" | hl_apply -f - >/dev/null
-  kc -n argocd annotate application "$c" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+  kc -n argocd annotate applications.argoproj.io "$c" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
   if [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]]; then
     st="$(hl_app_status "$c")"
     info "$c: Application applied at $rev, NOT synced (${st:-not compared yet}): $GITOPS_SYNC_HINT"

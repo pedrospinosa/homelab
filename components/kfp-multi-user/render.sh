@@ -2,7 +2,7 @@
 #
 # render.sh — regenerate components/kfp-multi-user/manifests/ (spec P4-2),
 # from the Kubeflow Community Distribution at KUBEFLOW_DIST_VERSION:
-# applications/pipeline/overlays, Kubeflow Pipelines (KFP_VERSION) in
+# applications/pipeline/overlays, Kubeflow Pipelines (KUBEFLOW_DIST_KFP_VERSION) in
 # multi-user mode, with its bundled Argo workflow controller, MySQL,
 # SeaweedFS as the artifact store, and the Pipelines profile controller
 # (metacontroller), which gives every Profile namespace its own store
@@ -71,9 +71,9 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Upstream's kustomization still uses `vars`, which kustomize warns about.
 kustomize build "$dist/$overlay" > "$tmp/all.yaml" 2> "$tmp/warnings" || { cat "$tmp/warnings" >&2; die "kustomize failed"; }
-python3 -I - "$tmp" "$SEAWEEDFS_IMAGE" "$KUBEFLOW_DIST_KFP_VERSION" "$here/patches/ensure_user_policy.py" <<'PY'
+python3 -I - "$tmp" "$SEAWEEDFS_IMAGE" "$KUBEFLOW_DIST_KFP_VERSION" "$here/patches/ensure_user_policy.py" "$here/patches/ensure_bucket_list_policy.py" <<'PY'
 import hashlib, json, re, sys, yaml
-tmp, seaweedfs, kfp_version, user_policy = sys.argv[1:5]
+tmp, seaweedfs, kfp_version, user_policy, bucket_policy = sys.argv[1:6]
 docs = [d for d in yaml.safe_load_all(open(f"{tmp}/all.yaml")) if d]
 def save(n, ds):
     open(f"{tmp}/{n}", "w").write(yaml.safe_dump_all(ds, sort_keys=False, default_flow_style=False, width=1000))
@@ -136,7 +136,12 @@ assert sw["image"] == seaweedfs, f"upstream's SeaweedFS is {sw['image']}, not SE
 code = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].startswith("kubeflow-pipelines-profile-controller-code-")]
 assert len(code) == 1, code
 sync = code[0]["data"]["sync.py"]
-assert sync.count("        def ensure_bucket_list_policy(self, bucket_name):\n") == 1, "upstream's bucket policy changed"
+# The policy is the only wall between namespaces' listings: upstream's
+# method must be exactly patches/ensure_bucket_list_policy.py's (comments aside).
+want = open(bucket_policy).read()
+want = want[want.index("        def ensure_bucket_list_policy(self, bucket_name):\n"):]
+got = sync[sync.index("        def ensure_bucket_list_policy(self, bucket_name):\n"):sync.index("        def sync(self, parent, attachments):\n")]
+assert got.rstrip() == want.rstrip(), "upstream's bucket policy changed: compare it with patches/ensure_bucket_list_policy.py"
 assert sync.count("self.ensure_bucket_list_policy(S3_BUCKET_NAME)") == 1
 # The user policy: upstream's call, as a method (patches/ensure_user_policy.py,
 # asserted equal to it), called on both branches.

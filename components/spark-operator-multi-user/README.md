@@ -160,8 +160,8 @@ Spark Operator 2.5.2. Three things changed, each read:
 - the controller and the webhook take `--kube-api-qps`/`--kube-api-burst`
   and a submit-latency metric: no object they make, so pinned as they are;
 - the operator's own rights shrank (no PVCs, nodes or `deletecollection`),
-  and the webhooks declare `sideEffects: None`, so the guard's server-side
-  dry runs reach them too.
+  and the webhooks declare `sideEffects: None` (was `NoneOnDryRun`: the
+  guard's server-side dry runs reached them either way).
 
 ## Tests that do not apply
 
