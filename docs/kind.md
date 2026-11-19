@@ -438,9 +438,13 @@ kubelet's node-ip and (on a control plane) the API server's advertise address
 all agree. `recover` pins that address as a static IP before the node starts,
 restarts a node it finds running on another address, and moves the registry
 aside if it holds the address (a trap puts it back however recover ends):
-nodes reach the registry by name, so its own address does not matter. A node
-without a record (a cluster made before this) is started on whatever Docker
-gives, with a warning.
+nodes reach the registry by name, so its own address does not matter. If
+another cluster's node holds the address while off its own recorded one,
+`recover` stops it: it is broken there anyway, and its own cluster's
+`recover` (or `up`) starts it again on its own address. A holder on its own
+recorded address (two clusters recorded the same one) or anything that is not
+a kind node is refused, naming it. A node without a record (a cluster made
+before this) is started on whatever Docker gives, with a warning.
 
 The dead-sandbox cleanup is still there, as a last resort: only if the API
 server is not ready after two minutes, and only the NotReady sandboxes of
@@ -467,6 +471,21 @@ time is from July, so "Ready since its node started" cannot tell fresh pods
 from stale on that node. This time it made no difference (`verify` passed);
 `recover` pins a node the next time it starts one, or finds it on the wrong
 address.
+
+### What the second one did
+
+2026-11-18, with `test` and `platform-test` on the box beside `homelab`.
+Docker started every cluster's nodes at boot. `platform-test`, made that
+morning, had never been through `recover`, so none of its nodes was pinned,
+and they took the lowest free addresses: its second worker took .3, the live
+worker's. `recover` stopped the live worker (it was on .2), started the
+control plane on .2, and then refused, because `homelab-kf-test-worker2` held
+.3: `homelab` was left with its worker NotReady and its pods Pending until
+someone stopped the test nodes and ran `recover` for each profile. That
+refusal is what `recover` now replaces with stopping the misplaced node
+(T7's `neighbour` stage). Only `homelab` is recovered at boot
+(`HOMELAB_PROFILES` in `/etc/default/homelab-kind`), so the test clusters
+stay down after a reboot until their own `recover` or `up`.
 
 `tests/reboot.sh` does all of this on purpose on a disposable profile: a
 clean stop, a kill with the cleanup forced, the registry holding the control

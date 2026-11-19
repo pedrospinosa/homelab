@@ -9,7 +9,9 @@
 #   2. start each stopped node, control plane first, on the address it was
 #      created with (pinned as a static IP; see "node addresses" in
 #      lib/common.sh). A node already running on another address is
-#      stopped and started again the same way.
+#      stopped and started again the same way. Another cluster's node
+#      holding one of those addresses, off its own, is stopped (its own
+#      recover puts it back); anything else holding one is refused.
 #   3. wait for each node's kubelet
 #   4. wait for the API server; only if it is still not ready after
 #      HL_RECOVER_API_WAIT seconds, remove the dead sandboxes of the four
@@ -140,7 +142,22 @@ for node in "${nodes[@]}"; do
       registry_moved=1
       docker network disconnect kind "$REGISTRY_NAME"
     elif [[ -n "$holder" && "$holder" != "$node" ]]; then
-      die "recover: $node needs $want, but $holder holds it. Stop $holder and run recover again."
+      # Another cluster's node, started by Docker at boot before this ran
+      # (kind's restart policy, on-failure, restarts what a shutdown killed)
+      # and given whatever address was free: seen on 2026-11-18, when
+      # platform-test's worker took the live worker's. A node off its own
+      # recorded address is broken anyway (see the restart above), so it is
+      # stopped; its cluster's recover, or `up`, starts it again on its own.
+      # One on its own address means two clusters recorded the same one:
+      # nothing here can settle that.
+      cluster="$(docker inspect -f '{{with index .Config.Labels "io.x-k8s.kind.cluster"}}{{.}}{{end}}' "$holder")"
+      theirs="$(hl_node_recorded_ip "$holder")"
+      if [[ -n "$cluster" && -n "$theirs" && "$theirs" != "$want" ]]; then
+        info "recover: stopping $holder (cluster $cluster), which holds $want but was made on $theirs; \`hl -p <its profile> recover\` starts it there again"
+        docker stop "$holder" >/dev/null
+      else
+        die "recover: $node needs $want, but $holder holds it${theirs:+ as its own recorded address}. Stop $holder and run recover again."
+      fi
     fi
     if [[ "$(static_ip "$node")" != "$want" ]]; then
       info "recover: pinning $node to $want"

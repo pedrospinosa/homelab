@@ -12,6 +12,12 @@
 #   squat     the registry holds the control plane's address and the worker
 #             starts first: what a reboot does, since the registry restarts
 #             by itself and joins the network before anything else
+#   neighbour another cluster's node holds the control plane's address, off
+#             its own recorded one, and the worker starts first: what a
+#             reboot did on 2026-11-18, when Docker restarted every cluster's
+#             nodes before recover ran. recover must stop it, not give up.
+#             The neighbour is a stand-in (a container from the registry image,
+#             labelled as a kind node), so no other cluster is touched
 #   moved     the control plane already running on another address (Docker
 #             restarted it after a crash): recover must restart it pinned
 #   stale     both nodes started by hand, not by recover: recover sees them
@@ -33,7 +39,8 @@ for n in "${nodes[@]}"; do
 done
 cp_node="${nodes[0]}"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+neighbour="hl-reboot-neighbour-$$"
+trap 'docker rm -f "$neighbour" >/dev/null 2>&1; rm -rf "$work"' EXIT
 
 on_own_addresses() {
   local n
@@ -57,10 +64,10 @@ stage() {  # name, then the recover command line
   fi
   if [[ -z "$why" && "$name" == healthy && "$(snapshot)" != "$(cat "$work/before")" ]]; then why="the healthy cluster changed"; fi
   if [[ -z "$why" ]]; then
-    printf 'ok    %-8s recovered and verified (%ss)\n' "$name" "$((SECONDS - s))"
+    printf 'ok    %-9s recovered and verified (%ss)\n' "$name" "$((SECONDS - s))"
     passed=$((passed + 1))
   else
-    printf 'FAIL  %-8s %s\n' "$name" "$why"
+    printf 'FAIL  %-9s %s\n' "$name" "$why"
     sed 's/^/      /' "$work/recover.out"
     failed=$((failed + 1))
   fi
@@ -81,6 +88,22 @@ docker network connect --ip "$(hl_node_recorded_ip "$cp_node")" kind "$REGISTRY_
 for n in "${nodes[@]:1}"; do docker start "$n" >/dev/null; done
 stage squat "$HL_ROOT/cluster/recover.sh"
 curl -fsS --max-time 5 -o /dev/null "http://localhost:${REGISTRY_PORT}/v2/" || { err "registry not answering after the squat stage"; failed=$((failed + 1)); }
+
+# Another cluster's node on the control plane's address, recording another
+# of its own: a stand-in, from the registry's image (already here), with the
+# kind label and the address file a node carries.
+own="$(hl_node_recorded_ip "$cp_node")"
+docker stop "${nodes[@]}" >/dev/null
+mkdir -p "$work/kind" && printf '%s\n' "${own%.*}.201" > "$work/kind/homelab-node-ip"
+docker create --name "$neighbour" --label io.x-k8s.kind.cluster=hl-reboot-neighbour \
+  --network kind --ip "$own" "$REGISTRY_IMAGE" >/dev/null
+docker cp "$work/kind" "$neighbour:/" >/dev/null
+docker start "$neighbour" >/dev/null
+[[ "$(hl_node_current_ip "$neighbour")" == "$own" ]] || die "neighbour: the stand-in is not on $own"
+for n in "${nodes[@]:1}"; do docker start "$n" >/dev/null; done
+stage neighbour "$HL_ROOT/cluster/recover.sh"
+[[ "$(docker inspect -f '{{.State.Running}}' "$neighbour")" == false ]] || { err "neighbour: recover left the stand-in running"; failed=$((failed + 1)); }
+docker rm -f "$neighbour" >/dev/null
 
 # Off its pinned address: reconnected on another one while stopped, then
 # started. Explicitly another one: left to itself, Docker tends to hand back
