@@ -93,9 +93,12 @@ hl_check "istiod and istio-ingressgateway rolled out, one replica each" rolled_o
 hl_check "cluster-local-gateway rolled out (P5-1: Knative's in-cluster names)" rolled_out istio-system deploy cluster-local-gateway
 local_jwt() {  # every call to the cluster-local gateway needs a service account's token
   [[ "$(kc -n istio-system get authorizationpolicy cluster-local-gateway-require-jwt -o jsonpath='{.spec.action}')" == DENY ]] \
-    && [[ "$(kc -n istio-system get requestauthentication cluster-local-gateway-jwt -o jsonpath='{.spec.jwtRules[*].outputClaimToHeaders[*].header}')" == "kubeflow-userid kubeflow-userid" ]]
+    && kc -n istio-system get requestauthentication cluster-local-gateway-jwt -o json | jq -e '
+         (.spec.jwtRules | length) >= 3
+         and all(.spec.jwtRules[]; ([.outputClaimToHeaders[].header] | index("kubeflow-userid")) != null)
+         and any(.spec.jwtRules[]; .issuer | endswith("/dex"))' >/dev/null
 }
-hl_check "the cluster-local gateway refuses a call without a token, and names the caller in kubeflow-userid" local_jwt
+hl_check "the cluster-local gateway refuses a call without a token, and names the caller in kubeflow-userid (a service account's or a Dex login's)" local_jwt
 hl_check "Istio CNI ready on every node" cni_everywhere
 for ns in istio-system kubeflow kubeflow-system; do
   hl_check "$ns enforces the restricted Pod Security standard" restricted "$ns"
