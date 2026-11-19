@@ -20,7 +20,8 @@
 # to ship so a change there fails the render:
 #   - a model answers at <name>-<namespace>.SERVING_DOMAIN (upstream's
 #     template: one label under the domain, which P4-5's wildcard
-#     certificate covers);
+#     certificate covers), and only there: upstream's second route, by path
+#     on the bare domain, is turned off;
 #   - and no two namespaces can produce the same host: every Profile
 #     namespace begins with "kubeflow-", and a ValidatingAdmissionPolicy
 #     refuses an InferenceService or InferenceGraph whose name contains
@@ -81,6 +82,12 @@ assert ingress["ingressDomain"] == "example.com" and ingress["domainTemplate"] =
 assert ingress["ingressGateway"] == "kubeflow/kubeflow-gateway" and ingress["localGateway"] == "knative-serving/knative-local-gateway", ingress
 assert ingress["enableGatewayApi"] is False and ingress["disableIngressCreation"] is False, ingress
 ingress["ingressDomain"] = domain
+# A model answers on its host alone. Upstream also routes it by path, at
+# SERVING_DOMAIN/serving/<namespace>/<name>, and then reports that path as
+# its URL (seen on platform-test): a second way in, on the bare domain,
+# which P4-5's wildcard certificate (*.SERVING_DOMAIN) does not cover.
+assert ingress["pathTemplate"] == "/serving/{{ .Namespace }}/{{ .Name }}", ingress
+ingress["pathTemplate"] = ""
 cfg["data"]["ingress"] = json.dumps(ingress, indent=2)
 assert json.loads(cfg["data"]["deploy"]) == {"defaultDeploymentMode": "Serverless"}, cfg["data"]["deploy"]
 for feature in ("localModel", "kernelcache"):

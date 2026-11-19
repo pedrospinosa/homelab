@@ -41,7 +41,7 @@ cleanup() {
   kfp_store_forget "$A" "$B"
   kserve_models_user_delete "$A" >/dev/null 2>&1 || true
   kserve_models_user_delete "$B" >/dev/null 2>&1 || true
-  [[ -n "$tmp" ]] && rm -rf "$tmp"
+  if [[ -n "$tmp" ]]; then rm -rf "$tmp"; fi
 }
 trap cleanup EXIT
 cleanup
