@@ -16,10 +16,23 @@ after that is here, and nothing here needs root.
 
 On an amd64 Linux host with:
 
-- Docker, this user in the `docker` group, and the inotify limits raised. On
-  the homelab box that is
-  [`scripts/05-k8s-host.sh`](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/scripts/05-k8s-host.sh),
-  the one step that needs root.
+- Docker, this user in the `docker` group, and the inotify limits raised:
+  the one step that needs root. On any box:
+
+  ```bash
+  sudo usermod -aG docker "$USER"     # then log in again
+  printf 'fs.inotify.max_user_watches = 1048576\nfs.inotify.max_user_instances = 8192\n' \
+    | sudo tee /etc/sysctl.d/99-kind-inotify.conf && sudo sysctl --system
+  ```
+
+  (kind's multi-node clusters fail with "too many open files" below about
+  524288 and 512; these are the values dagship's nightly runs on. On the
+  homelab box the host repository's `scripts/05-k8s-host.sh` does this.)
+- Room: the `test` profile's whole standalone stack uses about 2.2 GB of pods
+  and 3.5 GB in its two kind nodes at idle (below, "What it costs at idle"),
+  more while it builds images and runs workloads: 16 GB of memory and 4 CPUs
+  is comfortable. Less will do with the `ci` profile, which runs Kubeflow
+  Pipelines plus one component (Tests, below).
 - `git`, `curl`, `jq`, `tar`, `envsubst` (`gettext-base`) and `python3` with
   PyYAML (`python3-yaml`), from the distribution. Each script checks for the
   ones it uses before it starts.
@@ -39,6 +52,11 @@ A first `up` pulls a few gigabytes of images, builds three (the dagship
 runner, Spark and MLflow), and takes a quarter of an hour or more; later ones
 are quick. Every verb is safe to run again after an
 interruption.
+
+Your box is not called `homelab`: set `LAN_HOST_NAME` in
+`profiles/common.env` to its name, which the standalone MLflow admits as a
+Host and an Origin (the cluster's registry already uses the machine's own
+hostname). The platform profiles' address is `PLATFORM_URL` in each of them.
 
 Rendering the Trainer component also needs a checkout of
 [dagship](https://github.com/dagship-io/dagship) with its release tags, at
