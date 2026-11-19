@@ -48,7 +48,7 @@ if hl_gitops; then
   if (( rc == 0 )); then
     [[ "$(kc -n argocd get statefulset argocd-application-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" -ge 1 ]] \
       || die "trainer-multi-user: Argo CD's application controller is not running; nothing was removed"
-    kc -n argocd patch application trainer-multi-user --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null \
+    kc -n argocd patch applications.argoproj.io trainer-multi-user --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null \
       || die "trainer-multi-user: could not turn off its Application's automated sync; nothing was removed"
   fi
 fi

@@ -574,7 +574,7 @@ APP
 hl_app_json() {
   local out ef rc=0
   ef="$(mktemp)"
-  out="$(kc -n argocd get application "$1" -o json 2>"$ef")" || rc=$?
+  out="$(kc -n argocd get applications.argoproj.io "$1" -o json 2>"$ef")" || rc=$?
   if (( rc == 0 )); then rm -f "$ef"; printf '%s\n' "$out"; return 0; fi
   if grep -q NotFound "$ef"; then rm -f "$ef"; return 1; fi
   rm -f "$ef"; return 2
@@ -647,7 +647,7 @@ hl_app_install() {
   op_rev="$(jq -r '.status.operationState.syncResult.revision // .status.operationState.operation.sync.revision // ""' <<<"$j")"
   if [[ "$op_rev" == "$commit" && ( "$phase" == Failed || "$phase" == Error ) ]]; then
     info "$c: the last sync of ${commit:0:12} failed; starting another"
-    kc -n argocd patch application "$c" --type merge \
+    kc -n argocd patch applications.argoproj.io "$c" --type merge \
       -p "{\"operation\":{\"initiatedBy\":{\"username\":\"hl\"},\"sync\":{\"revision\":\"$commit\",\"syncOptions\":[\"ServerSideApply=true\"]}}}" >/dev/null
   fi
   for (( i = 0; i < 180; i++ )); do
@@ -742,7 +742,7 @@ hl_app_uninstall() {
   if (( rc == 0 )); then
     [[ "$(kc -n argocd get statefulset argocd-application-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" -ge 1 ]] \
       || die "gitops: Argo CD's application controller is not running; deleting $1 now would leave it stuck"
-    kc -n argocd delete application "$1" --wait=true --timeout=600s >/dev/null
+    kc -n argocd delete applications.argoproj.io "$1" --wait=true --timeout=600s >/dev/null
   elif (( rc != 1 )); then
     die "gitops: cannot read Application $1"
   fi
