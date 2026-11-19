@@ -133,6 +133,15 @@ On the platform profiles (P4, the multi-user cluster, being built):
 |---|---|---|
 | [`argocd`](components/argocd/README.md) | `argocd` | Applies every other component from git (C13); applied by script itself |
 | [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Certificates: Kubeflow's webhooks now, the gateway's wildcard later |
+| [`istio`](components/istio/README.md) | `istio-system` | The mesh, and the one gateway every request comes in through |
+| [`oauth2-proxy`](components/oauth2-proxy/README.md) | `oauth2-proxy` | Signs people in at the gateway, and accepts service-account tokens |
+| [`dex`](components/dex/README.md) | `auth` | The identity provider oauth2-proxy asks, with GitHub behind it |
+| [`kubeflow-roles`](components/kubeflow-roles/README.md) | (cluster-wide) | The roles a Profile binds people to in their namespace |
+| [`dashboard`](components/dashboard/README.md) | `kubeflow` | The central dashboard and Profiles: one namespace per person |
+| [`kfp-multi-user`](components/kfp-multi-user/README.md) | `kubeflow` | Pipelines, each run in its owner's namespace; seaweedfs, with a store user per namespace |
+| [`trainer-multi-user`](components/trainer-multi-user/README.md) | `kubeflow-system` | TrainJobs in a person's namespace (dagship's Dispatch Step) |
+| [`spark-operator-multi-user`](components/spark-operator-multi-user/README.md) | `kubeflow` | SparkApplications in a person's namespace, behind an admission guard |
+| [`mlflow-multi-user`](components/mlflow-multi-user/README.md) | `kubeflow` | MLflow with a workspace per namespace, decided by Kubernetes RBAC |
 
 ### What it costs at idle
 
@@ -167,6 +176,32 @@ thousand lines a minute. It starts after about three days; see
 2.16.1 fixes it, and both clusters moved to 2.16.1 the same day: live
 then measured 261 millicores and 2,763 MiB for all pods, its `kubeflow`
 namespace down from 1,010 millicores to 79.
+
+On the platform profiles, measured the same way on 2026-11-18 on
+`platform-test` (three kind nodes), 13 hours after a clean `up`, with every
+platform component above and two Profiles, no workload:
+
+| Namespace | CPU (millicores) | Memory (MiB) |
+|---|---:|---:|
+| `kubeflow` (dashboard, Pipelines, MySQL, seaweedfs, Spark Operator, MLflow) | 150 | 2,263 |
+| `kube-system` (Kubernetes itself on three nodes, Istio's CNI) | 391 | 1,550 |
+| `argocd` | 48 | 503 |
+| `kubeflow-system` (Trainer, JobSet) | 22 | 107 |
+| `istio-system` (istiod, the gateway) | 12 | 104 |
+| `cert-manager` | 5 | 91 |
+| each Profile namespace | 4 | 90 |
+| `auth` (Dex) | 2 | 28 |
+| `oauth2-proxy` | 1 | 15 |
+| `local-path-storage` | 0 | 9 |
+| **all pods** | **640** | **4,850** |
+
+The three nodes used 1.8, 1.9 and 3.8 GiB: about 7.5 GiB. Within `kubeflow`,
+MLflow takes 600 MiB, MySQL 493 and seaweedfs 182; the Spark Operator takes
+37. The mesh's 20 sidecars take 670 MiB, about 34 each. With Argo CD and the
+third node's share of `kube-system`, they make up most of the 2.6 GiB more
+than `test`. A Profile namespace costs 90 MiB at idle: the Pipelines UI's
+artifact server, which the Pipelines profile controller puts in every Profile
+namespace, and its sidecar.
 
 ## The line with the demo
 
