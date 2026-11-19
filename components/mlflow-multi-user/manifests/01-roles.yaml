@@ -1,0 +1,38 @@
+# Rendered by components/mlflow-multi-user/render.sh from components/mlflow-multi-user/render.sh (ours: the roles). Do not edit.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubeflow-mlflow-edit
+  labels:
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-edit: 'true'
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-admin: 'true'
+rules:
+- apiGroups:
+  - mlflow.kubeflow.org
+  resources:
+  - experiments
+  - registeredmodels
+  - datasets
+  verbs:
+  - get
+  - list
+  - create
+  - update
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubeflow-mlflow-view
+  labels:
+    rbac.authorization.kubeflow.org/aggregate-to-kubeflow-view: 'true'
+rules:
+- apiGroups:
+  - mlflow.kubeflow.org
+  resources:
+  - experiments
+  - registeredmodels
+  - datasets
+  verbs:
+  - get
+  - list

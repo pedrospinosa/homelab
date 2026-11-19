@@ -1,9 +1,10 @@
-# Rendered by components/trainer-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/trainer/overlays (runtimes). Do not edit.
+# Rendered by components/trainer-multi-user/render.sh from kubeflow/manifests @ 26.10.0 applications/trainer/overlays (runtimes). Do not edit.
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: deepspeed
+    trainer.kubeflow.org/webhook-validation: disabled
   name: deepspeed-distributed
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -20,22 +21,6 @@ spec:
       network:
         publishNotReadyAddresses: true
       replicatedJobs:
-      - name: launcher
-        template:
-          metadata:
-            labels:
-              trainer.kubeflow.org/trainjob-ancestor-step: trainer
-          spec:
-            template:
-              spec:
-                containers:
-                - image: ghcr.io/kubeflow/trainer/deepspeed-runtime:v2.2.0
-                  name: node
-                  securityContext:
-                    runAsUser: 1000
-              metadata:
-                labels:
-                  sidecar.istio.io/inject: 'false'
       - name: node
         template:
           spec:
@@ -48,7 +33,7 @@ spec:
                   - /home/mpiuser/.sshd_config
                   command:
                   - /usr/sbin/sshd
-                  image: ghcr.io/kubeflow/trainer/deepspeed-runtime:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/deepspeed-runtime:v2.4.0
                   name: node
                   readinessProbe:
                     initialDelaySeconds: 5
@@ -56,6 +41,29 @@ spec:
                       port: 2222
                   securityContext:
                     runAsUser: 1000
+                securityContext:
+                  fsGroup: 1000
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
+      - dependsOn:
+        - name: node
+          status: Ready
+        name: launcher
+        template:
+          metadata:
+            labels:
+              trainer.kubeflow.org/trainjob-ancestor-step: trainer
+          spec:
+            template:
+              spec:
+                containers:
+                - image: ghcr.io/kubeflow/trainer/deepspeed-runtime:v2.4.0
+                  name: node
+                  securityContext:
+                    runAsUser: 1000
+                securityContext:
+                  fsGroup: 1000
               metadata:
                 labels:
                   sidecar.istio.io/inject: 'false'
@@ -69,6 +77,7 @@ kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: jax
+    trainer.kubeflow.org/webhook-validation: disabled
   name: jax-distributed
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -99,6 +108,7 @@ kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: mlx
+    trainer.kubeflow.org/webhook-validation: disabled
   name: mlx-distributed
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -115,22 +125,6 @@ spec:
       network:
         publishNotReadyAddresses: true
       replicatedJobs:
-      - name: launcher
-        template:
-          metadata:
-            labels:
-              trainer.kubeflow.org/trainjob-ancestor-step: trainer
-          spec:
-            template:
-              spec:
-                containers:
-                - image: ghcr.io/kubeflow/trainer/mlx-runtime:v2.2.0
-                  name: node
-                  securityContext:
-                    runAsUser: 1000
-              metadata:
-                labels:
-                  sidecar.istio.io/inject: 'false'
       - name: node
         template:
           spec:
@@ -143,7 +137,7 @@ spec:
                   - /home/mpiuser/.sshd_config
                   command:
                   - /usr/sbin/sshd
-                  image: ghcr.io/kubeflow/trainer/mlx-runtime:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/mlx-runtime:v2.4.0
                   name: node
                   readinessProbe:
                     initialDelaySeconds: 5
@@ -151,6 +145,29 @@ spec:
                       port: 2222
                   securityContext:
                     runAsUser: 1000
+                securityContext:
+                  fsGroup: 1000
+              metadata:
+                labels:
+                  sidecar.istio.io/inject: 'false'
+      - dependsOn:
+        - name: node
+          status: Ready
+        name: launcher
+        template:
+          metadata:
+            labels:
+              trainer.kubeflow.org/trainjob-ancestor-step: trainer
+          spec:
+            template:
+              spec:
+                containers:
+                - image: ghcr.io/kubeflow/trainer/mlx-runtime:v2.4.0
+                  name: node
+                  securityContext:
+                    runAsUser: 1000
+                securityContext:
+                  fsGroup: 1000
               metadata:
                 labels:
                   sidecar.istio.io/inject: 'false'
@@ -164,6 +181,7 @@ kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: torch
+    trainer.kubeflow.org/webhook-validation: disabled
   name: torch-distributed
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -183,7 +201,7 @@ spec:
             template:
               spec:
                 containers:
-                - image: pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime
+                - image: pytorch/pytorch:2.15.0-cuda13.4-cudnn9-runtime
                   name: node
               metadata:
                 labels:
@@ -194,6 +212,7 @@ kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: torchtune
+    trainer.kubeflow.org/webhook-validation: disabled
   name: torchtune-llama3.2-1b
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -216,7 +235,7 @@ spec:
                 - env:
                   - name: STORAGE_URI
                     value: hf://tatsu-lab/alpaca
-                  image: ghcr.io/kubeflow/trainer/dataset-initializer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/dataset-initializer:v2.4.0
                   name: dataset-initializer
                   volumeMounts:
                   - mountPath: /workspace
@@ -236,7 +255,7 @@ spec:
                 - env:
                   - name: STORAGE_URI
                     value: hf://meta-llama/Llama-3.2-1B-Instruct
-                  image: ghcr.io/kubeflow/trainer/model-initializer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/model-initializer:v2.4.0
                   name: model-initializer
                   volumeMounts:
                   - mountPath: /workspace
@@ -271,7 +290,7 @@ spec:
                   - output_dir=/workspace/output
                   - tokenizer.path=/workspace/model/original/tokenizer.model
                   - checkpointer.checkpoint_dir=/workspace/model
-                  image: ghcr.io/kubeflow/trainer/torchtune-trainer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/torchtune-trainer:v2.4.0
                   name: node
                   resources:
                     limits:
@@ -298,6 +317,7 @@ kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: torchtune
+    trainer.kubeflow.org/webhook-validation: disabled
   name: torchtune-llama3.2-3b
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -320,7 +340,7 @@ spec:
                 - env:
                   - name: STORAGE_URI
                     value: hf://tatsu-lab/alpaca
-                  image: ghcr.io/kubeflow/trainer/dataset-initializer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/dataset-initializer:v2.4.0
                   name: dataset-initializer
                   volumeMounts:
                   - mountPath: /workspace
@@ -340,7 +360,7 @@ spec:
                 - env:
                   - name: STORAGE_URI
                     value: hf://meta-llama/Llama-3.2-3B-Instruct
-                  image: ghcr.io/kubeflow/trainer/model-initializer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/model-initializer:v2.4.0
                   name: model-initializer
                   volumeMounts:
                   - mountPath: /workspace
@@ -375,7 +395,7 @@ spec:
                   - output_dir=/workspace/output
                   - tokenizer.path=/workspace/model/original/tokenizer.model
                   - checkpointer.checkpoint_dir=/workspace/model
-                  image: ghcr.io/kubeflow/trainer/torchtune-trainer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/torchtune-trainer:v2.4.0
                   name: node
                   resources:
                     limits:
@@ -402,6 +422,7 @@ kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: torchtune
+    trainer.kubeflow.org/webhook-validation: disabled
   name: torchtune-qwen2.5-1.5b
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -424,7 +445,7 @@ spec:
                 - env:
                   - name: STORAGE_URI
                     value: hf://tatsu-lab/alpaca
-                  image: ghcr.io/kubeflow/trainer/dataset-initializer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/dataset-initializer:v2.4.0
                   name: dataset-initializer
                   volumeMounts:
                   - mountPath: /workspace
@@ -444,7 +465,7 @@ spec:
                 - env:
                   - name: STORAGE_URI
                     value: hf://Qwen/Qwen2.5-1.5B-Instruct
-                  image: ghcr.io/kubeflow/trainer/model-initializer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/model-initializer:v2.4.0
                   name: model-initializer
                   volumeMounts:
                   - mountPath: /workspace
@@ -480,7 +501,7 @@ spec:
                   - tokenizer.path=/workspace/model/vocab.json
                   - tokenizer.merges_file=/workspace/model/merges.txt
                   - checkpointer.checkpoint_dir=/workspace/model
-                  image: ghcr.io/kubeflow/trainer/torchtune-trainer:v2.2.0
+                  image: ghcr.io/kubeflow/trainer/torchtune-trainer:v2.4.0
                   name: node
                   resources:
                     limits:
@@ -507,6 +528,7 @@ kind: ClusterTrainingRuntime
 metadata:
   labels:
     trainer.kubeflow.org/framework: xgboost
+    trainer.kubeflow.org/webhook-validation: disabled
   name: xgboost-distributed
   annotations:
     argocd.argoproj.io/sync-wave: '1'
@@ -526,7 +548,7 @@ spec:
             template:
               spec:
                 containers:
-                - image: ghcr.io/kubeflow/trainer/xgboost-runtime:v2.2.0
+                - image: ghcr.io/kubeflow/trainer/xgboost-runtime:v2.4.0
                   name: node
               metadata:
                 labels:

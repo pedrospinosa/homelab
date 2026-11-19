@@ -16,7 +16,7 @@ hl_load_profile
 hl_require jq
 ef="$(mktemp)"; trap 'rm -f "$ef"' EXIT
 rc=0
-for s in "mlpipeline-minio-artifact accesskey secretkey" "mysql-secret password username"; do
+for s in "mlpipeline-minio-artifact accesskey secretkey" "mysql-secret password username" "ml-pipeline-ui-tensorboard-proxy signing-secret signing-secret"; do
   read -r name k1 k2 <<<"$s"
   if ! j="$(kc -n kubeflow get secret "$name" -o json 2>"$ef")"; then
     if grep -q NotFound "$ef"; then printf '      Secret kubeflow/%s: missing (install.sh makes it)\n' "$name"; rc=1; continue; fi

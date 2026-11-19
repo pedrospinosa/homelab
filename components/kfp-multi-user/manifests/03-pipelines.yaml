@@ -1,4 +1,4 @@
-# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/pipeline/overlays (no Secrets: install.sh makes them; MySQL with a root password; SEAWEEDFS_IMAGE; volumes kept by Argo CD; ConfigMaps without the hash suffix). Do not edit.
+# Rendered by components/kfp-multi-user/render.sh from kubeflow/manifests @ 26.10.0 applications/pipeline/overlays (no Secrets: install.sh makes them; MySQL with a root password; SEAWEEDFS_IMAGE; volumes kept by Argo CD; ConfigMaps without the hash suffix). Do not edit.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -341,6 +341,46 @@ rules:
   - tokenreviews
   verbs:
   - create
+- apiGroups:
+  - mlflow.kubeflow.org
+  resources:
+  - experiments
+  verbs:
+  - get
+  - list
+  - create
+  - update
+- apiGroups:
+  - ''
+  resourceNames:
+  - kfp-launcher
+  resources:
+  - configmaps
+  verbs:
+  - get
+- apiGroups:
+  - ''
+  resourceNames:
+  - kfp-mlflow-credentials
+  resources:
+  - secrets
+  verbs:
+  - get
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+- apiGroups:
+  - coordination.k8s.io
+  resourceNames:
+  - kfp-apiserver-gc
+  resources:
+  - leases
+  verbs:
+  - get
+  - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -387,6 +427,38 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   labels:
+    app.kubernetes.io/component: ml-pipeline
+    app.kubernetes.io/name: kubeflow-pipelines
+    application-crd-id: kubeflow-pipelines
+  name: ml-pipeline-schedule-writer-handoff
+  namespace: kubeflow
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - patch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - apps
+  resources:
+  - replicasets
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
     app: ml-pipeline-scheduledworkflow-role
     app.kubernetes.io/component: ml-pipeline
     app.kubernetes.io/name: kubeflow-pipelines
@@ -425,6 +497,12 @@ rules:
   - runs
   verbs:
   - create
+- apiGroups:
+  - pipelines.kubeflow.org
+  resources:
+  - pipelines
+  verbs:
+  - get
 - apiGroups:
   - ''
   resources:
@@ -612,6 +690,15 @@ rules:
   verbs:
   - create
   - patch
+- apiGroups:
+  - mlflow.kubeflow.org
+  resources:
+  - experiments
+  verbs:
+  - get
+  - list
+  - create
+  - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -729,6 +816,27 @@ metadata:
     app.kubernetes.io/component: ml-pipeline
     app.kubernetes.io/name: kubeflow-pipelines
     application-crd-id: kubeflow-pipelines
+  name: ml-pipeline-schedule-writer-handoff
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ml-pipeline-schedule-writer-handoff
+subjects:
+- kind: ServiceAccount
+  name: ml-pipeline
+  namespace: kubeflow
+- kind: ServiceAccount
+  name: ml-pipeline-scheduledworkflow
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/component: ml-pipeline
+    app.kubernetes.io/name: kubeflow-pipelines
+    application-crd-id: kubeflow-pipelines
   name: ml-pipeline-scheduledworkflow-binding
   namespace: kubeflow
 roleRef:
@@ -809,34 +917,36 @@ metadata:
 ---
 apiVersion: v1
 data:
-  sync.py: "# Copyright 2020-2021 The Kubeflow Authors\n#\n# Licensed under the Apache License, Version 2.0 (the \"License\");\n# you may not use this file except in compliance with the License.\n# You may obtain a copy of the License at\n#\n#      http://www.apache.org/licenses/LICENSE-2.0\n#\n# Unless required by applicable law or agreed to in writing, software\n# distributed under the License is distributed on an \"AS IS\" BASIS,\n# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n# See the License for the specific language governing permissions and\n# limitations under the License.\n\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\nimport json\nimport os\nimport base64\nimport hashlib\n\n# From awscli installed in alpine/k8s image\nimport botocore.session\n\nS3_BUCKET_NAME = 'mlpipeline'\n\nsession = botocore.session.get_session()\n# S3 client for lifecycle policy management\ns3_endpoint_url = os.environ.get(\"S3_ENDPOINT_URL\", \"http://seaweedfs.kubeflow:8333\"\
-    )\ns3 = session.create_client('s3', region_name='foobar', endpoint_url=s3_endpoint_url)\n\n\ndef _normalize_domain(domain):\n    return domain if domain.startswith('.') else '.' + domain\n\n\ndef create_iam_client():\n    # To interact with SeaweedFS user management. Region does not matter.\n    endpoint_url = os.environ.get(\"AWS_ENDPOINT_URL\")\n    if endpoint_url:\n        return session.create_client('iam', region_name='foobar', endpoint_url=endpoint_url)\n    return session.create_client('iam', region_name='foobar')\n\n\niam = create_iam_client()\n\n\ndef main():\n    settings = get_settings_from_env()\n    server = server_factory(**settings)\n    server.serve_forever()\n\n\ndef get_settings_from_env(controller_port=None,\n                          frontend_image=None,\n                          frontend_tag=None,\n                          disable_istio_sidecar=None,\n                          artifacts_proxy_enabled=None,\n                          artifact_retention_days=None,\n\
-    \                          cluster_domain=None,\n                          object_store_host=None):\n    \"\"\"\n    Returns a dict of settings from environment variables relevant to the controller\n\n    Environment settings can be overridden by passing them here as arguments.\n\n    Settings are pulled from the all-caps version of the setting name.  The\n    following defaults are used if those environment variables are not set\n    to enable backwards compatibility with previous versions of this script:\n        frontend_image: ghcr.io/kubeflow/kfp-frontend\n        frontend_tag: value of KFP_VERSION environment variable\n        disable_istio_sidecar: Required (no default)\n    \"\"\"\n    settings = dict()\n    settings[\"controller_port\"] = \\\n        controller_port or \\\n        os.environ.get(\"CONTROLLER_PORT\", \"8080\")\n\n    settings[\"frontend_image\"] = \\\n        frontend_image or \\\n        os.environ.get(\"FRONTEND_IMAGE\", \"ghcr.io/kubeflow/kfp-frontend\")\n\
-    \n    settings[\"artifacts_proxy_enabled\"] = \\\n        artifacts_proxy_enabled or \\\n        os.environ.get(\"ARTIFACTS_PROXY_ENABLED\", \"false\")\n\n    settings[\"artifact_retention_days\"] = \\\n        artifact_retention_days or \\\n        os.environ.get(\"ARTIFACT_RETENTION_DAYS\", -1)\n\n    settings[\"cluster_domain\"] = \\\n        cluster_domain or \\\n        os.environ.get(\"CLUSTER_DOMAIN\", \".svc.cluster.local\")\n\n    settings[\"object_store_host\"] = \\\n        object_store_host or \\\n        os.environ.get(\"OBJECT_STORE_HOST\", \"seaweedfs\")\n\n    # Look for specific tags for each image first, falling back to\n    # previously used KFP_VERSION environment variable for backwards\n    # compatibility\n    settings[\"frontend_tag\"] = \\\n        frontend_tag or \\\n        os.environ.get(\"FRONTEND_TAG\") or \\\n        os.environ[\"KFP_VERSION\"]\n\n    settings[\"disable_istio_sidecar\"] = \\\n        disable_istio_sidecar if disable_istio_sidecar is not\
-    \ None \\\n            else os.environ.get(\"DISABLE_ISTIO_SIDECAR\") == \"true\"\n\n    return settings\n\n\ndef server_factory(frontend_image,\n                   frontend_tag,\n                   disable_istio_sidecar,\n                   artifacts_proxy_enabled,\n                   artifact_retention_days,\n                   cluster_domain=\".svc.cluster.local\",\n                   object_store_host=\"seaweedfs\",\n                   url=\"\",\n                   controller_port=8080):\n    \"\"\"\n    Returns an HTTPServer populated with Handler with customized settings\n    \"\"\"\n    class Controller(BaseHTTPRequestHandler):\n        def upsert_lifecycle_policy(self, bucket_name, artifact_retention_days):\n            \"\"\"Configures or deletes the lifecycle policy based on the artifact_retention_days string.\"\"\"\n            try:\n                retention_days = int(artifact_retention_days)\n            except ValueError:\n                print(f\"ERROR: ARTIFACT_RETENTION_DAYS\
-    \ value '{artifact_retention_days}' is not a valid integer. Aborting policy update.\")\n                return\n\n            # To disable lifecycle policy we need to delete it\n            if retention_days <= 0:\n                print(f\"ARTIFACT_RETENTION_DAYS is non-positive ({retention_days} days). Attempting to delete lifecycle policy.\")\n                try:\n                    response = s3.get_bucket_lifecycle_configuration(Bucket=bucket_name)\n                    # Check if there are any enabled rules\n                    has_enabled_rules = any(rule.get('Status') == 'Enabled' for rule in response.get('Rules', []))\n\n                    if has_enabled_rules:\n                        s3.delete_bucket_lifecycle(Bucket=bucket_name)\n                        print(\"Successfully deleted lifecycle policy.\")\n                    else:\n                        print(\"No enabled lifecycle rules found to delete.\")\n                except Exception:\n                    print(f\"\
-    Warning: No lifecycle policy exists\")\n                return\n\n            # Create/update lifecycle policy\n            life_cycle_policy = {\n                \"Rules\": [\n                    {\n                        \"Status\": \"Enabled\",\n                        \"Filter\": {\"Prefix\": \"private-artifacts\"},\n                        \"Expiration\": {\"Days\": retention_days},\n                        \"ID\": \"private-artifacts\",\n                    },\n                ]\n            }\n            print('upsert_lifecycle_policy:', life_cycle_policy)\n\n            try:\n                api_response = s3.put_bucket_lifecycle_configuration(\n                    Bucket=bucket_name,\n                    LifecycleConfiguration = life_cycle_policy\n                )\n                print('Lifecycle policy configured successfully:', api_response)\n            except Exception as exception:\n                if hasattr(exception, 'response') and 'Error' in exception.response:\n\
-    \                    print(f\"ERROR: Failed to configure lifecycle policy: {exception.response['Error']['Code']} - {exception}\")\n                else:\n                    print(f\"ERROR: Failed to configure lifecycle policy: {exception}\")\n\n\n        # Backported verbatim from kubeflow/pipelines 2.18.0,\n        # manifests/kustomize/base/installs/multi-user/pipelines-profile-controller/sync.py\n        # (components/kfp-multi-user/render.sh inserts it).\n        def ensure_bucket_list_policy(self, bucket_name):\n            \"\"\"Bucket-wide ListBucket isolation, keyed on ${aws:username}.\n\n            Top-level folder browsing is allowed for everyone; listing\n            deeper inside another namespace's private prefix is denied.\n            HeadBucket (KServe storage-initializer) is allowed. Set as a\n            bucket policy because the embedded user-policy engine is\n            Allow-only and cannot express Deny; SeaweedFS evaluates the\n            bucket policy before\
-    \ it.\n            \"\"\"\n            bucket_arn = f\"arn:aws:s3:::{bucket_name}\"\n            desired = {\n                \"Version\":\n                    \"2012-10-17\",\n                \"Statement\": [\n                    {\n                        \"Sid\": \"AllowOwnDeepList\",\n                        \"Effect\": \"Allow\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\": bucket_arn,\n                        \"Condition\": {\n                            \"StringLike\": {\n                                \"s3:prefix\": [\n                                    \"private-artifacts/${aws:username}/*\",\n                                    \"private/${aws:username}/*\",\n                                    \"artifacts/*\",\n                                    \"shared/*\",\n                                ]\n                            }\n                        },\n                    },\n\
-    \                    {\n                        \"Sid\": \"AllowHeadBucket\",\n                        \"Effect\": \"Allow\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\": bucket_arn,\n                        \"Condition\": {\n                            \"StringEquals\": {\n                                \"s3:RequestMethod\": \"HEAD\"\n                            }\n                        },\n                    },\n                    {\n                        \"Sid\": \"AllowTopLevelDelimitedBrowse\",\n                        \"Effect\": \"Allow\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\": bucket_arn,\n                        \"Condition\": {\n                            \"Null\": {\n                                \"s3:prefix\": \"true\"\n                            },\n             \
-    \               \"StringEquals\": {\n                                \"s3:delimiter\": \"/\"\n                            },\n                        },\n                    },\n                    {\n                        \"Sid\": \"DenyOtherDeepList\",\n                        \"Effect\": \"Deny\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\": bucket_arn,\n                        \"Condition\": {\n                            \"StringLike\": {\n                                \"s3:prefix\": [\n                                    \"private-artifacts/*\", \"private/*\"\n                                ]\n                            },\n                            \"StringNotLike\": {\n                                \"s3:prefix\": [\n                                    \"private-artifacts/${aws:username}/*\",\n                                    \"private/${aws:username}/*\",\n          \
-    \                      ]\n                            },\n                        },\n                    },\n                ],\n            }\n            desired_json = json.dumps(desired, sort_keys=True)\n\n            try:\n                current = s3.get_bucket_policy(Bucket=bucket_name).get(\n                    \"Policy\", \"\")\n                if current and json.dumps(\n                        json.loads(current), sort_keys=True) == desired_json:\n                    return\n            except Exception:\n                pass\n\n            try:\n                s3.put_bucket_policy(\n                    Bucket=bucket_name, Policy=json.dumps(desired))\n                print(\n                    f\"Set ListBucket isolation bucket policy on {bucket_name}\")\n            except Exception as exception:\n                if hasattr(exception,\n                           'response') and 'Error' in exception.response:\n                    print(\n                        f\"ERROR:\
-    \ Failed to set bucket policy: {exception.response['Error']['Code']} - {exception}\"\n                    )\n                else:\n                    print(f\"ERROR: Failed to set bucket policy: {exception}\")\n\n\n        # The namespace's store user's policy, as kubeflow/pipelines 2.18.0's\n        # profile controller sets it (sync.py, put_user_policy), which adds\n        # s3:DeleteObject to the policy upstream ships here: without it nobody deletes even their\n        # own objects. Put on every sync, not only when the user is made, so a\n        # namespace made before also gets it (components/kfp-multi-user/render.sh\n        # inserts this).\n        def ensure_user_policy(self, namespace):\n            # Per-user policy grants object access only. ListBucket scoping is\n            # handled by the bucket policy (ensure_bucket_list_policy) because\n            # the embedded user-policy engine is Allow-only and cannot Deny.\n            iam.put_user_policy(\n              \
-    \  UserName=namespace,\n                PolicyName=f\"KubeflowProject{namespace}\",\n                PolicyDocument=json.dumps({\n                    \"Version\":\n                        \"2012-10-17\",\n                    \"Statement\": [{\n                        \"Effect\":\n                            \"Allow\",\n                        \"Action\": [\n                            \"s3:Put*\", \"s3:Get*\", \"s3:List*\",\n                            \"s3:DeleteObject\"\n                        ],\n                        \"Resource\": [\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/artifacts/*\",\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/private-artifacts/{namespace}/*\",\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/private/{namespace}/*\",\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/shared/*\",\n                        ]\n                    }]\n                }))\n\n        def sync(self, parent, attachments):\n\
-    \            # parent is a namespace\n            namespace = parent.get(\"metadata\", {}).get(\"name\")\n\n            pipeline_enabled = parent.get(\"metadata\", {}).get(\n                \"labels\", {}).get(\"pipelines.kubeflow.org/enabled\")\n\n            if pipeline_enabled != \"true\":\n                return {\"status\": {}, \"attachments\": []}\n\n            self.ensure_bucket_list_policy(S3_BUCKET_NAME)\n\n            # Compute status based on observed state.\n            desired_status = {\n                \"kubeflow-pipelines-ready\":\n                    len(attachments[\"Secret.v1\"]) == 1 and\n                    len(attachments[\"ConfigMap.v1\"]) == 3 and\n                    len(attachments[\"Deployment.apps/v1\"]) == (1 if artifacts_proxy_enabled.lower() == \"true\" else 0) and\n                    len(attachments[\"Service.v1\"]) == (1 if artifacts_proxy_enabled.lower() == \"true\" else 0) and\n                    \"True\" or \"False\"\n            }\n\n         \
-    \   # Generate the desired attachment object(s).\n            desired_resources = [\n                {\n                    \"apiVersion\": \"v1\",\n                    \"kind\": \"ConfigMap\",\n                    \"metadata\": {\n                        \"name\": \"kfp-launcher\",\n                        \"namespace\": namespace,\n                    },\n                    \"data\": {\n                        \"defaultPipelineRoot\": f\"minio://{S3_BUCKET_NAME}/private-artifacts/{namespace}/v2/artifacts\",\n                        \"clusterDomain\": cluster_domain,\n                    },\n                },\n                {\n                    \"apiVersion\": \"v1\",\n                    \"kind\": \"ConfigMap\",\n                    \"metadata\": {\n                        \"name\": \"metadata-grpc-configmap\",\n                        \"namespace\": namespace,\n                    },\n                    \"data\": {\n                        \"METADATA_GRPC_SERVICE_HOST\":\n\
-    \                            \"metadata-grpc-service.kubeflow\",\n                        \"METADATA_GRPC_SERVICE_PORT\": \"8080\",\n                    },\n                },\n                {\n                    \"apiVersion\": \"v1\",\n                    \"kind\": \"ConfigMap\",\n                    \"metadata\": {\n                        \"name\": \"artifact-repositories\",\n                        \"namespace\": namespace,\n                        \"annotations\": {\n                            \"workflows.argoproj.io/default-artifact-repository\": \"default-namespaced\"\n                        }\n                    },\n                    \"data\": {\n                        \"default-namespaced\": json.dumps({\n                            \"archiveLogs\": True,\n                            \"s3\": {\n                                \"endpoint\": f\"{object_store_host}.kubeflow{_normalize_domain(cluster_domain)}:9000\",\n                                \"bucket\": S3_BUCKET_NAME,\n\
-    \                                \"keyFormat\": f\"private-artifacts/{namespace}/{{{{workflow.name}}}}/{{{{workflow.creationTimestamp.Y}}}}/{{{{workflow.creationTimestamp.m}}}}/{{{{workflow.creationTimestamp.d}}}}/{{{{pod.name}}}}\",\n                                \"insecure\": True,\n                                \"accessKeySecret\": {\n                                    \"name\": \"mlpipeline-minio-artifact\",\n                                    \"key\": \"accesskey\",\n                                },\n                                \"secretKeySecret\": {\n                                    \"name\": \"mlpipeline-minio-artifact\",\n                                    \"key\": \"secretkey\",\n                                }\n                            }\n                        })\n                    }\n                },\n            ]\n\n            # Add artifact fetcher related resources if enabled\n            if artifacts_proxy_enabled.lower() == \"true\":\n   \
-    \             desired_resources.extend([\n                    {\n                        \"apiVersion\": \"apps/v1\",\n                        \"kind\": \"Deployment\",\n                        \"metadata\": {\n                            \"labels\": {\n                                \"app\": \"ml-pipeline-ui-artifact\"\n                            },\n                            \"name\": \"ml-pipeline-ui-artifact\",\n                            \"namespace\": namespace,\n                        },\n                        \"spec\": {\n                            \"selector\": {\n                                \"matchLabels\": {\n                                    \"app\": \"ml-pipeline-ui-artifact\"\n                                }\n                            },\n                            \"template\": {\n                                \"metadata\": {\n                                    \"labels\": {\n                                        \"app\": \"ml-pipeline-ui-artifact\"\
-    \n                                    },\n                                    \"annotations\": {\n                                        **({\"sidecar.istio.io/inject\": \"false\"} if disable_istio_sidecar else {}),\n                                        \"kubeflow-pipelines/image-spec-hash\": hashlib.sha256(f\"{frontend_image}:{frontend_tag}\".encode()).hexdigest()[:16],\n                                    },\n                                },\n                                \"spec\": {\n                                    \"containers\": [{\n                                        \"name\":\n                                            \"ml-pipeline-ui-artifact\",\n                                        \"image\": f\"{frontend_image}:{frontend_tag}\",\n                                        \"imagePullPolicy\":\n                                            \"IfNotPresent\",\n                                        \"ports\": [{\n                                            \"\
-    containerPort\": 3000\n                                        }],\n                                        \"env\": [\n                                            {\n                                                \"name\": \"MINIO_ACCESS_KEY\",\n                                                \"valueFrom\": {\n                                                    \"secretKeyRef\": {\n                                                        \"key\": \"accesskey\",\n                                                        \"name\": \"mlpipeline-minio-artifact\"\n                                                    }\n                                                }\n                                            },\n                                            {\n                                                \"name\": \"MINIO_SECRET_KEY\",\n                                                \"valueFrom\": {\n                                                    \"secretKeyRef\": {\n           \
-    \                                             \"key\": \"secretkey\",\n                                                        \"name\": \"mlpipeline-minio-artifact\"\n                                                    }\n                                                }\n                                            },\n                                            {\n                                                \"name\": \"ML_PIPELINE_SERVICE_HOST\",\n                                                \"value\": f\"ml-pipeline.kubeflow{_normalize_domain(cluster_domain)}\"\n                                            },\n                                            {\n                                                \"name\": \"ML_PIPELINE_SERVICE_PORT\",\n                                                \"value\": \"8888\"\n                                            },\n                                            {\n                                                \"name\": \"FRONTEND_SERVER_NAMESPACE\"\
-    ,\n                                                \"value\": namespace,\n                                            },\n                                            {\n                                                \"name\": \"CLUSTER_DOMAIN\",\n                                                \"value\": cluster_domain,\n                                            }\n                                        ],\n                                        \"resources\": {\n                                            \"requests\": {\n                                                \"cpu\": \"10m\",\n                                                \"memory\": \"70Mi\"\n                                            },\n                                            \"limits\": {\n                                                \"cpu\": \"100m\",\n                                                \"memory\": \"500Mi\"\n                                            },\n                                \
-    \        }\n                                    }],\n                                    \"serviceAccountName\":\n                                        \"default-editor\"\n                                }\n                            }\n                        }\n                    },\n                    {\n                        \"apiVersion\": \"v1\",\n                        \"kind\": \"Service\",\n                        \"metadata\": {\n                            \"name\": \"ml-pipeline-ui-artifact\",\n                            \"namespace\": namespace,\n                            \"labels\": {\n                                \"app\": \"ml-pipeline-ui-artifact\"\n                            }\n                        },\n                        \"spec\": {\n                            \"ports\": [{\n                                \"name\":\n                                    \"http\",  # name is required to let istio understand request protocol\n                   \
-    \             \"port\": 80,\n                                \"protocol\": \"TCP\",\n                                \"targetPort\": 3000\n                            }],\n                            \"selector\": {\n                                \"app\": \"ml-pipeline-ui-artifact\"\n                            }\n                        }\n                    },\n                ])\n\n            print('Received request:\\n', json.dumps(parent, sort_keys=True))\n            print('Desired resources except secrets:\\n', json.dumps(desired_resources, sort_keys=True))\n\n            # Moved after the print argument because this is sensitive data.\n\n            # Check if secret is already there when the controller made the request. If yes, then\n            # use it. Else create a new credentials on seaweedfs for the namespace.\n            if s3_secret := attachments[\"Secret.v1\"].get(f\"{namespace}/mlpipeline-minio-artifact\"):\n                desired_resources.append(s3_secret)\n\
-    \                print('Using existing secret')\n                self.ensure_user_policy(namespace)\n            else:\n                print('Creating new access key.')\n                s3_access_key = iam.create_access_key(UserName=namespace)\n                # Use the AWS IAM API of seaweedfs to manage access policies to bucket.\n                # This policy ensures that a user can only access artifacts from his own profile.\n                self.ensure_user_policy(namespace)\n\n                self.upsert_lifecycle_policy(S3_BUCKET_NAME, artifact_retention_days)\n\n                desired_resources.insert(\n                    0,\n                    {\n                        \"apiVersion\": \"v1\",\n                        \"kind\": \"Secret\",\n                        \"metadata\": {\n                            \"name\": \"mlpipeline-minio-artifact\",\n                            \"namespace\": namespace,\n                        },\n                        \"data\": {\n   \
-    \                         \"accesskey\": base64.b64encode(s3_access_key[\"AccessKey\"][\"AccessKeyId\"].encode('utf-8')).decode(\"utf-8\"),\n                            \"secretkey\": base64.b64encode(s3_access_key[\"AccessKey\"][\"SecretAccessKey\"].encode('utf-8')).decode(\"utf-8\"),\n                    },\n                })\n\n            return {\"status\": desired_status, \"attachments\": desired_resources}\n\n        def do_POST(self):\n            # Serve the sync() function as a JSON webhook.\n            observed = json.loads(\n                self.rfile.read(int(self.headers.get(\"content-length\"))))\n            desired = self.sync(observed[\"object\"], observed[\"attachments\"])\n\n            self.send_response(200)\n            self.send_header(\"Content-type\", \"application/json\")\n            self.end_headers()\n            self.wfile.write(bytes(json.dumps(desired), 'utf-8'))\n\n    return HTTPServer((url, int(controller_port)), Controller)\n\n\nif __name__ == \"\
-    __main__\":\n    main()\n"
+  sync.py: "# Copyright 2020-2021 The Kubeflow Authors\n#\n# Licensed under the Apache License, Version 2.0 (the \"License\");\n# you may not use this file except in compliance with the License.\n# You may obtain a copy of the License at\n#\n#      http://www.apache.org/licenses/LICENSE-2.0\n#\n# Unless required by applicable law or agreed to in writing, software\n# distributed under the License is distributed on an \"AS IS\" BASIS,\n# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n# See the License for the specific language governing permissions and\n# limitations under the License.\n\nimport base64\nimport hashlib\nfrom http.server import BaseHTTPRequestHandler\nfrom http.server import ThreadingHTTPServer\nimport json\nimport os\n\ntry:\n    import botocore.session\nexcept ModuleNotFoundError as error:\n    if error.name != 'botocore':\n        raise\n    # AWS CLI 1.46+ registers its bundled botocore import alias on startup.\n    import awscli  # noqa: F401\n\
+    \    import botocore.session\n\nS3_BUCKET_NAME = 'mlpipeline'\nHEALTHZ_PATH = '/healthz'\n\nsession = botocore.session.get_session()\n# S3 client for lifecycle policy and bucket policy management\ns3_endpoint_url = os.environ.get(\"S3_ENDPOINT_URL\",\n                                 \"http://seaweedfs.kubeflow:8333\")\ns3 = session.create_client(\n    's3', region_name='foobar', endpoint_url=s3_endpoint_url)\n\n\ndef _normalize_domain(domain):\n    return domain if domain.startswith('.') else '.' + domain\n\n\ndef artifact_server_environment(namespace,\n                                cluster_domain,\n                                allowed_artifact_endpoints,\n                                http_base_url=\"\"):\n    return [\n        {\n            \"name\": \"MINIO_ACCESS_KEY\",\n            \"valueFrom\": {\n                \"secretKeyRef\": {\n                    \"key\": \"accesskey\",\n                    \"name\": \"mlpipeline-minio-artifact\"\n                }\n          \
+    \  }\n        },\n        {\n            \"name\": \"MINIO_SECRET_KEY\",\n            \"valueFrom\": {\n                \"secretKeyRef\": {\n                    \"key\": \"secretkey\",\n                    \"name\": \"mlpipeline-minio-artifact\"\n                }\n            }\n        },\n        {\n            \"name\": \"ML_PIPELINE_SERVICE_HOST\",\n            \"value\": f\"ml-pipeline.kubeflow{_normalize_domain(cluster_domain)}\"\n        },\n        {\n            \"name\": \"ML_PIPELINE_SERVICE_PORT\",\n            \"value\": \"8888\"\n        },\n        {\n            \"name\": \"FRONTEND_SERVER_NAMESPACE\",\n            \"value\": namespace,\n        },\n        {\n            \"name\": \"CLUSTER_DOMAIN\",\n            \"value\": cluster_domain,\n        },\n        {\n            \"name\": \"HTTP_BASE_URL\",\n            \"value\": http_base_url,\n        },\n        {\n            \"name\": \"ALLOWED_ARTIFACT_ENDPOINTS\",\n            \"value\": allowed_artifact_endpoints,\n\
+    \        },\n        # The shared UI server limits each user before proxying. With auth\n        # disabled here, a second limit would key every user by its address.\n        {\n            \"name\": \"ARTIFACTS_RATE_LIMIT_DISABLED\",\n            \"value\": \"true\",\n        },\n    ]\n\n\ndef create_iam_client():\n    # To interact with SeaweedFS user management. Region does not matter.\n    endpoint_url = os.environ.get(\"AWS_ENDPOINT_URL\")\n    if endpoint_url:\n        return session.create_client(\n            'iam', region_name='foobar', endpoint_url=endpoint_url)\n    return session.create_client('iam', region_name='foobar')\n\n\niam = create_iam_client()\n\n\ndef main():\n    settings = get_settings_from_env()\n    server = server_factory(**settings)\n    server.serve_forever()\n\n\ndef get_settings_from_env(controller_port=None,\n                          frontend_image=None,\n                          frontend_tag=None,\n                          disable_istio_sidecar=None,\n\
+    \                          artifacts_proxy_enabled=None,\n                          allowed_artifact_endpoints=None,\n                          artifact_retention_days=None,\n                          cluster_domain=None,\n                          object_store_host=None,\n                          http_base_url=None):\n    \"\"\"Returns a dict of settings from environment variables relevant to the\n    controller.\n\n    Environment settings can be overridden by passing them here as arguments.\n\n    Settings are pulled from the all-caps version of the setting name.  The\n    following defaults are used if those environment variables are not set\n    to enable backwards compatibility with previous versions of this script:\n        frontend_image: ghcr.io/kubeflow/kfp-frontend\n        frontend_tag: value of KFP_VERSION environment variable\n        disable_istio_sidecar: Required (no default)\n    \"\"\"\n    settings = dict()\n    settings[\"controller_port\"] = \\\n        controller_port\
+    \ or \\\n        os.environ.get(\"CONTROLLER_PORT\", \"8080\")\n\n    settings[\"frontend_image\"] = \\\n        frontend_image or \\\n        os.environ.get(\"FRONTEND_IMAGE\", \"ghcr.io/kubeflow/kfp-frontend\")\n\n    settings[\"artifacts_proxy_enabled\"] = \\\n        artifacts_proxy_enabled or \\\n        os.environ.get(\"ARTIFACTS_PROXY_ENABLED\", \"false\")\n\n    settings[\n        \"http_base_url\"] = http_base_url if http_base_url is not None else os.environ.get(\n            \"HTTP_BASE_URL\", \"\")\n\n    settings[\"allowed_artifact_endpoints\"] = \\\n        allowed_artifact_endpoints if allowed_artifact_endpoints is not None \\\n            else os.environ.get(\"ALLOWED_ARTIFACT_ENDPOINTS\", \"\")\n\n    settings[\"artifact_retention_days\"] = \\\n        artifact_retention_days or \\\n        os.environ.get(\"ARTIFACT_RETENTION_DAYS\", -1)\n\n    settings[\"cluster_domain\"] = \\\n        cluster_domain or \\\n        os.environ.get(\"CLUSTER_DOMAIN\", \".svc.cluster.local\"\
+    )\n\n    settings[\"object_store_host\"] = \\\n        object_store_host or \\\n        os.environ.get(\"OBJECT_STORE_HOST\", \"seaweedfs\")\n\n    # Look for specific tags for each image first, falling back to\n    # previously used KFP_VERSION environment variable for backwards\n    # compatibility\n    settings[\"frontend_tag\"] = \\\n        frontend_tag or \\\n        os.environ.get(\"FRONTEND_TAG\") or \\\n        os.environ[\"KFP_VERSION\"]\n\n    settings[\"disable_istio_sidecar\"] = \\\n        disable_istio_sidecar if disable_istio_sidecar is not None \\\n            else os.environ.get(\"DISABLE_ISTIO_SIDECAR\") == \"true\"\n\n    return settings\n\n\ndef server_factory(frontend_image,\n                   frontend_tag,\n                   disable_istio_sidecar,\n                   artifacts_proxy_enabled,\n                   artifact_retention_days,\n                   allowed_artifact_endpoints=\"\",\n                   cluster_domain=\".svc.cluster.local\",\n           \
+    \        object_store_host=\"seaweedfs\",\n                   url=\"\",\n                   controller_port=8080,\n                   http_base_url=\"\"):\n    \"\"\"Returns a ThreadingHTTPServer populated with Handler with customized\n    settings.\"\"\"\n\n    class Controller(BaseHTTPRequestHandler):\n\n        def upsert_lifecycle_policy(self, bucket_name, artifact_retention_days):\n            \"\"\"Configures or deletes the lifecycle policy based on the\n            artifact_retention_days string.\"\"\"\n            try:\n                retention_days = int(artifact_retention_days)\n            except ValueError:\n                print(\n                    f\"ERROR: ARTIFACT_RETENTION_DAYS value '{artifact_retention_days}' is not a valid integer. Aborting policy update.\"\n                )\n                return\n\n            # To disable lifecycle policy we need to delete it\n            if retention_days <= 0:\n                print(\n                    f\"ARTIFACT_RETENTION_DAYS\
+    \ is non-positive ({retention_days} days). Attempting to delete lifecycle policy.\"\n                )\n                try:\n                    response = s3.get_bucket_lifecycle_configuration(\n                        Bucket=bucket_name)\n                    # Check if there are any enabled rules\n                    has_enabled_rules = any(\n                        rule.get('Status') == 'Enabled'\n                        for rule in response.get('Rules', []))\n\n                    if has_enabled_rules:\n                        s3.delete_bucket_lifecycle(Bucket=bucket_name)\n                        print(\"Successfully deleted lifecycle policy.\")\n                    else:\n                        print(\"No enabled lifecycle rules found to delete.\")\n                except Exception:\n                    print(f\"Warning: No lifecycle policy exists\")\n                return\n\n            # Create/update lifecycle policy\n            life_cycle_policy = {\n                \"\
+    Rules\": [{\n                    \"Status\": \"Enabled\",\n                    \"Filter\": {\n                        \"Prefix\": \"private-artifacts\"\n                    },\n                    \"Expiration\": {\n                        \"Days\": retention_days\n                    },\n                    \"ID\": \"private-artifacts\",\n                },]\n            }\n            print('upsert_lifecycle_policy:', life_cycle_policy)\n\n            try:\n                api_response = s3.put_bucket_lifecycle_configuration(\n                    Bucket=bucket_name,\n                    LifecycleConfiguration=life_cycle_policy)\n                print('Lifecycle policy configured successfully:', api_response)\n            except Exception as exception:\n                if hasattr(exception,\n                           'response') and 'Error' in exception.response:\n                    print(\n                        f\"ERROR: Failed to configure lifecycle policy: {exception.response['Error']['Code']}\
+    \ - {exception}\"\n                    )\n                else:\n                    print(\n                        f\"ERROR: Failed to configure lifecycle policy: {exception}\"\n                    )\n\n        def ensure_bucket_list_policy(self, bucket_name):\n            \"\"\"Bucket-wide ListBucket isolation, keyed on ${aws:username}.\n\n            Top-level folder browsing is allowed for everyone; listing\n            deeper inside another namespace's private prefix is denied.\n            HeadBucket (KServe storage-initializer) is allowed. Set as a\n            bucket policy because the embedded user-policy engine is\n            Allow-only and cannot express Deny; SeaweedFS evaluates the\n            bucket policy before it.\n            \"\"\"\n            bucket_arn = f\"arn:aws:s3:::{bucket_name}\"\n            desired = {\n                \"Version\":\n                    \"2012-10-17\",\n                \"Statement\": [\n                    {\n                        \"\
+    Sid\": \"AllowOwnDeepList\",\n                        \"Effect\": \"Allow\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\": bucket_arn,\n                        \"Condition\": {\n                            \"StringLike\": {\n                                \"s3:prefix\": [\n                                    \"private-artifacts/${aws:username}/*\",\n                                    \"private/${aws:username}/*\",\n                                    \"artifacts/*\",\n                                    \"shared/*\",\n                                ]\n                            }\n                        },\n                    },\n                    {\n                        \"Sid\": \"AllowHeadBucket\",\n                        \"Effect\": \"Allow\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\"\
+    : bucket_arn,\n                        \"Condition\": {\n                            \"StringEquals\": {\n                                \"s3:RequestMethod\": \"HEAD\"\n                            }\n                        },\n                    },\n                    {\n                        \"Sid\": \"AllowTopLevelDelimitedBrowse\",\n                        \"Effect\": \"Allow\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\": bucket_arn,\n                        \"Condition\": {\n                            \"Null\": {\n                                \"s3:prefix\": \"true\"\n                            },\n                            \"StringEquals\": {\n                                \"s3:delimiter\": \"/\"\n                            },\n                        },\n                    },\n                    {\n                        \"Sid\": \"DenyOtherDeepList\",\n         \
+    \               \"Effect\": \"Deny\",\n                        \"Principal\": \"*\",\n                        \"Action\": \"s3:ListBucket\",\n                        \"Resource\": bucket_arn,\n                        \"Condition\": {\n                            \"StringLike\": {\n                                \"s3:prefix\": [\n                                    \"private-artifacts/*\", \"private/*\"\n                                ]\n                            },\n                            \"StringNotLike\": {\n                                \"s3:prefix\": [\n                                    \"private-artifacts/${aws:username}/*\",\n                                    \"private/${aws:username}/*\",\n                                ]\n                            },\n                        },\n                    },\n                ],\n            }\n            desired_json = json.dumps(desired, sort_keys=True)\n\n            try:\n                current = s3.get_bucket_policy(Bucket=bucket_name).get(\n\
+    \                    \"Policy\", \"\")\n                if current and json.dumps(\n                        json.loads(current), sort_keys=True) == desired_json:\n                    return\n            except Exception:\n                pass\n\n            try:\n                s3.put_bucket_policy(\n                    Bucket=bucket_name, Policy=json.dumps(desired))\n                print(\n                    f\"Set ListBucket isolation bucket policy on {bucket_name}\")\n            except Exception as exception:\n                if hasattr(exception,\n                           'response') and 'Error' in exception.response:\n                    print(\n                        f\"ERROR: Failed to set bucket policy: {exception.response['Error']['Code']} - {exception}\"\n                    )\n                else:\n                    print(f\"ERROR: Failed to set bucket policy: {exception}\")\n\n        # The namespace's store user's policy, exactly as upstream's profile\n       \
+    \ # controller sets it (render.sh asserts that), as a method: put on\n        # every sync, not only when the user is made, so a namespace made\n        # before gets it and a policy that goes is put back\n        # (components/kfp-multi-user/render.sh inserts this).\n        def ensure_user_policy(self, namespace):\n            # Per-user policy grants object access only. ListBucket scoping is\n            # handled by the bucket policy (ensure_bucket_list_policy) because\n            # the embedded user-policy engine is Allow-only and cannot Deny.\n            iam.put_user_policy(\n                UserName=namespace,\n                PolicyName=f\"KubeflowProject{namespace}\",\n                PolicyDocument=json.dumps({\n                    \"Version\":\n                        \"2012-10-17\",\n                    \"Statement\": [{\n                        \"Effect\":\n                            \"Allow\",\n                        \"Action\": [\n                            \"s3:Put*\"\
+    , \"s3:Get*\", \"s3:List*\",\n                            \"s3:DeleteObject\"\n                        ],\n                        \"Resource\": [\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/artifacts/*\",\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/private-artifacts/{namespace}/*\",\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/private/{namespace}/*\",\n                            f\"arn:aws:s3:::{S3_BUCKET_NAME}/shared/*\",\n                        ]\n                    }]\n                }))\n\n        def sync(self, parent, attachments):\n            # parent is a namespace\n            namespace = parent.get(\"metadata\", {}).get(\"name\")\n\n            pipeline_enabled = parent.get(\"metadata\", {}).get(\n                \"labels\", {}).get(\"pipelines.kubeflow.org/enabled\")\n\n            if pipeline_enabled != \"true\":\n                return {\"status\": {}, \"attachments\": []}\n\n            self.ensure_bucket_list_policy(S3_BUCKET_NAME)\n\
+    \n            # Compute status based on observed state.\n            desired_status = {\n                \"kubeflow-pipelines-ready\":\n                    len(attachments[\"Secret.v1\"]) == 1 and\n                    len(attachments[\"ConfigMap.v1\"]) == 3 and\n                    len(attachments[\"Deployment.apps/v1\"]) ==\n                    (1 if artifacts_proxy_enabled.lower() == \"true\" else 0) and\n                    len(attachments[\"Service.v1\"]) ==\n                    (1 if artifacts_proxy_enabled.lower() == \"true\" else 0) and\n                    \"True\" or \"False\"\n            }\n\n            # Generate the desired attachment object(s).\n            desired_resources = [\n                {\n                    \"apiVersion\": \"v1\",\n                    \"kind\": \"ConfigMap\",\n                    \"metadata\": {\n                        \"name\": \"kfp-launcher\",\n                        \"namespace\": namespace,\n                    },\n                  \
+    \  \"data\": {\n                        \"defaultPipelineRoot\":\n                            f\"minio://{S3_BUCKET_NAME}/private-artifacts/{namespace}/v2/artifacts\",\n                        \"clusterDomain\":\n                            cluster_domain,\n                    },\n                },\n                {\n                    \"apiVersion\": \"v1\",\n                    \"kind\": \"ConfigMap\",\n                    \"metadata\": {\n                        \"name\": \"metadata-grpc-configmap\",\n                        \"namespace\": namespace,\n                    },\n                    \"data\": {\n                        \"METADATA_GRPC_SERVICE_HOST\":\n                            \"metadata-grpc-service.kubeflow\",\n                        \"METADATA_GRPC_SERVICE_PORT\":\n                            \"8080\",\n                    },\n                },\n                {\n                    \"apiVersion\": \"v1\",\n                    \"kind\": \"ConfigMap\",\n    \
+    \                \"metadata\": {\n                        \"name\": \"artifact-repositories\",\n                        \"namespace\": namespace,\n                        \"annotations\": {\n                            \"workflows.argoproj.io/default-artifact-repository\":\n                                \"default-namespaced\"\n                        }\n                    },\n                    \"data\": {\n                        \"default-namespaced\":\n                            json.dumps({\n                                \"archiveLogs\": True,\n                                \"s3\": {\n                                    \"endpoint\":\n                                        f\"{object_store_host}.kubeflow{_normalize_domain(cluster_domain)}:9000\",\n                                    \"bucket\":\n                                        S3_BUCKET_NAME,\n                                    \"keyFormat\":\n                                        f\"private-artifacts/{namespace}/{{{{workflow.name}}}}/{{{{workflow.creationTimestamp.Y}}}}/{{{{workflow.creationTimestamp.m}}}}/{{{{workflow.creationTimestamp.d}}}}/{{{{pod.name}}}}\"\
+    ,\n                                    \"insecure\":\n                                        True,\n                                    \"accessKeySecret\": {\n                                        \"name\": \"mlpipeline-minio-artifact\",\n                                        \"key\": \"accesskey\",\n                                    },\n                                    \"secretKeySecret\": {\n                                        \"name\": \"mlpipeline-minio-artifact\",\n                                        \"key\": \"secretkey\",\n                                    }\n                                }\n                            })\n                    }\n                },\n            ]\n\n            # Add artifact fetcher related resources if enabled\n            if artifacts_proxy_enabled.lower() == \"true\":\n                desired_resources.extend([\n                    {\n                        \"apiVersion\": \"apps/v1\",\n                        \"kind\"\
+    : \"Deployment\",\n                        \"metadata\": {\n                            \"labels\": {\n                                \"app\": \"ml-pipeline-ui-artifact\"\n                            },\n                            \"name\": \"ml-pipeline-ui-artifact\",\n                            \"namespace\": namespace,\n                        },\n                        \"spec\": {\n                            \"selector\": {\n                                \"matchLabels\": {\n                                    \"app\": \"ml-pipeline-ui-artifact\"\n                                }\n                            },\n                            \"template\": {\n                                \"metadata\": {\n                                    \"labels\": {\n                                        \"app\": \"ml-pipeline-ui-artifact\"\n                                    },\n                                    \"annotations\": {\n                                        **({\n \
+    \                                           \"sidecar.istio.io/inject\": \"false\"\n                                        } if disable_istio_sidecar else {}),\n                                        \"kubeflow-pipelines/image-spec-hash\":\n                                            hashlib.sha256(\n                                                f\"{frontend_image}:{frontend_tag}\"\n                                                .encode()).hexdigest()[:16],\n                                    },\n                                },\n                                \"spec\": {\n                                    \"containers\": [{\n                                        \"name\":\n                                            \"ml-pipeline-ui-artifact\",\n                                        \"image\":\n                                            f\"{frontend_image}:{frontend_tag}\",\n                                        \"imagePullPolicy\":\n                              \
+    \              \"IfNotPresent\",\n                                        \"ports\": [{\n                                            \"containerPort\": 3000\n                                        }],\n                                        \"env\":\n                                            artifact_server_environment(\n                                                namespace,\n                                                cluster_domain,\n                                                allowed_artifact_endpoints,\n                                                http_base_url,\n                                            ),\n                                        \"resources\": {\n                                            \"requests\": {\n                                                \"cpu\": \"10m\",\n                                                \"memory\": \"70Mi\"\n                                            },\n                                            \"limits\"\
+    : {\n                                                \"cpu\": \"100m\",\n                                                \"memory\": \"500Mi\"\n                                            },\n                                        }\n                                    }],\n                                    \"serviceAccountName\": \"default-editor\"\n                                }\n                            }\n                        }\n                    },\n                    {\n                        \"apiVersion\": \"v1\",\n                        \"kind\": \"Service\",\n                        \"metadata\": {\n                            \"name\": \"ml-pipeline-ui-artifact\",\n                            \"namespace\": namespace,\n                            \"labels\": {\n                                \"app\": \"ml-pipeline-ui-artifact\"\n                            }\n                        },\n                        \"spec\": {\n                            \"ports\"\
+    : [{\n                                \"name\":\n                                    \"http\",  # name is required to let istio understand request protocol\n                                \"port\": 80,\n                                \"protocol\": \"TCP\",\n                                \"targetPort\": 3000\n                            }],\n                            \"selector\": {\n                                \"app\": \"ml-pipeline-ui-artifact\"\n                            }\n                        }\n                    },\n                ])\n\n            print('Received request:\\n', json.dumps(parent, sort_keys=True))\n            print('Desired resources except secrets:\\n',\n                  json.dumps(desired_resources, sort_keys=True))\n\n            # Moved after the print argument because this is sensitive data.\n\n            # Check if secret is already there when the controller made the request. If yes, then\n            # use it. Else create a new credentials\
+    \ on seaweedfs for the namespace.\n            if s3_secret := attachments[\"Secret.v1\"].get(\n                    f\"{namespace}/mlpipeline-minio-artifact\"):\n                desired_resources.append(s3_secret)\n                print('Using existing secret')\n                self.ensure_user_policy(namespace)\n            else:\n                print('Creating new access key.')\n                s3_access_key = iam.create_access_key(UserName=namespace)\n\n                # Per-user policy grants object access only. ListBucket scoping is\n                # handled by the bucket policy (ensure_bucket_list_policy) because\n                # the embedded user-policy engine is Allow-only and cannot Deny.\n                self.ensure_user_policy(namespace)\n\n                self.ensure_bucket_list_policy(S3_BUCKET_NAME)\n\n                self.upsert_lifecycle_policy(S3_BUCKET_NAME,\n                                             artifact_retention_days)\n\n                desired_resources.insert(\n\
+    \                    0, {\n                        \"apiVersion\": \"v1\",\n                        \"kind\": \"Secret\",\n                        \"metadata\": {\n                            \"name\": \"mlpipeline-minio-artifact\",\n                            \"namespace\": namespace,\n                        },\n                        \"data\": {\n                            \"accesskey\":\n                                base64.b64encode(s3_access_key[\"AccessKey\"]\n                                                 [\"AccessKeyId\"].encode('utf-8')\n                                                ).decode(\"utf-8\"),\n                            \"secretkey\":\n                                base64.b64encode(\n                                    s3_access_key[\"AccessKey\"]\n                                    [\"SecretAccessKey\"].encode('utf-8')\n                                ).decode(\"utf-8\"),\n                        },\n                    })\n\n            return {\"\
+    status\": desired_status, \"attachments\": desired_resources}\n\n        def do_GET(self):\n            # Liveness/readiness endpoint; must not call external services.\n            if self.path.split(\"?\", 1)[0] == HEALTHZ_PATH:\n                self.send_response(200)\n                self.send_header(\"Content-type\", \"text/plain\")\n                self.end_headers()\n                self.wfile.write(b\"ok\")\n            else:\n                self.send_error(404)\n\n        def log_request(self, code=\"-\", size=\"-\"):\n            # Skip probe requests so they don't flood the controller logs.\n            # Malformed requests are logged before `command`/`path` are set.\n            is_probe = (\n                getattr(self, \"command\", None) == \"GET\" and\n                getattr(self, \"path\", \"\").split(\"?\", 1)[0] == HEALTHZ_PATH)\n            if not is_probe:\n                super().log_request(code, size)\n\n        def do_POST(self):\n            # Serve the sync()\
+    \ function as a JSON webhook.\n            observed = json.loads(\n                self.rfile.read(int(self.headers.get(\"content-length\"))))\n            desired = self.sync(observed[\"object\"], observed[\"attachments\"])\n\n            self.send_response(200)\n            self.send_header(\"Content-type\", \"application/json\")\n            self.end_headers()\n            self.wfile.write(bytes(json.dumps(desired), 'utf-8'))\n\n    return ThreadingHTTPServer((url, int(controller_port)), Controller)\n\n\nif __name__ == \"__main__\":\n    main()\n"
 kind: ConfigMap
 metadata:
   labels:
@@ -862,7 +972,7 @@ metadata:
 ---
 apiVersion: v1
 data:
-  kubeflow_pipelines_version: v2.16.1
+  kubeflow_pipelines_version: v2.18.0
 kind: ConfigMap
 metadata:
   labels:
@@ -926,26 +1036,35 @@ metadata:
 ---
 apiVersion: v1
 data:
+  ALLOWED_ARTIFACT_ENDPOINTS: ''
+  ARCHIVED_RUNS_RETENTION_TIME: ''
   ARTIFACT_RETENTION_DAYS: '-1'
   ARTIFACTS_PROXY_ENABLED: 'true'
   BLOCK_V1_PIPELINES: 'true'
   ConMaxLifeTime: 120s
   DEFAULT_CACHE_STALENESS: ''
+  DRIVER_POD_ANNOTATIONS: ''
+  DRIVER_POD_LABELS: ''
+  HTTP_BASE_URL: ''
   LOG_LEVEL: info
   MAXIMUM_CACHE_STALENESS: ''
+  RUNS_GC_BATCH_SIZE: '100'
+  RUNS_GC_INTERVAL: 6h
+  RUNS_RETENTION_TIME: ''
+  USERID_HEADER: kubeflow-userid
+  USERID_PREFIX: ''
   V1_ALLOWED_NAMESPACES: ''
   appName: pipeline
-  appVersion: 2.16.1
+  appVersion: 2.18.0
   autoUpdatePipelineDefaultVersion: 'true'
   bucketName: mlpipeline
   cacheDb: cachedb
-  cacheImage: ghcr.io/containerd/busybox
+  cacheImage: mirror.gcr.io/library/alpine:3.23.7@sha256:ff7f0c727dd796aa36787bfcd9a64bf35a6ce72a73451b3359fde849b6703d63
   cacheNodeRestrictions: 'false'
   cronScheduleTimezone: UTC
-  dbHost: mysql
-  dbPort: '3306'
   dbType: mysql
   defaultPipelineRoot: ''
+  defaultSecurityContextHostUsers: ''
   defaultSecurityContextRunAsGroup: ''
   defaultSecurityContextRunAsNonRoot: ''
   defaultSecurityContextRunAsUser: ''
@@ -977,9 +1096,10 @@ metadata:
 ---
 apiVersion: v1
 data:
-  artifactRepository: "archiveLogs: true\ns3:\n  endpoint: \"seaweedfs.kubeflow:9000\"\n  bucket: \"mlpipeline\"\n  # keyFormat is a format pattern to define how artifacts will be organized in a bucket.\n  # It can reference workflow metadata variables such as workflow.namespace, workflow.name,\n  # pod.name. Can also use strftime formating of workflow.creationTimestamp so that workflow\n  # artifacts can be organized by date. If omitted, will use `{{workflow.name}}/{{pod.name}}`,\n  # which has potential for have collisions, because names do not guarantee they are unique\n  # over the lifetime of the cluster.\n  # Refer to https://kubernetes.io/docs/concepts/overview/working-with-objects/names/.\n  #\n  # The following format looks like:\n  # artifacts/my-workflow-abc123/2018/08/23/my-workflow-abc123-1234567890\n  # Adding date into the path greatly reduces the chance of {{pod.name}} collision.\n  keyFormat: \"private-artifacts/{{workflow.namespace}}/{{workflow.name}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{pod.name}}\"\
+  artifactRepository: "archiveLogs: true\ns3:\n  endpoint: \"seaweedfs.kubeflow.svc:9000\"\n  bucket: \"mlpipeline\"\n  # keyFormat is a format pattern to define how artifacts will be organized in a bucket.\n  # It can reference workflow metadata variables such as workflow.namespace, workflow.name,\n  # pod.name. Can also use strftime formating of workflow.creationTimestamp so that workflow\n  # artifacts can be organized by date. If omitted, will use `{{workflow.name}}/{{pod.name}}`,\n  # which has potential for have collisions, because names do not guarantee they are unique\n  # over the lifetime of the cluster.\n  # Refer to https://kubernetes.io/docs/concepts/overview/working-with-objects/names/.\n  #\n  # The following format looks like:\n  # artifacts/my-workflow-abc123/2018/08/23/my-workflow-abc123-1234567890\n  # Adding date into the path greatly reduces the chance of {{pod.name}} collision.\n  keyFormat: \"private-artifacts/{{workflow.namespace}}/{{workflow.name}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{pod.name}}\"\
     \n  insecure: true\n  accessKeySecret:\n    name: mlpipeline-minio-artifact\n    key: accesskey\n  secretKeySecret:\n    name: mlpipeline-minio-artifact\n    key: secretkey\n"
   executor: "imagePullPolicy: IfNotPresent\nsecurityContext:\n  runAsNonRoot: true\n  runAsUser: 65532\n  allowPrivilegeEscalation: false\n  capabilities:\n    drop:\n      - ALL\n  seccompProfile:\n    type: RuntimeDefault\n"
+  workflowDefaults: "spec:\n  ttlStrategy:\n    secondsAfterCompletion: 3600\n    secondsAfterSuccess: 3600\n    secondsAfterFailure: 3600\n  templateDefaults:\n    retryStrategy:\n      limit: '2'\n      retryPolicy: OnError\n"
 kind: ConfigMap
 metadata:
   labels:
@@ -1297,12 +1417,12 @@ spec:
         - name: DBCONFIG_HOST_NAME
           valueFrom:
             configMapKeyRef:
-              key: dbHost
+              key: mysqlHost
               name: pipeline-install-config
         - name: DBCONFIG_PORT
           valueFrom:
             configMapKeyRef:
-              key: dbPort
+              key: mysqlPort
               name: pipeline-install-config
         - name: DBCONFIG_USER
           valueFrom:
@@ -1316,7 +1436,7 @@ spec:
               name: mysql-secret
         - name: WEBHOOK_PORT
           value: '8443'
-        image: ghcr.io/kubeflow/kfp-cache-server:2.16.1
+        image: ghcr.io/kubeflow/kfp-cache-server:2.18.0
         imagePullPolicy: Always
         name: server
         ports:
@@ -1373,7 +1493,7 @@ spec:
         application-crd-id: kubeflow-pipelines
         sidecar.istio.io/inject: 'false'
       annotations:
-        homelab.dagship.io/config-sha256: 33aff6a895ce1f52dcb1425cd9b9917d8d56146dbcc3ca00037c8d91ad0bdd0b
+        homelab.dagship.io/config-sha256: a23ab9d5b6b6226af2524e0c0cd667041feefbda17387b8344c9fe0ec0707af4
     spec:
       containers:
       - command:
@@ -1413,6 +1533,18 @@ spec:
               key: ARTIFACTS_PROXY_ENABLED
               name: pipeline-install-config
               optional: true
+        - name: HTTP_BASE_URL
+          valueFrom:
+            configMapKeyRef:
+              key: HTTP_BASE_URL
+              name: pipeline-install-config
+              optional: true
+        - name: ALLOWED_ARTIFACT_ENDPOINTS
+          valueFrom:
+            configMapKeyRef:
+              key: ALLOWED_ARTIFACT_ENDPOINTS
+              name: pipeline-install-config
+              optional: true
         - name: OBJECT_STORE_HOST
           value: seaweedfs
         - name: ARTIFACT_RETENTION_DAYS
@@ -1423,10 +1555,24 @@ spec:
         envFrom:
         - configMapRef:
             name: kubeflow-pipelines-profile-controller-env
-        image: docker.io/alpine/k8s:1.32.3
+        image: docker.io/alpine/k8s:1.37.1
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 3
+          periodSeconds: 5
+          timeoutSeconds: 2
         name: profile-controller
         ports:
         - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 3
+          periodSeconds: 5
+          timeoutSeconds: 2
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -1473,13 +1619,27 @@ spec:
       containers:
       - args:
         - /etc/envoy/envoy-config.yaml
-        image: ghcr.io/kubeflow/kfp-metadata-envoy:2.16.1
+        image: ghcr.io/kubeflow/kfp-metadata-envoy:2.18.0
+        livenessProbe:
+          httpGet:
+            path: /server_info
+            port: envoy-admin
+          initialDelaySeconds: 3
+          periodSeconds: 5
+          timeoutSeconds: 2
         name: container
         ports:
         - containerPort: 9090
           name: md-envoy
         - containerPort: 9901
           name: envoy-admin
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: envoy-admin
+          initialDelaySeconds: 3
+          periodSeconds: 5
+          timeoutSeconds: 2
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -1553,12 +1713,12 @@ spec:
         - name: MYSQL_HOST
           valueFrom:
             configMapKeyRef:
-              key: dbHost
+              key: mysqlHost
               name: pipeline-install-config
         - name: MYSQL_PORT
           valueFrom:
             configMapKeyRef:
-              key: dbPort
+              key: mysqlPort
               name: pipeline-install-config
         image: gcr.io/tfx-oss-public/ml_metadata_store_server:1.14.0
         livenessProbe:
@@ -1583,6 +1743,41 @@ spec:
             drop:
             - ALL
           runAsGroup: 0
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+      initContainers:
+      - args:
+        - "if [ -z \"${WAIT_HOST}\" ] || [ -z \"${WAIT_PORT}\" ]; then\n  echo \"ERROR: WAIT_HOST or WAIT_PORT is not set.\"\n  exit 1\nfi\nMAX_RETRIES=60; i=0\nwhile ! nc -z -w 2 \"${WAIT_HOST}\" \"${WAIT_PORT}\"; do\n  i=$((i+1))\n  if [ \"$i\" -ge \"$MAX_RETRIES\" ]; then\n    echo \"ERROR: Timed out waiting for ${WAIT_HOST}:${WAIT_PORT} after ${MAX_RETRIES} attempts.\"\n    exit 1\n  fi\n  echo \"Waiting for ${WAIT_HOST}:${WAIT_PORT} (attempt ${i}/${MAX_RETRIES})...\"\n  sleep 5\ndone\n"
+        command:
+        - /bin/sh
+        - -ec
+        env:
+        - name: WAIT_HOST
+          valueFrom:
+            configMapKeyRef:
+              key: mysqlHost
+              name: pipeline-install-config
+        - name: WAIT_PORT
+          valueFrom:
+            configMapKeyRef:
+              key: mysqlPort
+              name: pipeline-install-config
+        image: docker.io/alpine:3.23
+        name: wait-for-database
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
           runAsNonRoot: true
           runAsUser: 1000
           seccompProfile:
@@ -1623,7 +1818,7 @@ spec:
       - env:
         - name: NAMESPACE_TO_WATCH
           value: ''
-        image: ghcr.io/kubeflow/kfp-metadata-writer:2.16.1
+        image: ghcr.io/kubeflow/kfp-metadata-writer:2.18.0
         name: main
         securityContext:
           allowPrivilegeEscalation: false
@@ -1631,6 +1826,35 @@ spec:
             drop:
             - ALL
           runAsGroup: 0
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+      initContainers:
+      - args:
+        - "if [ -z \"${WAIT_HOST}\" ] || [ -z \"${WAIT_PORT}\" ]; then\n  echo \"ERROR: WAIT_HOST or WAIT_PORT is not set.\"\n  exit 1\nfi\nMAX_RETRIES=60; i=0\nwhile ! nc -z -w 2 \"${WAIT_HOST}\" \"${WAIT_PORT}\"; do\n  i=$((i+1))\n  if [ \"$i\" -ge \"$MAX_RETRIES\" ]; then\n    echo \"ERROR: Timed out waiting for ${WAIT_HOST}:${WAIT_PORT} after ${MAX_RETRIES} attempts.\"\n    exit 1\n  fi\n  echo \"Waiting for ${WAIT_HOST}:${WAIT_PORT} (attempt ${i}/${MAX_RETRIES})...\"\n  sleep 5\ndone\n"
+        command:
+        - /bin/sh
+        - -ec
+        env:
+        - name: WAIT_HOST
+          value: metadata-grpc-service
+        - name: WAIT_PORT
+          value: '8080'
+        image: docker.io/alpine:3.23
+        name: wait-for-metadata-grpc
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
           runAsNonRoot: true
           runAsUser: 1000
           seccompProfile:
@@ -1672,9 +1896,17 @@ spec:
       containers:
       - env:
         - name: KUBEFLOW_USERID_HEADER
-          value: kubeflow-userid
+          valueFrom:
+            configMapKeyRef:
+              key: USERID_HEADER
+              name: pipeline-install-config
+              optional: true
         - name: KUBEFLOW_USERID_PREFIX
-          value: ''
+          valueFrom:
+            configMapKeyRef:
+              key: USERID_PREFIX
+              name: pipeline-install-config
+              optional: true
         - name: PUBLISH_LOGS
           value: 'true'
         - name: LOG_LEVEL
@@ -1686,6 +1918,15 @@ spec:
             configMapKeyRef:
               key: autoUpdatePipelineDefaultVersion
               name: pipeline-install-config
+        - name: CRON_SCHEDULE_TIMEZONE
+          valueFrom:
+            configMapKeyRef:
+              key: cronScheduleTimezone
+              name: pipeline-install-config
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -1721,12 +1962,12 @@ spec:
         - name: DBCONFIG_HOST
           valueFrom:
             configMapKeyRef:
-              key: dbHost
+              key: mysqlHost
               name: pipeline-install-config
         - name: DBCONFIG_PORT
           valueFrom:
             configMapKeyRef:
-              key: dbPort
+              key: mysqlPort
               name: pipeline-install-config
         - name: DBCONFIG_CONMAXLIFETIME
           valueFrom:
@@ -1774,9 +2015,9 @@ spec:
               key: secretkey
               name: mlpipeline-minio-artifact
         - name: V2_DRIVER_IMAGE
-          value: ghcr.io/kubeflow/kfp-driver:2.16.1
+          value: ghcr.io/kubeflow/kfp-driver:2.18.0
         - name: V2_LAUNCHER_IMAGE
-          value: ghcr.io/kubeflow/kfp-launcher:2.16.1
+          value: ghcr.io/kubeflow/kfp-launcher:2.18.0
         - name: COMPILED_PIPELINE_SPEC_PATCH
           value: '{}'
         - name: DEFAULT_SECURITY_CONTEXT_RUN_AS_USER
@@ -1797,6 +2038,12 @@ spec:
               key: defaultSecurityContextRunAsNonRoot
               name: pipeline-install-config
               optional: true
+        - name: DEFAULT_SECURITY_CONTEXT_HOST_USERS
+          valueFrom:
+            configMapKeyRef:
+              key: defaultSecurityContextHostUsers
+              name: pipeline-install-config
+              optional: true
         - name: BLOCK_V1_PIPELINES
           valueFrom:
             configMapKeyRef:
@@ -1809,10 +2056,46 @@ spec:
               key: V1_ALLOWED_NAMESPACES
               name: pipeline-install-config
               optional: true
+        - name: DRIVER_POD_LABELS
+          valueFrom:
+            configMapKeyRef:
+              key: DRIVER_POD_LABELS
+              name: pipeline-install-config
+              optional: true
+        - name: DRIVER_POD_ANNOTATIONS
+          valueFrom:
+            configMapKeyRef:
+              key: DRIVER_POD_ANNOTATIONS
+              name: pipeline-install-config
+              optional: true
+        - name: RUNS_RETENTION_TIME
+          valueFrom:
+            configMapKeyRef:
+              key: RUNS_RETENTION_TIME
+              name: pipeline-install-config
+              optional: true
+        - name: ARCHIVED_RUNS_RETENTION_TIME
+          valueFrom:
+            configMapKeyRef:
+              key: ARCHIVED_RUNS_RETENTION_TIME
+              name: pipeline-install-config
+              optional: true
+        - name: RUNS_GC_INTERVAL
+          valueFrom:
+            configMapKeyRef:
+              key: RUNS_GC_INTERVAL
+              name: pipeline-install-config
+              optional: true
+        - name: RUNS_GC_BATCH_SIZE
+          valueFrom:
+            configMapKeyRef:
+              key: RUNS_GC_BATCH_SIZE
+              name: pipeline-install-config
+              optional: true
         envFrom:
         - configMapRef:
             name: pipeline-api-server-config
-        image: ghcr.io/kubeflow/kfp-api-server:2.16.1
+        image: ghcr.io/kubeflow/kfp-api-server:2.18.0
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -1855,11 +2138,83 @@ spec:
             port: 8888
           periodSeconds: 5
           timeoutSeconds: 2
+        volumeMounts:
+        - mountPath: /etc/mlflow-tracking-ca
+          name: mlflow-tracking-ca
+          readOnly: true
+      initContainers:
+      - args:
+        - "if [ -z \"${WAIT_HOST}\" ] || [ -z \"${WAIT_PORT}\" ]; then\n  echo \"ERROR: WAIT_HOST or WAIT_PORT is not set.\"\n  exit 1\nfi\nMAX_RETRIES=60; i=0\nwhile ! nc -z -w 2 \"${WAIT_HOST}\" \"${WAIT_PORT}\"; do\n  i=$((i+1))\n  if [ \"$i\" -ge \"$MAX_RETRIES\" ]; then\n    echo \"ERROR: Timed out waiting for ${WAIT_HOST}:${WAIT_PORT} after ${MAX_RETRIES} attempts.\"\n    exit 1\n  fi\n  echo \"Waiting for ${WAIT_HOST}:${WAIT_PORT} (attempt ${i}/${MAX_RETRIES})...\"\n  sleep 5\ndone\n"
+        command:
+        - /bin/sh
+        - -ec
+        env:
+        - name: WAIT_HOST
+          valueFrom:
+            configMapKeyRef:
+              key: mysqlHost
+              name: pipeline-install-config
+        - name: WAIT_PORT
+          valueFrom:
+            configMapKeyRef:
+              key: mysqlPort
+              name: pipeline-install-config
+        image: docker.io/alpine:3.23
+        name: wait-for-database
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
+      - args:
+        - "if [ -z \"${WAIT_HOST}\" ] || [ -z \"${WAIT_PORT}\" ]; then\n  echo \"ERROR: WAIT_HOST or WAIT_PORT is not set.\"\n  exit 1\nfi\nMAX_RETRIES=60; i=0\nwhile ! nc -z -w 2 \"${WAIT_HOST}\" \"${WAIT_PORT}\"; do\n  i=$((i+1))\n  if [ \"$i\" -ge \"$MAX_RETRIES\" ]; then\n    echo \"ERROR: Timed out waiting for ${WAIT_HOST}:${WAIT_PORT} after ${MAX_RETRIES} attempts.\"\n    exit 1\n  fi\n  echo \"Waiting for ${WAIT_HOST}:${WAIT_PORT} (attempt ${i}/${MAX_RETRIES})...\"\n  sleep 5\ndone\n"
+        command:
+        - /bin/sh
+        - -ec
+        env:
+        - name: WAIT_HOST
+          value: metadata-grpc-service
+        - name: WAIT_PORT
+          value: '8080'
+        image: docker.io/alpine:3.23
+        name: wait-for-metadata-grpc
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       serviceAccountName: ml-pipeline
+      volumes:
+      - configMap:
+          name: mlflow-tracking-ca
+          optional: true
+        name: mlflow-tracking-ca
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1898,7 +2253,7 @@ spec:
           value: '2'
         - name: LOG_LEVEL
           value: info
-        image: ghcr.io/kubeflow/kfp-persistence-agent:2.16.1
+        image: ghcr.io/kubeflow/kfp-persistence-agent:2.18.0
         imagePullPolicy: IfNotPresent
         name: ml-pipeline-persistenceagent
         resources:
@@ -1918,6 +2273,35 @@ spec:
         volumeMounts:
         - mountPath: /var/run/secrets/kubeflow/tokens
           name: persistenceagent-sa-token
+      initContainers:
+      - args:
+        - "if [ -z \"${WAIT_HOST}\" ] || [ -z \"${WAIT_PORT}\" ]; then\n  echo \"ERROR: WAIT_HOST or WAIT_PORT is not set.\"\n  exit 1\nfi\nMAX_RETRIES=60; i=0\nwhile ! nc -z -w 2 \"${WAIT_HOST}\" \"${WAIT_PORT}\"; do\n  i=$((i+1))\n  if [ \"$i\" -ge \"$MAX_RETRIES\" ]; then\n    echo \"ERROR: Timed out waiting for ${WAIT_HOST}:${WAIT_PORT} after ${MAX_RETRIES} attempts.\"\n    exit 1\n  fi\n  echo \"Waiting for ${WAIT_HOST}:${WAIT_PORT} (attempt ${i}/${MAX_RETRIES})...\"\n  sleep 5\ndone\n"
+        command:
+        - /bin/sh
+        - -ec
+        env:
+        - name: WAIT_HOST
+          value: ml-pipeline
+        - name: WAIT_PORT
+          value: '8888'
+        image: docker.io/alpine:3.23
+        name: wait-for-ml-pipeline
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -1961,8 +2345,26 @@ spec:
     spec:
       containers:
       - env:
+        - name: MULTIUSER
+          value: 'true'
         - name: NAMESPACE
           value: ''
+        - name: NAMESPACE_SELF
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: USER_IDENTITY_HEADER
+          valueFrom:
+            configMapKeyRef:
+              key: USERID_HEADER
+              name: pipeline-install-config
+              optional: true
+        - name: SERVICE_ACCOUNT_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.serviceAccountName
+        - name: USER_IDENTITY_VALUE
+          value: system:serviceaccount:$(NAMESPACE_SELF):$(SERVICE_ACCOUNT_NAME)
         - name: METRICS_PORT
           value: '9090'
         - name: CLIENT_QPS
@@ -1973,12 +2375,20 @@ spec:
           value: '20'
         - name: LOG_LEVEL
           value: info
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
         - name: CRON_SCHEDULE_TIMEZONE
           valueFrom:
             configMapKeyRef:
               key: cronScheduleTimezone
               name: pipeline-install-config
-        image: ghcr.io/kubeflow/kfp-scheduled-workflow-controller:2.16.1
+        image: ghcr.io/kubeflow/kfp-scheduled-workflow-controller:2.18.0
         imagePullPolicy: IfNotPresent
         name: ml-pipeline-scheduledworkflow
         ports:
@@ -1997,6 +2407,35 @@ spec:
         volumeMounts:
         - mountPath: /var/run/secrets/kubeflow/tokens
           name: scheduledworkflow-sa-token
+      initContainers:
+      - args:
+        - "if [ -z \"${WAIT_HOST}\" ] || [ -z \"${WAIT_PORT}\" ]; then\n  echo \"ERROR: WAIT_HOST or WAIT_PORT is not set.\"\n  exit 1\nfi\nMAX_RETRIES=60; i=0\nwhile ! nc -z -w 2 \"${WAIT_HOST}\" \"${WAIT_PORT}\"; do\n  i=$((i+1))\n  if [ \"$i\" -ge \"$MAX_RETRIES\" ]; then\n    echo \"ERROR: Timed out waiting for ${WAIT_HOST}:${WAIT_PORT} after ${MAX_RETRIES} attempts.\"\n    exit 1\n  fi\n  echo \"Waiting for ${WAIT_HOST}:${WAIT_PORT} (attempt ${i}/${MAX_RETRIES})...\"\n  sleep 5\ndone\n"
+        command:
+        - /bin/sh
+        - -ec
+        env:
+        - name: WAIT_HOST
+          value: ml-pipeline
+        - name: WAIT_PORT
+          value: '8888'
+        image: docker.io/alpine:3.23
+        name: wait-for-ml-pipeline
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 10m
+            memory: 16Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 1000
+          seccompProfile:
+            type: RuntimeDefault
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -2028,6 +2467,8 @@ spec:
       app.kubernetes.io/component: ml-pipeline
       app.kubernetes.io/name: kubeflow-pipelines
       application-crd-id: kubeflow-pipelines
+  strategy:
+    type: Recreate
   template:
     metadata:
       annotations:
@@ -2057,9 +2498,22 @@ spec:
         - name: ENABLE_AUTHZ
           value: 'true'
         - name: KUBEFLOW_USERID_HEADER
-          value: kubeflow-userid
+          valueFrom:
+            configMapKeyRef:
+              key: USERID_HEADER
+              name: pipeline-install-config
+              optional: true
         - name: KUBEFLOW_USERID_PREFIX
-          value: ''
+          valueFrom:
+            configMapKeyRef:
+              key: USERID_PREFIX
+              name: pipeline-install-config
+              optional: true
+        - name: TENSORBOARD_PROXY_SIGNING_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: signing-secret
+              name: ml-pipeline-ui-tensorboard-proxy
         - name: MINIO_NAMESPACE
           valueFrom:
             fieldRef:
@@ -2074,13 +2528,37 @@ spec:
           value: 'true'
         - name: DISABLE_GKE_METADATA
           value: 'true'
+        - name: ARTIFACT_NAMESPACE_OWNERSHIP_MODE
+          valueFrom:
+            configMapKeyRef:
+              key: ARTIFACT_NAMESPACE_OWNERSHIP_MODE
+              name: pipeline-install-config
+              optional: true
+        - name: ARTIFACT_NAMESPACE_KEY_PREFIX
+          valueFrom:
+            configMapKeyRef:
+              key: ARTIFACT_NAMESPACE_KEY_PREFIX
+              name: pipeline-install-config
+              optional: true
         - name: CLUSTER_DOMAIN
           valueFrom:
             configMapKeyRef:
               key: CLUSTER_DOMAIN
               name: pipeline-install-config
               optional: true
-        image: ghcr.io/kubeflow/kfp-frontend:2.16.1
+        - name: HTTP_BASE_URL
+          valueFrom:
+            configMapKeyRef:
+              key: HTTP_BASE_URL
+              name: pipeline-install-config
+              optional: true
+        - name: ALLOWED_ARTIFACT_ENDPOINTS
+          valueFrom:
+            configMapKeyRef:
+              key: ALLOWED_ARTIFACT_ENDPOINTS
+              name: pipeline-install-config
+              optional: true
+        image: ghcr.io/kubeflow/kfp-frontend:2.18.0
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -2160,7 +2638,7 @@ spec:
           value: ''
         - name: MAX_NUM_VIEWERS
           value: '50'
-        image: ghcr.io/kubeflow/kfp-viewer-crd-controller:2.16.1
+        image: ghcr.io/kubeflow/kfp-viewer-crd-controller:2.18.0
         imagePullPolicy: Always
         name: ml-pipeline-viewer-crd
         securityContext:
@@ -2207,7 +2685,7 @@ spec:
         application-crd-id: kubeflow-pipelines
     spec:
       containers:
-      - image: ghcr.io/kubeflow/kfp-visualization-server:2.16.1
+      - image: ghcr.io/kubeflow/kfp-visualization-server:2.18.0
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -2384,8 +2862,8 @@ spec:
           timeoutSeconds: 5
         resources:
           requests:
-            cpu: 32m
-            memory: 128Mi
+            cpu: 64m
+            memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -2446,16 +2924,18 @@ spec:
         - --configmap
         - workflow-controller-configmap
         - --executor-image
-        - quay.io/argoproj/argoexec:v3.7.3
+        - quay.io/argoproj/argoexec:v4.1.6
         command:
         - workflow-controller
         env:
+        - name: TRANSIENT_ERROR_PATTERN
+          value: (?i)(imminent node shutdown|node is shutting down|preempt|evict|spot|pod deleted)
         - name: LEADER_ELECTION_IDENTITY
           valueFrom:
             fieldRef:
               apiVersion: v1
               fieldPath: metadata.name
-        image: quay.io/argoproj/workflow-controller:v3.7.3
+        image: quay.io/argoproj/workflow-controller:v4.1.6
         livenessProbe:
           failureThreshold: 3
           httpGet:
@@ -2522,7 +3002,7 @@ spec:
         - --discovery-interval=3600s
         command:
         - /usr/bin/metacontroller
-        image: ghcr.io/metacontroller/metacontroller:v4.11.22
+        image: ghcr.io/metacontroller/metacontroller:v4.17.6@sha256:1c083f7587130f611dc1330b898c49d78cc223674570c223b8081d7ca4b197dd
         livenessProbe:
           httpGet:
             path: /healthz
@@ -2773,6 +3253,37 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   labels:
+    app: kubeflow-pipelines-profile-controller
+    app.kubernetes.io/component: ml-pipeline
+    app.kubernetes.io/name: kubeflow-pipelines
+    application-crd-id: kubeflow-pipelines
+  name: kubeflow-pipelines-profile-controller
+  namespace: kubeflow
+spec:
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app
+          operator: In
+          values:
+          - metacontroller
+    ports:
+    - port: 8080
+      protocol: TCP
+  podSelector:
+    matchExpressions:
+    - key: app
+      operator: In
+      values:
+      - kubeflow-pipelines-profile-controller
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
     application-crd-id: kubeflow-pipelines
   name: seaweedfs
   namespace: kubeflow
@@ -2798,6 +3309,13 @@ spec:
     - podSelector: {}
     ports:
     - port: 8333
+  - from:
+    - podSelector:
+        matchLabels:
+          app: kubeflow-pipelines-profile-controller
+          application-crd-id: kubeflow-pipelines
+    ports:
+    - port: 8111
   podSelector:
     matchExpressions:
     - key: app

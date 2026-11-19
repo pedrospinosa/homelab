@@ -161,7 +161,11 @@ hl_check "refused: MySQL's root without its password" mysql_locked
 hl_check "the store's administrator has one key, its Secret's (a replaced one is revoked)" admin_one_key
 iam_ok() {
   kc -n "$ns" exec deploy/kubeflow-pipelines-profile-controller -- python -c '
-import botocore.session
+try:
+    import botocore.session
+except ModuleNotFoundError:  # KFP 2.18 bundles it in the AWS CLI; its sync.py imports awscli first
+    import awscli  # noqa: F401
+    import botocore.session
 botocore.session.get_session().create_client("iam", region_name="us-east-1", endpoint_url="http://seaweedfs.kubeflow:8111").list_users()' >/dev/null 2>&1
 }
 hl_check "SeaweedFS's IAM API takes the Pipelines profile controller's administrator key (new namespaces get a store user)" iam_ok
@@ -416,12 +420,12 @@ YAML
         [[ -n "$art_key" ]] || { echo "no artifact key"; return 1; }
         local r i
         for (( i = 0; i < 30; i++ )); do  # A's artifact server may still be starting
-          r="$(bridge "$ta" "$A")"; [[ "$(body_of "$r")" == hl-smoke ]] && break; sleep 2
+          r="$(bridge "$ta" "$A")"; [[ "$(body_of "$r")" == hl-artifact-7f3a ]] && break; sleep 2
         done
-        [[ "$(body_of "$r")" == hl-smoke && "$(code_of "$r")" == 200 ]] || { echo "owner: $r"; return 1; }
-        r="$(bridge "$tb" "$A")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" =~ ^(403|500)$ ]] || { echo "B via A's server: $r"; return 1; }
-        r="$(bridge "$tb")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "B direct: $r"; return 1; }
-        r="$(bridge "$ta")"; [[ "$(body_of "$r")" != *hl-smoke* && "$(code_of "$r")" != 200 ]] || { echo "direct, as the owner: $r"; return 1; }
+        [[ "$(body_of "$r")" == hl-artifact-7f3a && "$(code_of "$r")" == 200 ]] || { echo "owner: $r"; return 1; }
+        r="$(bridge "$tb" "$A")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" =~ ^(403|500)$ ]] || { echo "B via A's server: $r"; return 1; }
+        r="$(bridge "$tb")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" != 200 ]] || { echo "B direct: $r"; return 1; }
+        r="$(bridge "$ta")"; [[ "$(body_of "$r")" != *hl-artifact-7f3a* && "$(code_of "$r")" != 200 ]] || { echo "direct, as the owner: $r"; return 1; }
       }
       hl_check "smoke: through the UI, A's owner reads the run's artifact from A's own artifact server; B is refused it, and nobody reads it without a namespace" bridge_walls
       # A Workflow labelled with A's run, made by B's owner: refused, and A's

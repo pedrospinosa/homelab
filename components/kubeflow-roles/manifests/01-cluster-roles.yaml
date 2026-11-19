@@ -1,4 +1,4 @@
-# Rendered by components/kubeflow-roles/render.sh from kubeflow/manifests @ 26.03.1 common/kubeflow-roles/base (aggregated roles without rules). Do not edit.
+# Rendered by components/kubeflow-roles/render.sh from kubeflow/manifests @ 26.10.0 common/kubeflow-roles/base (aggregated roles without rules). Do not edit.
 aggregationRule:
   clusterRoleSelectors:
   - matchLabels:

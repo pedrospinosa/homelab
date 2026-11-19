@@ -83,13 +83,15 @@ ARGS = {
         "controller", "start", "--zap-log-level=info", "--zap-encoder=console", '--namespaces=""',
         "--controller-threads=10", "--enable-ui-service=true", "--enable-metrics=true",
         "--metrics-bind-address=:8080", "--metrics-endpoint=/metrics", "--metrics-prefix=",
-        "--metrics-labels=app_type", "--metrics-job-start-latency-buckets=30,60,90,120,150,180,210,240,270,300",
+        "--metrics-labels=app_type", "--metrics-job-submit-latency-buckets=0.5,1,2,4,8,16,32,64,128,256",
+        "--metrics-job-start-latency-buckets=30,60,90,120,150,180,210,240,270,300",
         "--leader-election=true", "--leader-election-lock-name=spark-operator-controller-lock",
         "--leader-election-lock-namespace=kubeflow", "--leader-election-lease-duration=15s",
         "--leader-election-renew-deadline=10s", "--leader-election-retry-period=2s",
         "--workqueue-ratelimiter-bucket-qps=50", "--workqueue-ratelimiter-bucket-size=500",
         "--workqueue-ratelimiter-max-delay=6h", "--driver-pod-creation-grace-period=10s",
-        "--max-tracked-executor-per-app=1000", "--scheduled-spark-application-timestamp-precision=nanos",
+        "--max-tracked-executor-per-app=1000", "--kube-api-qps=20", "--kube-api-burst=30",
+        "--scheduled-spark-application-timestamp-precision=nanos",
         "--feature-gates=PartialRestart=false,LoadSparkDefaults=false"],
     "spark-operator-webhook": [
         "webhook", "start", "--zap-log-level=info", "--zap-encoder=console", '--namespaces=""',
@@ -98,7 +100,8 @@ ARGS = {
         "--webhook-port=9443", "--mutating-webhook-name=spark-operator-webhook",
         "--validating-webhook-name=spark-operator-webhook", "--enable-metrics=true",
         "--metrics-bind-address=:8080", "--metrics-endpoint=/metrics", "--metrics-prefix=",
-        "--metrics-labels=app_type", "--leader-election=true", "--leader-election-lock-name=spark-operator-webhook-lock",
+        "--metrics-labels=app_type", "--kube-api-qps=20", "--kube-api-burst=30",
+        "--leader-election=true", "--leader-election-lock-name=spark-operator-webhook-lock",
         "--leader-election-lock-namespace=kubeflow"],
 }
 want = f"ghcr.io/kubeflow/spark-operator/controller:{version}"
@@ -139,6 +142,17 @@ assert not any("aggregationRule" in d for d in docs if d["kind"] == "ClusterRole
 edit = one("ClusterRole", "kubeflow-spark-edit")
 assert edit["metadata"]["labels"].get("rbac.authorization.kubeflow.org/aggregate-to-kubeflow-edit") == "true"
 assert one("ClusterRole", "kubeflow-spark-view")["metadata"]["labels"].get("rbac.authorization.kubeflow.org/aggregate-to-kubeflow-view") == "true"
+# 26.10 adds SparkConnects to these roles. The guard below checks
+# SparkApplications and ScheduledSparkApplications only, and a SparkConnect's
+# server is a pod the operator makes from fields the guard never reads, so
+# the grant is taken out again, as 26.03.1 shipped it (spec §12).
+CONNECT = {"sparkconnects", "sparkconnects/status"}
+for role in ("kubeflow-spark-edit", "kubeflow-spark-view"):
+    rules = one("ClusterRole", role)["rules"]
+    assert [sorted(CONNECT & set(r["resources"])) for r in rules] == [["sparkconnects"], ["sparkconnects/status"]], \
+        f"{role}: upstream's SparkConnect grants changed"
+    for r in rules:
+        r["resources"] = [x for x in r["resources"] if x not in CONNECT]
 GRANTED = {"sparkapplications", "scheduledsparkapplications", "sparkapplications/status", "scheduledsparkapplications/status"}
 for role in ("kubeflow-spark-edit", "kubeflow-spark-view", "kubeflow-spark-admin"):
     for rule in one("ClusterRole", role).get("rules") or []:

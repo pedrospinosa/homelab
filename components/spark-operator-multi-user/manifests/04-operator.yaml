@@ -1,4 +1,4 @@
-# Rendered by components/spark-operator-multi-user/render.sh from kubeflow/manifests @ 26.03.1 applications/spark/spark-operator/overlays/kubeflow (kubeflow). Do not edit.
+# Rendered by components/spark-operator-multi-user/render.sh from kubeflow/manifests @ 26.10.0 applications/spark/spark-operator/overlays/kubeflow (kubeflow). Do not edit.
 apiVersion: v1
 automountServiceAccountToken: true
 kind: ServiceAccount
@@ -8,8 +8,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-controller
   namespace: kubeflow
 ---
@@ -22,8 +22,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-webhook
   namespace: kubeflow
 ---
@@ -35,8 +35,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-controller
   namespace: kubeflow
 rules:
@@ -72,11 +72,19 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-webhook
   namespace: kubeflow
 rules:
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - create
+  - update
+  - patch
 - apiGroups:
   - ''
   resources:
@@ -116,8 +124,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-controller
   namespace: kubeflow
 roleRef:
@@ -137,8 +145,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-webhook
   namespace: kubeflow
 roleRef:
@@ -158,8 +166,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-webhook-svc
   namespace: kubeflow
 spec:
@@ -180,8 +188,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-controller
   namespace: kubeflow
 spec:
@@ -219,6 +227,7 @@ spec:
         - --metrics-endpoint=/metrics
         - --metrics-prefix=
         - --metrics-labels=app_type
+        - --metrics-job-submit-latency-buckets=0.5,1,2,4,8,16,32,64,128,256
         - --metrics-job-start-latency-buckets=30,60,90,120,150,180,210,240,270,300
         - --leader-election=true
         - --leader-election-lock-name=spark-operator-controller-lock
@@ -231,9 +240,11 @@ spec:
         - --workqueue-ratelimiter-max-delay=6h
         - --driver-pod-creation-grace-period=10s
         - --max-tracked-executor-per-app=1000
+        - --kube-api-qps=20
+        - --kube-api-burst=30
         - --scheduled-spark-application-timestamp-precision=nanos
         - --feature-gates=PartialRestart=false,LoadSparkDefaults=false
-        image: ghcr.io/kubeflow/spark-operator/controller:2.5.0
+        image: ghcr.io/kubeflow/spark-operator/controller:2.5.2
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -279,8 +290,8 @@ metadata:
     app.kubernetes.io/instance: spark-operator
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: spark-operator
-    app.kubernetes.io/version: 2.5.0
-    helm.sh/chart: spark-operator-2.5.0
+    app.kubernetes.io/version: 2.5.2
+    helm.sh/chart: spark-operator-2.5.2
   name: spark-operator-webhook
   namespace: kubeflow
 spec:
@@ -319,10 +330,12 @@ spec:
         - --metrics-endpoint=/metrics
         - --metrics-prefix=
         - --metrics-labels=app_type
+        - --kube-api-qps=20
+        - --kube-api-burst=30
         - --leader-election=true
         - --leader-election-lock-name=spark-operator-webhook-lock
         - --leader-election-lock-namespace=kubeflow
-        image: ghcr.io/kubeflow/spark-operator/controller:2.5.0
+        image: ghcr.io/kubeflow/spark-operator/controller:2.5.2
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:

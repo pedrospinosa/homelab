@@ -1,4 +1,4 @@
-# Rendered by components/oauth2-proxy/render.sh from kubeflow/manifests @ 26.03.1 common/oauth2-proxy/overlays/m2m-dex-and-kind (istio-system: the gateway's authentication, with audiences, sync wave 1). Do not edit.
+# Rendered by components/oauth2-proxy/render.sh from kubeflow/manifests @ 26.10.0 common/oauth2-proxy/overlays/m2m-dex-and-kind (istio-system: the gateway's authentication, with audiences, sync wave 1). Do not edit.
 apiVersion: security.istio.io/v1beta1
 kind: AuthorizationPolicy
 metadata:

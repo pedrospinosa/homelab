@@ -57,6 +57,9 @@ CASES=(
   # A store user whose namespace is gone, as a deleted Profile leaves: up
   # deletes it, with its keys.
   "kfp-store-orphan|kfp-multi-user|no store user outlives its namespace|printf 's3.configure -user hl-negative-gone -access_key hlnegorphan -secret_key hlnegorphanhlnegorphan -actions Read -buckets mlpipeline/private-artifacts/hl-negative-gone/* -apply\\n' | kc -n kubeflow exec -i deploy/seaweedfs -c seaweedfs -- weed shell"
+  # MLflow's store user (P4-7), which install.sh makes and Argo CD does not
+  # heal: gone, MLflow cannot reach its artifacts; up gives it its key back.
+  "mlflow-store-user|mlflow-multi-user|store user mlflow_multi_user holds|printf 's3.configure -user mlflow_multi_user -delete -apply\\n' | kc -n kubeflow exec -i deploy/seaweedfs -c seaweedfs -- weed shell"
   # Argo CD itself (P4-12): what it cannot heal on its own. A break in a
   # component it applies is undone by its self-heal (T8), not by `hl up`.
   "argocd-repo-secret|argocd|repository Secret repo-homelab holds the deploy key|kc -n argocd delete secret repo-homelab"

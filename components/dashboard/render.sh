@@ -122,7 +122,7 @@ assert prof["USERID_HEADER"] == "kubeflow-userid" and prof["USERID_PREFIX"] == "
 # pages make, routed; every other /api path answered with a 403 by the
 # route itself, never reaching the dashboard. Matched without case, as
 # Express (the dashboard's server) matches routes. What that refuses, found
-# reading the dashboard's server (v2.0.0, app/api.ts and api_workgroup.ts):
+# reading the dashboard's server (v2.0.1, app/api.ts and api_workgroup.ts):
 #   /api/workgroup/create              makes a Profile whose owner and name
 #                                      the request body gives: anyone with a
 #                                      token (a pod's service account
@@ -139,6 +139,9 @@ assert prof["USERID_HEADER"] == "kubeflow-userid" and prof["USERID_PREFIX"] == "
 #                                      platform does not have
 ALLOWED = ["/api/workgroup/exists", "/api/workgroup/env-info", "/api/workgroup/get-contributors/",
            "/api/workgroup/add-contributor/", "/api/workgroup/remove-contributor/",
+           # 2.0.1's viewer management: KFAM checks the caller owns the
+           # namespace, as for contributors.
+           "/api/workgroup/add-viewer/", "/api/workgroup/remove-viewer/",
            "/api/activities/", "/api/dashboard-links", "/api/dashboard-settings"]
 vs = one("VirtualService", "dashboard")
 (route,) = vs["spec"]["http"]
@@ -181,7 +184,7 @@ assert one("AuthorizationPolicy", "dashboard")["spec"]["rules"] == [{"from": [{"
 cfg = one("ConfigMap", "dashboard-config")
 links = json.loads(cfg["data"]["links"])
 texts = [i["text"] for i in links["menuLinks"]]
-assert texts == ["Notebooks", "TensorBoards", "Volumes", "Katib Experiments", "KServe Endpoints", "Model Registry", "Pipelines"], texts
+assert texts == ["Workspaces", "WorkspaceKinds", "Katib Experiments", "KServe Endpoints", "Model Registry", "Pipelines"], texts
 links["menuLinks"] = [i for i in links["menuLinks"] if i["text"] == "Pipelines"]
 links["quickLinks"] = [i for i in links["quickLinks"] if i["link"].startswith("/pipeline/")]
 assert len(links["quickLinks"]) == 2, links["quickLinks"]

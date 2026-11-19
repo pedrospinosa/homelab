@@ -20,6 +20,8 @@ kfp-multi-user
 trainer-multi-user
 # The Spark Operator, behind its guard: SparkApplications in every Profile namespace.
 spark-operator-multi-user
+# MLflow with Kubeflow's integration: each Profile's namespace a workspace.
+mlflow-multi-user
 # The standalone profiles.
 kfp
 trainer
