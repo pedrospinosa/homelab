@@ -29,8 +29,9 @@
 #   - no HorizontalPodAutoscalers: kind has no metrics server, and an HPA
 #     without metrics fails Argo CD's first sync (as components/istio);
 #   - nothing in git that a controller rewrites (C12): the aggregated roles'
-#     empty rules. The two webhook-certificate Secrets stay, empty, as
-#     upstream ships them: the webhooks fill them;
+#     empty rules, and the rules of Knative's two resource webhooks, which
+#     its webhook reconciles. The two webhook-certificate Secrets stay,
+#     empty, as upstream ships them: the webhooks fill them;
 #   - Argo CD keeps the namespace and the CRDs (Delete=false) when the
 #     Application is deleted by hand: deleting a CRD deletes every person's
 #     services of that kind. uninstall.sh deletes them.
@@ -113,6 +114,21 @@ for d in docs:
     if d["kind"].endswith("WebhookConfiguration"):
         for w in d["webhooks"]:
             assert "caBundle" not in w["clientConfig"], f"{d['metadata']['name']} now ships a caBundle"
+
+# Knative's webhook reconciles the rules of its resource webhooks itself,
+# expanding upstream's into one rule per kind and version (seen on
+# platform-test: both configurations OutOfSync in Argo CD right after the
+# sync). Those rules are the controller's (C12), so they stay out of git; the
+# webhook fills them in as it starts. The other webhooks keep theirs.
+OWNED = {("MutatingWebhookConfiguration", "webhook.serving.knative.dev"),
+         ("ValidatingWebhookConfiguration", "validation.webhook.serving.knative.dev")}
+hooks = {(d["kind"], d["metadata"]["name"]) for d in docs if d["kind"].endswith("WebhookConfiguration")}
+assert OWNED <= hooks, hooks
+for d in docs:
+    if (d["kind"], d["metadata"]["name"]) in OWNED:
+        (w,) = d["webhooks"]
+        assert w["clientConfig"]["service"] == {"name": "webhook", "namespace": "knative-serving"}, w["clientConfig"]
+        assert w.pop("rules"), "upstream ships no rules here now"
 
 # The aggregated roles' rules are the aggregation controller's (C12).
 for d in docs:

@@ -25,6 +25,11 @@ domain() { [[ "$(kc -n "$ns" get cm config-domain -o json | jq -c '.data | del(.
 hl_check "a service's host is <name>.<namespace>.$SERVING_DOMAIN" domain
 claims() { [[ "$(kc -n "$ns" get cm config-network -o jsonpath='{.data.autocreate-cluster-domain-claims}')" == false ]]; }
 hl_check "no domain claimed by itself (autocreate-cluster-domain-claims false): a DomainMapping is routed only for a ClusterDomainClaim" claims
+filled() {  # Knative's webhook fills the rules render.sh leaves out (C12)
+  [[ "$(kc get mutatingwebhookconfiguration webhook.serving.knative.dev -o jsonpath='{.webhooks[0].rules[*].resources}')" == *services* ]] \
+    && [[ "$(kc get validatingwebhookconfiguration validation.webhook.serving.knative.dev -o jsonpath='{.webhooks[0].rules[*].resources}')" == *services* ]]
+}
+hl_check "Knative's webhook filled in its resource webhooks' rules" filled
 no_hpa() { [[ -z "$(kc -n "$ns" get hpa -o name)" ]]; }
 hl_check "no HorizontalPodAutoscaler in knative-serving (kind has no metrics server)" no_hpa
 
