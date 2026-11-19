@@ -75,7 +75,7 @@ and the smoke):
 |---|---|
 | Idle, nothing served | Knative Serving 43 millicores and 365 MiB, KServe 13 millicores and 363 MiB, the cluster-local gateway about 75 MiB |
 | Requested | Knative 650 millicores and 420 MiB, KServe 300 millicores and 700 MiB, the cluster-local gateway 100 millicores and 128 MiB: about 1.05 CPU |
-| Cold start, from zero to the first answer | **23 s**, for the smoke's model, with MLServer's image already on the node |
+| Cold start, from zero to the first answer | **21 to 23 s** (two runs), for the smoke's model, with MLServer's image already on the node |
 | MLServer's image (`kserve-mlserver`, the MLflow runtime) | **16.2 GB**: its first pull on a node takes many minutes on this box's network, and a model's first start waits for it |
 
 ### What a model needs to be served
