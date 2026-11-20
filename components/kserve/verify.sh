@@ -24,6 +24,12 @@ available() {
 hl_check "KServe's controller and Models web application Available" available
 domain() { [[ "$(kc -n kserve get cm inferenceservice-config -o jsonpath='{.data.ingress}' | jq -r .ingressDomain)" == "$SERVING_DOMAIN" ]]; }
 hl_check "models answer under $SERVING_DOMAIN" domain
+# MLServer's pods are Ready only once their model is loaded (render.sh): the
+# live runtime carries the readiness probe on /v2/health/ready.
+mlserver_ready() {
+  [[ "$(kc get clusterservingruntimes.serving.kserve.io kserve-mlserver -o jsonpath='{.spec.containers[0].readinessProbe.httpGet.path}')" == /v2/health/ready ]]
+}
+hl_check "MLServer's runtime is Ready only once its model is loaded (readiness on /v2/health/ready)" mlserver_ready
 names=""
 if users="$(hl_users)" && desired="$(printf '%s\n' "$users" | python3 -I "$HL_ROOT/components/dashboard/profiles.py")"; then
   names="$(jq -r '.items[].metadata.name' <<<"$desired")"

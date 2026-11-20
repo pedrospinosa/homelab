@@ -26,6 +26,8 @@
 #     only (P5-5), and that controller makes Gateway API routes, which this
 #     platform does not use. Its controller stays as upstream ships it,
 #     with nothing to serve;
+#   - MLServer's runtime is Ready only once its model is loaded (a readiness
+#     probe on /v2/health/ready; upstream ships none);
 #   - nothing in git that a controller rewrites (C12): the aggregated
 #     roles' empty rules. The webhook-certificate Secret stays, empty;
 #     cert-manager fills the webhooks' caBundle;
@@ -106,6 +108,19 @@ assert one("ClusterRole", "kubeflow-kserve-edit")["metadata"]["labels"].get("rba
 # The Models web application admits the gateway alone.
 ap = one("AuthorizationPolicy", "kserve-models-web-application")
 assert ap["spec"]["rules"] == [{"from": [{"source": {"principals": ["cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"]}}]}], ap["spec"]
+
+# MLServer is Ready when its model is: upstream's runtime has no readiness
+# probe, so Knative probes the open port, which MLServer opens before it has
+# loaded the model. The pod then took traffic, and the InferenceService was
+# Ready, while every request got 400 "Model ... is not ready yet" (seen on
+# platform-test, 2026-11-20). MLServer's /v2/health/ready answers 200 only
+# once its models are loaded.
+mls = one("ClusterServingRuntime", "kserve-mlserver")["spec"]["containers"]
+assert len(mls) == 1 and mls[0]["name"] == "kserve-container", [c["name"] for c in mls]
+assert not any(k in mls[0] for k in ("readinessProbe", "livenessProbe", "startupProbe")), "kserve-mlserver now ships a probe"
+assert {"name": "MLSERVER_HTTP_PORT", "value": "8080"} in mls[0]["env"], mls[0]["env"]
+mls[0]["readinessProbe"] = {"httpGet": {"path": "/v2/health/ready", "port": 8080},
+                            "periodSeconds": 2, "failureThreshold": 3, "timeoutSeconds": 2}
 
 # Secrets: the webhook's certificate, empty; no webhook ships a caBundle.
 assert sorted(d["metadata"]["name"] for d in docs if d["kind"] == "Secret") == ["kserve-webhook-server-secret"]
