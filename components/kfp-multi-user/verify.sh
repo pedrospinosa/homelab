@@ -179,9 +179,10 @@ hl_check "each listed person's namespace has a store user of its own, its Secret
 hl_check "through the gateway, a token reaches the Pipelines UI and its API" ui
 (( HL_LAST_OK )) && hl_check "refused: through the gateway, another identity listing a listed person's runs (403)" others_refused
 hl_check "through the gateway MLMD only reads: a write call is refused (403), a read reaches it" mlmd_read_only
-# KFP's v2 step cache is cross-namespace by construction (an upstream weakness; details withheld); render.sh turns it
-# off platform-wide so no run reads or writes a task. This is the render-level
-# half; --smoke proves the TaskService itself is walled from a Profile pod.
+# KFP's v2 step cache can cross namespaces (README patch 15); render.sh turns
+# it off platform-wide so no run reads or writes a task. This is the
+# render-level half; --smoke proves the task paths are walled from a Profile
+# pod.
 cache_off() {
   local v
   v="$(kc -n "$ns" get deploy ml-pipeline -o jsonpath='{range .spec.template.spec.containers[?(@.name=="ml-pipeline-api-server")].env[?(@.name=="CACHEENABLED")]}{.value}{end}')" || return 1

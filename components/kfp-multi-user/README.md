@@ -210,7 +210,7 @@ baseline forbids sharing the host's process namespace.)
   Pipelines generates; dagship's runs and the smoke pass on it.
 - **Pipelines' TaskService and v2 cache authorization** stay unauthorized in
   2.18, as upstream's upgrade guide says (deferred to 3.0). No longer accepted
-  here: it is a cross-namespace cache-poisoning path, reproduced on
+  here: it is a cross-namespace cache-poisoning path, confirmed on
   `platform-test`, and closed — see patch 15 and "what has gone wrong" below.
 
 ## Install, verify, uninstall
@@ -269,7 +269,15 @@ baseline forbids sharing the host's process namespace.)
     profile controller deletes any enabled lifecycle rule on the bucket when
     it makes a store user, as artifact retention is off (none is set here).
 
-- **Cross-namespace cache poisoning (P4-10, patch 15):** reproduced on `platform-test`; the two walls above refuse it. Exploitation details withheld.
+- **Cross-namespace cache poisoning (P4-10, confirmed on `platform-test`,
+  patch 15).** With a throwaway attacker Profile and victim Profile, a pod in
+  the attacker's namespace made the victim's next cached run reuse the
+  attacker's executions, hence the attacker's outputs and lineage, across the
+  namespace wall. Positive control: the victim's first run, and a control
+  Profile's run, were not cached, while two identical runs in one namespace
+  do cache-hit. The steps are not written here. Closed by patch 15
+  (caching off and the task-path DENY); `verify --smoke` asserts the refusal.
+  2.16.1 is the same; upstream defers the authorization to KFP 3.0.
 - **The independent review's findings (before merge), each checked on
   `platform-test` first:** the UI's artifact bridge read anyone's artifact
   (patch 8); a Viewer ran a view-only contributor's pod as an editor
