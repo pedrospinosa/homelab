@@ -27,7 +27,9 @@ hl_check "models answer under $SERVING_DOMAIN" domain
 # MLServer's pods are Ready only once their model is loaded (render.sh): the
 # live runtime carries the readiness probe on /v2/health/ready.
 mlserver_ready() {
-  [[ "$(kc get clusterservingruntimes.serving.kserve.io kserve-mlserver -o jsonpath='{.spec.containers[0].readinessProbe.httpGet.path}')" == /v2/health/ready ]]
+  local live
+  live="$(kc get clusterservingruntimes.serving.kserve.io kserve-mlserver -o json | jq -S -c '.spec.containers[0].readinessProbe')" || return 1
+  [[ "$live" == '{"failureThreshold":3,"httpGet":{"path":"/v2/health/ready","port":8080},"periodSeconds":2,"timeoutSeconds":2}' ]] || { echo "$live"; return 1; }
 }
 hl_check "MLServer's runtime is Ready only once its model is loaded (readiness on /v2/health/ready)" mlserver_ready
 names=""

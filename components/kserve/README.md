@@ -71,6 +71,10 @@ anyway; Pod Security `baseline` holds for it.
    not ready yet`; earlier runs passed only because the model loaded before
    the first request. The runtime now gets a readiness probe on MLServer's
    `/v2/health/ready`, which answers 200 once its models are loaded.
+   MLServer is the only stock CPU runtime that listens before it loads:
+   KServe's own servers (sklearn, xgboost, lightgbm and the rest) load the
+   model before they start serving, so the port is an honest signal for
+   them, and the vLLM and multinode Hugging Face runtimes ship probes.
 
 ## Serving is CPU only (P5-5)
 

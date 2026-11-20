@@ -117,7 +117,7 @@ assert ap["spec"]["rules"] == [{"from": [{"source": {"principals": ["cluster.loc
 # once its models are loaded.
 mls = one("ClusterServingRuntime", "kserve-mlserver")["spec"]["containers"]
 assert len(mls) == 1 and mls[0]["name"] == "kserve-container", [c["name"] for c in mls]
-assert not any(k in mls[0] for k in ("readinessProbe", "livenessProbe", "startupProbe")), "kserve-mlserver now ships a probe"
+assert not any(k in mls[0] for k in ("readinessProbe", "livenessProbe", "startupProbe")), "kserve-mlserver now ships a probe: compare it with ours below, and drop ours if upstream probes /v2/health/ready"
 assert {"name": "MLSERVER_HTTP_PORT", "value": "8080"} in mls[0]["env"], mls[0]["env"]
 mls[0]["readinessProbe"] = {"httpGet": {"path": "/v2/health/ready", "port": 8080},
                             "periodSeconds": 2, "failureThreshold": 3, "timeoutSeconds": 2}
