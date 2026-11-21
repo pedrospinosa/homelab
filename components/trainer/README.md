@@ -2,7 +2,7 @@
 
 Kubeflow Trainer v2 and JobSet, in `kubeflow-system`, plus dagship's
 dispatcher RBAC and `dagship-torch` runtime: the test bed for dagship's
-Dispatch Step, with Trainer as the first Delegate Provider. First installed
+Dispatch Step, with Trainer as the first Step Provider. First installed
 by hand on 2026-10-31; a component since spec P1.
 
 | | Version (`versions.env`) | Why that version |

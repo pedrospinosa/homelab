@@ -1,10 +1,10 @@
 # (c) The Dispatch Step's whole lifecycle, run as kubeflow:pipeline-runner from an ordinary
 # pod in the KFP namespace: create the TrainJob, wait on its condition, read its status, pods
 # and logs, then delete it and check the children went with it. Exactly the calls dagship's
-# Trainer delegate makes (dagship/delegates/trainer.py: namespaced TrainJobs and pods only),
-# so it passes on exactly the grants of dagship's RBAC. An earlier version also read the
-# ClusterTrainingRuntime and the JobSet, which that RBAC does not grant and the delegate
-# never does.
+# Trainer Step Adapter makes (dagship/dispatch/adapters/kubeflow_trainer.py: namespaced
+# TrainJobs and pods only), so it passes on exactly the grants of dagship's RBAC. An earlier
+# version also read the ClusterTrainingRuntime and the JobSet, which that RBAC does not grant
+# and the adapter never does.
 apiVersion: v1
 kind: Pod
 metadata:
