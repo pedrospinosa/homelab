@@ -1,7 +1,7 @@
 # images/spark
 
 `localhost:5001/spark:<Spark>-dagship<version>-mlflow<version>` (today
-`4.0.4-dagship0.1.2-mlflow3.17.2`; `build.sh --print-image` prints it): the image the platform's Spark jobs
+`4.0.4-dagship0.3.2-mlflow3.17.2`; `build.sh --print-image` prints it): the image the platform's Spark jobs
 run on (spec P3-2). It is `SPARK_IMAGE` (`apache/spark` 4.0.4 when written,
 the Spark the operator's controller submits with) plus:
 

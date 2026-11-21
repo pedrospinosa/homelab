@@ -1,4 +1,4 @@
-# Rendered by tests/e2e/render.sh from dagship-0.1.2.tar.gz examples/iris_example.py. Do not edit.
+# Rendered by tests/e2e/render.sh from dagship-0.3.2.tar.gz examples/iris_example.py. Do not edit.
 """
 Example workflow: Iris Classification with KNN.
 
