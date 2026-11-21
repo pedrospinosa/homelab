@@ -63,6 +63,19 @@ anyway; Pod Security `baseline` holds for it.
 4. **Argo CD keeps the namespace and the CRDs** (`Delete=false`); the stock
    ClusterServingRuntimes come after the CRDs (a sync wave).
 
+5. **MLServer is Ready only once its model is loaded.** Upstream's
+   `kserve-mlserver` runtime has no readiness probe, so Knative probes the
+   open port, which MLServer opens before it loads the model. On
+   `platform-test` (2026-11-20) the InferenceService was Ready, and a pod
+   woken from zero took traffic, while every request got `400 Model ... is
+   not ready yet`; earlier runs passed only because the model loaded before
+   the first request. The runtime now gets a readiness probe on MLServer's
+   `/v2/health/ready`, which answers 200 once its models are loaded.
+   MLServer is the only stock CPU runtime that listens before it loads:
+   KServe's own servers (sklearn, xgboost, lightgbm and the rest) load the
+   model before they start serving, so the port is an honest signal for
+   them, and the vLLM and multinode Hugging Face runtimes ship probes.
+
 ## Serving is CPU only (P5-5)
 
 No GPU here: the stock runtimes that want one (vLLM, SGLang, Triton,

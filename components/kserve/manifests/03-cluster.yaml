@@ -1326,6 +1326,13 @@ spec:
         - ALL
       privileged: false
       runAsNonRoot: true
+    readinessProbe:
+      httpGet:
+        path: /v2/health/ready
+        port: 8080
+      periodSeconds: 2
+      failureThreshold: 3
+      timeoutSeconds: 2
   protocolVersions:
   - v2
   supportedModelFormats:
