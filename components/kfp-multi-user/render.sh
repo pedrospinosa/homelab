@@ -42,7 +42,9 @@
 #   - the gateway serves MLMD's reads only (manifests/04-gateway.yaml), so
 #     nobody rewrites another person's lineage or cached outputs through it;
 #   - KFP's v2 step cache off platform-wide (CACHEENABLED=false on the
-#     apiserver) and an Istio DENY on ml-pipeline's v1 TaskService: upstream leaves the cache cross-namespace in multi-user mode (details withheld; the fix is deferred to KFP 3.0);
+#     apiserver) and an Istio DENY on ml-pipeline's v1 task paths: the task
+#     API checks no caller, so the cache could cross namespaces (upstream
+#     defers the fix to KFP 3.0; README patch 15);
 #   - nothing in git that a controller rewrites (C12): the aggregated
 #     kubeflow-pipelines-edit and -view roles' empty rules;
 #   - Argo CD keeps the two volumes and the CRDs (Delete=false) when the
