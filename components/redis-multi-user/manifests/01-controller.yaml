@@ -1,0 +1,335 @@
+# Rendered by components/redis-multi-user/render.sh from extra/controller.yaml.tmpl and extra/sync.py @ redis:8.10.3-alpine, python:3.12-slim. Do not edit.
+# A template: render.sh fills in PYTHON312_BASE_IMAGE, REDIS_IMAGE, the hook
+# (extra/sync.py) and its SHA-256.
+#
+# Feast's online store in every Profile namespace (spec P4-7): a
+# DecoratorController on the Profile namespaces, run by the metacontroller
+# components/kfp-multi-user installs, and the hook it calls, which answers a
+# Deployment, a Service and a NetworkPolicy named feast-redis for each.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-profile-controller-hooks
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/name: redis-profile-controller
+    app.kubernetes.io/part-of: homelab
+data:
+  sync.py: |
+    """The sync hook of the redis-multi-user Profile controller.
+
+    metacontroller's DecoratorController `redis-profile-controller` calls this for
+    every Profile namespace (label app.kubernetes.io/part-of=kubeflow-profile)
+    and makes what it answers in that namespace: Feast's online store for the
+    people of that Profile.
+
+        Deployment    feast-redis   one Redis, no persistence (materialize rebuilds it)
+        Service       feast-redis   reached from the namespace as feast-redis:6379
+        NetworkPolicy feast-redis   only pods of the same namespace may connect
+
+    Redis has no password, so the NetworkPolicy is the access control, as in the
+    standalone components/redis. The pod is outside the mesh, so Istio's policy
+    in the namespace does not apply to it and the NetworkPolicy is the whole wall.
+
+    Standard library only: it runs on the plain Python base image. The answer
+    depends on the namespace's name and REDIS_IMAGE alone, never on what the
+    cluster holds, so the same call always makes the same objects.
+    """
+
+    import json
+    import os
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    IMAGE = os.environ["REDIS_IMAGE"]
+    NAME = "feast-redis"
+    SELECT = {"app.kubernetes.io/name": NAME}
+    LABELS = {
+        **SELECT,
+        "app.kubernetes.io/part-of": "homelab",
+        "app.kubernetes.io/component": "redis-multi-user",
+        # Outside the mesh: a client with a sidecar or without one reaches it in
+        # plain TCP, and components/dashboard's outside-the-mesh wall selects it.
+        "sidecar.istio.io/inject": "false",
+    }
+
+
+    def attachments(ns):
+        meta = {"name": NAME, "namespace": ns, "labels": LABELS}
+        deployment = {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": meta,
+            "spec": {
+                "replicas": 1,
+                # Two Redis pods behind one Service would split the writes.
+                "strategy": {"type": "Recreate"},
+                "selector": {"matchLabels": SELECT},
+                "template": {
+                    "metadata": {"labels": LABELS},
+                    "spec": {
+                        "automountServiceAccountToken": False,
+                        "enableServiceLinks": False,
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": 999,
+                            "runAsGroup": 1000,
+                            "fsGroup": 1000,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
+                        "containers": [{
+                            "name": "redis",
+                            "image": IMAGE,
+                            # As components/redis: nothing on disk, protected-mode
+                            # set so the NetworkPolicy decides who connects, and a
+                            # full store refuses writes instead of dropping keys.
+                            "args": ["--save", "", "--appendonly", "no", "--protected-mode", "no",
+                                     "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"],
+                            "ports": [{"name": "redis", "containerPort": 6379}],
+                            # Inside the pod, so the NetworkPolicy never fails them.
+                            "readinessProbe": {"exec": {"command": ["redis-cli", "ping"]},
+                                               "periodSeconds": 5, "timeoutSeconds": 5},
+                            "livenessProbe": {"exec": {"command": ["redis-cli", "ping"]},
+                                              "initialDelaySeconds": 10, "periodSeconds": 10,
+                                              "timeoutSeconds": 5, "failureThreshold": 6},
+                            "resources": {"requests": {"cpu": "50m", "memory": "64Mi"},
+                                          "limits": {"memory": "384Mi"}},
+                            "securityContext": {"allowPrivilegeEscalation": False,
+                                                "readOnlyRootFilesystem": True,
+                                                "capabilities": {"drop": ["ALL"]}},
+                            "volumeMounts": [{"name": "data", "mountPath": "/data"}],
+                        }],
+                        "volumes": [{"name": "data", "emptyDir": {"sizeLimit": "64Mi"}}],
+                    },
+                },
+            },
+        }
+        service = {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": meta,
+            "spec": {"type": "ClusterIP", "selector": SELECT,
+                     "ports": [{"name": "redis", "port": 6379, "targetPort": "redis"}]},
+        }
+        policy = {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": meta,
+            "spec": {
+                "podSelector": {"matchLabels": SELECT},
+                "policyTypes": ["Ingress"],
+                # An empty podSelector with no namespaceSelector: this namespace's
+                # pods, and no one else's.
+                "ingress": [{"from": [{"podSelector": {}}],
+                             "ports": [{"port": 6379, "protocol": "TCP"}]}],
+            },
+        }
+        return [deployment, service, policy]
+
+
+    class Hook(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.path != "/sync":
+                self.send_error(404)
+                return
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                ns = body["object"]["metadata"]["name"]
+            except (ValueError, KeyError, TypeError):
+                self.send_error(400, "not a DecoratorController sync request")
+                return
+            out = json.dumps({"attachments": attachments(ns)}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def do_GET(self):
+            # The probes ask this, from inside the pod.
+            self.send_response(200 if self.path == "/healthz" else 404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, fmt, *args):
+            pass
+
+
+    if __name__ == "__main__":
+        ThreadingHTTPServer(("", 8080), Hook).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-profile-controller
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/name: redis-profile-controller
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis-profile-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis-profile-controller
+        app.kubernetes.io/part-of: homelab
+        # metacontroller, its only caller, is outside the mesh too.
+        sidecar.istio.io/inject: "false"
+      annotations:
+        # A new hook rolls the pod.
+        homelab.dagship.io/config-sha256: "80cd022ce317cb9d0811129b71f72449f8dd8ff99f2735bf04da74dc803b52cc"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: hook
+        image: python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+        command: [python, -I, /hooks/sync.py]
+        env:
+        - name: REDIS_IMAGE
+          value: "redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3"
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+        ports:
+        - name: http
+          containerPort: 8080
+        # Asked from inside the pod, so the NetworkPolicy below, which admits
+        # metacontroller alone, never fails them.
+        readinessProbe:
+          exec:
+            command: [python, -I, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+          periodSeconds: 10
+          timeoutSeconds: 5
+        livenessProbe:
+          exec:
+            command: [python, -I, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+          initialDelaySeconds: 10
+          periodSeconds: 20
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: hooks
+          mountPath: /hooks
+          readOnly: true
+      volumes:
+      - name: hooks
+        configMap:
+          name: redis-profile-controller-hooks
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-profile-controller
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/name: redis-profile-controller
+    app.kubernetes.io/part-of: homelab
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: redis-profile-controller
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+---
+# Only metacontroller calls the hook. What it answers holds no secret, but no
+# one else has a reason to ask.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-profile-controller
+  namespace: kubeflow
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis-profile-controller
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: metacontroller
+    ports:
+    - port: 8080
+      protocol: TCP
+---
+# metacontroller's own ClusterRole (components/kfp-multi-user) covers
+# Deployments and Services, not NetworkPolicies.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: redis-profile-controller-metacontroller
+  labels:
+    app.kubernetes.io/part-of: homelab
+rules:
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: redis-profile-controller-metacontroller
+  labels:
+    app.kubernetes.io/part-of: homelab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: redis-profile-controller-metacontroller
+subjects:
+- kind: ServiceAccount
+  name: meta-controller-service
+  namespace: kubeflow
+---
+apiVersion: metacontroller.k8s.io/v1alpha1
+kind: DecoratorController
+metadata:
+  name: redis-profile-controller
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  resources:
+  - apiVersion: v1
+    resource: namespaces
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/part-of: kubeflow-profile
+  attachments:
+  - apiVersion: apps/v1
+    resource: deployments
+    updateStrategy:
+      method: InPlace
+  - apiVersion: v1
+    resource: services
+    updateStrategy:
+      method: InPlace
+  - apiVersion: networking.k8s.io/v1
+    resource: networkpolicies
+    updateStrategy:
+      method: InPlace
+  hooks:
+    sync:
+      webhook:
+        url: http://redis-profile-controller.kubeflow/sync
+  # A changed or deleted feast-redis object is put back within this, or at
+  # once when the namespace changes.
+  resyncPeriodSeconds: 300

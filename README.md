@@ -161,6 +161,7 @@ over to; P6), in install order:
 | [`trainer-multi-user`](components/trainer-multi-user/README.md) | `kubeflow-system` | TrainJobs in a person's namespace (dagship's Dispatch Step) |
 | [`spark-operator-multi-user`](components/spark-operator-multi-user/README.md) | `kubeflow` | SparkApplications in a person's namespace, behind an admission guard |
 | [`mlflow-multi-user`](components/mlflow-multi-user/README.md) | `kubeflow` | MLflow with a workspace per namespace, decided by Kubernetes RBAC |
+| [`redis-multi-user`](components/redis-multi-user/README.md) | each Profile's | Feast's online store: a Redis per namespace, reached from that namespace only |
 | [`knative-serving`](components/knative-serving/README.md) | `knative-serving` | Scales a served model to zero and back, behind the gateway |
 | [`kserve`](components/kserve/README.md) | `kserve` | InferenceServices: a Profile's models served at `<name>.<namespace>.<SERVING_DOMAIN>` |
 

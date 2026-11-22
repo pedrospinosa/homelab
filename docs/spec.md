@@ -97,6 +97,7 @@ dagship-io/homelab                      t2-mac-ubuntu-server (host only)
     dex/  kubeflow-roles/  dashboard/
     kfp-multi-user/  trainer-multi-user/  (P4)
     spark-operator-multi-user/  mlflow-multi-user/  (P4)
+    redis-multi-user/                     (P4)
     knative-serving/  kserve/             (P5)
     argocd/                               (P4)
   images/

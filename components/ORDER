@@ -22,6 +22,9 @@ trainer-multi-user
 spark-operator-multi-user
 # MLflow with Kubeflow's integration: each Profile's namespace a workspace.
 mlflow-multi-user
+# Feast's online store: a Redis in each Profile's namespace, made by
+# kfp-multi-user's metacontroller.
+redis-multi-user
 # Model serving (P5): Knative Serving, then KServe on it.
 knative-serving
 kserve
