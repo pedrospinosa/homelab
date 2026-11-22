@@ -188,6 +188,8 @@ spec:
       method: InPlace
   hooks:
     sync:
+      # The CRD's default, written out so verify.sh compares like with like.
+      version: v1
       webhook:
         url: http://redis-profile-controller.kubeflow/sync
   # A changed or deleted feast-redis object is put back within this, or at
