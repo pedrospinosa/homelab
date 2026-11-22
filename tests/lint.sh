@@ -202,7 +202,7 @@ CLUSTER_SCOPED = {"Namespace", "CustomResourceDefinition", "ClusterRole", "Clust
                   "MutatingAdmissionPolicy", "MutatingAdmissionPolicyBinding",
                   "StorageClass", "PersistentVolume", "APIService", "ClusterTrainingRuntime",
                   "ClusterServingRuntime", "ClusterStorageContainer", "ClusterDomainClaim",
-                  "ClusterWorkflowTemplate", "ClusterIssuer"}
+                  "ClusterWorkflowTemplate", "ClusterIssuer", "DecoratorController", "CompositeController"}
 bad = []
 for path in open(sys.argv[1]).read().split():
     for d in yaml.safe_load_all(open(path)):

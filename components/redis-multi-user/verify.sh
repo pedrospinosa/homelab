@@ -190,7 +190,7 @@ YAML
   # No other policy selects the store in A: what is refused below is
   # refused by feast-redis's own.
   alone() {
-    [[ "$(kc -n "$A" get networkpolicies -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -vx feast-redis | wc -l)" -eq 0 ]] \
+    [[ "$(kc -n "$A" get networkpolicies -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -cvx feast-redis)" -eq 0 ]] \
       || { echo "$A has other NetworkPolicies:"; kc -n "$A" get networkpolicies -o name; return 1; }
   }
   RUN="$(date -u +%Y%m%d%H%M%S)-$RANDOM"
