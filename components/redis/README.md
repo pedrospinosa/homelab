@@ -54,9 +54,9 @@ fail, so it is the policy that stops it. The probes run `redis-cli` inside
 the pod, so the policy never fails them.
 
 P4's multi-user Kubeflow runs steps in each user's namespace, not in
-`kubeflow`; the policy will have to name those (by the
-`app.kubernetes.io/part-of: kubeflow-profile` label, as KFP's seaweedfs policy
-does) when this component moves there.
+`kubeflow`, and one Redis admitting all of them would let each person read
+the others' features. The platform profiles get one Redis per namespace
+instead: [`components/redis-multi-user`](../redis-multi-user/README.md).
 
 ## Settings, and why
 

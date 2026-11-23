@@ -87,7 +87,7 @@ policy:
 
 ## Install, verify, uninstall
 
-`up` installs it after `mlflow-multi-user` (`components/ORDER`); Argo CD
+`up` installs it after `redis-multi-user` (`components/ORDER`); Argo CD
 applies `manifests/`. `verify.sh` checks the six controllers, the hosts,
 domain claims, that the webhook filled its rules, no HPAs, and each listed
 person's `default-editor` both ways. The serving path end to end is

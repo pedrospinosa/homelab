@@ -1,0 +1,197 @@
+# A template: render.sh fills in PYTHON312_BASE_IMAGE, REDIS_IMAGE, the hook
+# (extra/sync.py) and its SHA-256.
+#
+# Feast's online store in every Profile namespace (spec P4-7): a
+# DecoratorController on the Profile namespaces, run by the metacontroller
+# components/kfp-multi-user installs, and the hook it calls, which answers a
+# Deployment, a Service and a NetworkPolicy named feast-redis for each.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-profile-controller-hooks
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/name: redis-profile-controller
+    app.kubernetes.io/part-of: homelab
+data:
+  sync.py: |
+${SYNC_PY}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-profile-controller
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/name: redis-profile-controller
+    app.kubernetes.io/part-of: homelab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis-profile-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis-profile-controller
+        app.kubernetes.io/part-of: homelab
+        # metacontroller, its only caller, is outside the mesh too.
+        sidecar.istio.io/inject: "false"
+      annotations:
+        # A new hook rolls the pod.
+        homelab.dagship.io/config-sha256: "${SYNC_PY_SHA256}"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: hook
+        image: ${PYTHON312_BASE_IMAGE}
+        command: [python, -I, /hooks/sync.py]
+        env:
+        - name: REDIS_IMAGE
+          value: "${REDIS_IMAGE}"
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+        ports:
+        - name: http
+          containerPort: 8080
+        # Asked from inside the pod, so the NetworkPolicy below, which admits
+        # metacontroller alone, never fails them.
+        readinessProbe:
+          exec:
+            command: [python, -I, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+          periodSeconds: 10
+          timeoutSeconds: 5
+        livenessProbe:
+          exec:
+            command: [python, -I, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+          initialDelaySeconds: 10
+          periodSeconds: 20
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: hooks
+          mountPath: /hooks
+          readOnly: true
+      volumes:
+      - name: hooks
+        configMap:
+          name: redis-profile-controller-hooks
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-profile-controller
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/name: redis-profile-controller
+    app.kubernetes.io/part-of: homelab
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: redis-profile-controller
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+---
+# Only metacontroller calls the hook. What it answers holds no secret, but no
+# one else has a reason to ask.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-profile-controller
+  namespace: kubeflow
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis-profile-controller
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: metacontroller
+    ports:
+    - port: 8080
+      protocol: TCP
+---
+# metacontroller's own ClusterRole (components/kfp-multi-user) covers
+# Deployments and Services, not NetworkPolicies.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: redis-profile-controller-metacontroller
+  labels:
+    app.kubernetes.io/part-of: homelab
+rules:
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: redis-profile-controller-metacontroller
+  labels:
+    app.kubernetes.io/part-of: homelab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: redis-profile-controller-metacontroller
+subjects:
+- kind: ServiceAccount
+  name: meta-controller-service
+  namespace: kubeflow
+---
+apiVersion: metacontroller.k8s.io/v1alpha1
+kind: DecoratorController
+metadata:
+  name: redis-profile-controller
+  labels:
+    app.kubernetes.io/part-of: homelab
+spec:
+  resources:
+  - apiVersion: v1
+    resource: namespaces
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/part-of: kubeflow-profile
+  attachments:
+  - apiVersion: apps/v1
+    resource: deployments
+    updateStrategy:
+      method: InPlace
+  - apiVersion: v1
+    resource: services
+    updateStrategy:
+      method: InPlace
+  - apiVersion: networking.k8s.io/v1
+    resource: networkpolicies
+    updateStrategy:
+      method: InPlace
+  hooks:
+    sync:
+      # The CRD's default, written out so verify.sh compares like with like.
+      version: v1
+      webhook:
+        url: http://redis-profile-controller.kubeflow/sync
+  # A changed or deleted feast-redis object is put back within this, or at
+  # once when the namespace changes.
+  resyncPeriodSeconds: 300
