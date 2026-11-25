@@ -244,10 +244,12 @@ PY
 }
 hl_check "every profile renders its kind config, one mapping per published port" profiles_render
 
-# The gateway's node ports live in two places, the platform profiles (kind's
-# containerPort, fixed at creation) and the Istio Service's nodePorts
-# (components/istio/render.sh): they must agree, or the host's gateway ports
-# lead nowhere and the fix is a new cluster.
+# The gateway's node ports live in two places, the profiles that install
+# istio (kind's containerPort, fixed at creation) and the Istio Service's
+# nodePorts (components/istio/render.sh): they must agree, or the host's
+# gateway ports lead nowhere and the fix is a new cluster. Keyed on istio,
+# not TOOLS=platform: the `argo` profile runs the platform tools and no
+# gateway; the same for Dex below.
 gateway_nodeports() {
   local p want
   want="$(python3 -I -c '
@@ -260,7 +262,7 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
   for p in $(hl_profiles); do
     # shellcheck source=/dev/null
     ( set -a; source profiles/common.env; source "profiles/$p.env"
-      [[ "${TOOLS:-}" != platform || "$GATEWAY_NODE_HTTP_PORT $GATEWAY_NODE_HTTPS_PORT" == "$want" ]] ) \
+      [[ " $COMPONENTS " != *" istio "* || "$GATEWAY_NODE_HTTP_PORT $GATEWAY_NODE_HTTPS_PORT" == "$want" ]] ) \
       || { echo "$p: GATEWAY_NODE_*_PORT differ from the gateway's nodePorts ($want)"; return 1; }
   done
 }
@@ -280,7 +282,7 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
   want="$(for p in $(hl_profiles); do
     # shellcheck source=/dev/null
     ( set -a; source profiles/common.env; source "profiles/$p.env"
-      [[ "${TOOLS:-}" == platform ]] && printf '%s/dex\n' "${PLATFORM_URL:?$p sets no PLATFORM_URL}" ) || true
+      [[ " $COMPONENTS " == *" dex "* ]] && printf '%s/dex\n' "${PLATFORM_URL:?$p sets no PLATFORM_URL}" ) || true
   done | LC_ALL=C sort -u)"
   [[ -n "$want" && "$have" == "$want" ]] || { echo "dex-jwt issuers: ${have//$'\n'/ }; profiles: ${want//$'\n'/ }"; return 1; }
 }

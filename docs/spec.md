@@ -86,6 +86,7 @@ dagship-io/homelab                      t2-mac-ubuntu-server (host only)
   versions.env       every pin            scripts/03-cleanup.sh
   profiles/                               scripts/04-network-recovery.sh
     homelab.env  test.env  platform.env   scripts/05-k8s-host.sh
+    argo.env
   cluster/                                scripts/06-wifi-tuning.sh
     kind.yaml.tmpl                        scripts/07-kind-autostart.sh   (P2)
     up.sh  down.sh  recover.sh            scripts/check.sh               (P0)
@@ -100,6 +101,7 @@ dagship-io/homelab                      t2-mac-ubuntu-server (host only)
     redis-multi-user/                     (P4)
     knative-serving/  kserve/             (P5)
     argocd/                               (P4)
+    argo-workflows/                       (the argo profile)
   images/
     dagship-runner/
     spark/  mlflow/                       (P3)
@@ -144,23 +146,29 @@ review.
 A profile is a file of variables. Scripts read the one named by `-p` or
 `HL_PROFILE`. There is no default for destructive verbs.
 
-| | `homelab` (live) | `test` | `platform` (P4) |
-|---|---|---|---|
-| `CLUSTER_NAME` | `homelab` | `homelab-test` | `homelab-kf` |
-| What runs | KFP standalone, the demo | the same, disposable | multi-user Kubeflow |
-| API server | 127.0.0.1:6443 | 127.0.0.1:16443 | 127.0.0.1:26443 |
-| KFP UI | 8080 | 18080 | through the gateway |
-| seaweedfs S3 | 8333 | 18333 | not published |
-| NodePort 30888 (MLflow in P3) | 8888 | 18888 | through the gateway |
-| NodePort 32746 (reserved, argo-server) | 2746 | 12746 | not reserved |
-| Gateway, HTTPS and HTTP | 443 and 80 bound, nothing behind them | not bound | 8443 and 8880, see Q4 |
-| Gateway on the node (kind's `containerPort`) | the node's own 443 and 80 | none | NodePorts 30043 and 30008, the Istio gateway's (P4-2) |
-| Kubernetes, kind | 1.33.1, v0.29.0 | same | what the pinned distribution tag is tested on: 1.36.1, v0.32.0 for 26.03.1 (`TOOLS=platform`); kept for 26.10.0, which tests 1.35 to 1.37 (a deviation: spec 12, P4-10) |
-| Registry | shared `kind-registry` on :5001 | same | same |
+| | `homelab` (live) | `test` | `platform` (P4) | `argo` |
+|---|---|---|---|---|
+| `CLUSTER_NAME` | `homelab` | `homelab-test` | `homelab-kf` | `homelab-argo` |
+| What runs | KFP standalone, the demo | the same, disposable | multi-user Kubeflow | standalone Argo Workflows with argo-server, disposable |
+| API server | 127.0.0.1:6443 | 127.0.0.1:16443 | 127.0.0.1:26443 | 127.0.0.1:56443 |
+| KFP UI | 8080 | 18080 | through the gateway | none |
+| seaweedfs S3 | 8333 | 18333 | not published | 58333 (its own) |
+| NodePort 30888 (MLflow in P3) | 8888 | 18888 | through the gateway | none |
+| NodePort 32746 (reserved, argo-server) | 2746 | 12746 | not reserved | 52746, argo-server (plain HTTP, client auth) |
+| Gateway, HTTPS and HTTP | 443 and 80 bound, nothing behind them | not bound | 8443 and 8880, see Q4 | not bound |
+| Gateway on the node (kind's `containerPort`) | the node's own 443 and 80 | none | NodePorts 30043 and 30008, the Istio gateway's (P4-2) | none |
+| Kubernetes, kind | 1.33.1, v0.29.0 | same | what the pinned distribution tag is tested on: 1.36.1, v0.32.0 for 26.03.1 (`TOOLS=platform`); kept for 26.10.0, which tests 1.35 to 1.37 (a deviation: spec 12, P4-10) | the platform tools (`TOOLS=platform`): Argo v4.1 tests 1.34 and 1.36 |
+| Registry | shared `kind-registry` on :5001 | same | same | same |
 
 The `platform` profile is tested on a fourth, disposable cluster with the same
 settings and shifted ports (`platform-test`), exactly as `test` stands in for
 `homelab`.
+
+The `argo` profile is outside the phases: a disposable cluster with standalone
+Argo Workflows and `argo-server` (`components/argo-workflows`), and nothing
+else, for dagship's Argo adapter, which talks to the Argo Server API and so
+cannot be tested on a cluster where Kubeflow Pipelines bundles only the
+controller. Its ports are the next band up from `ci`'s (4xxxx).
 
 After P6 the `homelab` column is gone: its cluster is deleted and its profile
 file removed. `platform` is the one long-lived profile, `platform-test` its
@@ -631,3 +639,4 @@ run on the multi-user cluster before the standalone one is retired (P6-1).
 | 2026-11-20 | P7-1: decided by Pedro, **private for now**. Patch 15's README, `render.sh` and `verify.sh` comments, and this section's P4-10 row no longer spell out how the cache-poisoning path is used, since upstream leaves it open until KFP 3.0; the walls and their smoke test are unchanged. What has to happen before the visibility changes is listed (git history, author addresses, a secret scan on every commit); P7-2's LICENSE (#30) waits for that. |
 | 2026-11-21 | P4-9 done, on dagship 0.3.2 (dagship-io/dagship#220 and #264, `--context` and `logs` on KFP 2.18), now `DAGSHIP_VERSION` (from 0.1.2). On `platform-test`, dagship 0.3.2 installed from PyPI with `dagship-ctl` 0.1.0 for the contexts, iris through the gateway as the owners of two throwaway Profiles, with `--context` alone: `compile`, `submit`, `status`, `logs` (every step's own stdout) and `outputs` (all four) for each; the other's namespace refused (submit, read, list: 403), no token refused (401), no token written to the run ledger. **Deviation:** the runner was rebuilt here as dagship's release job builds it (the tag's tree and the PyPI wheel, sha256 as pinned), because `ghcr.io/dagship-io/dagship/runner` refuses anonymous pulls; the homelab builds its own runner from that wheel anyway (5.4). The bump changes no rendered object: dagship's `deploy/kubeflow-trainer/` and `examples/iris_example.py` are the same at v0.3.2 apart from a comment, so only headers moved; the runner and Spark images are rebuilt at the new tag. On `test`: `up`, `verify --smoke` (130 checks, Trainer's Dispatch Step among them), `e2e` (iris identical locally and on KFP) and `diff` passed. |
 | 2026-11-22 | P4-7, Feast's online store, which P4-7's "the demo's tools work" had left out: `components/redis-multi-user`, after `mlflow-multi-user` in `ORDER`. **One Redis per Profile namespace**, not one shared: Redis has no password here and a NetworkPolicy is its access control, so one store admitting every person's namespace would let each read and overwrite the others' features, and ACL key patterns cannot separate Feast's keys, which end in a project name each person picks. A metacontroller DecoratorController (kfp-multi-user's metacontroller) gives each Profile namespace `feast-redis` (Deployment, Service, NetworkPolicy admitting that namespace's pods only), outside the mesh, reached as `feast-redis:6379` from every namespace's same `feature_store.yaml`. Costs 50m CPU and 64 MiB requested per Profile. **Proven on `platform-test`:** `verify.sh --smoke` with two throwaway Profiles and no dashboard wall: a pod in A outside the mesh and one with a sidecar used A's store; a pod in B found its own store without A's key and got no answer from A's. |
+| 2026-11-25 | The `argo` profile (`homelab-argo`), outside the phases, for dagship's Argo adapter: `components/argo-workflows`, Argo Workflows v4.1.6 (the latest release, and the controller KFP 2.18 bundles) from the release's `install.yaml`, checked by SHA-256. `argo-server` in client auth mode only, over plain HTTP (upstream's TLS is a certificate made up at every start), on host port 52746 (NodePort 32746, the reserved one); its own SeaweedFS at `SEAWEEDFS_IMAGE` on 58333 (NodePort 30333), with a random admin key in the Secret `mlpipeline-minio-artifact`, copied into the runs namespace `dagship` and read by the controller's default artifact repository. ServiceAccounts `workflow-runner` (the executor's `workflowtaskresults`) and `workflow-submitter` (create, get, list, watch Workflows; pods and their logs), with refusals in `verify`. `TOOLS=platform`, since v4.1.6 is tested on Kubernetes 1.34 and 1.36; so lint's gateway and Dex checks now key on a profile installing `istio` or `dex`, not on `TOOLS=platform`. T5: five cases in `tests/negative.sh`. |

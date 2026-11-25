@@ -42,6 +42,12 @@ CASES=(
   "mlflow-down|mlflow|Deployment mlflow Available|kc -n mlflow scale deploy mlflow --replicas=0"
   "mlflow-secret|mlflow|Secret mlflow-s3 holds KFP's S3 credentials|kc -n mlflow delete secret mlflow-s3"
   "mlflow-nodeport|mlflow|NodePort mlflow-nodeport is 30888|kc -n mlflow delete svc mlflow-nodeport"
+  # Standalone Argo Workflows (the `argo` profile).
+  "argo-server-down|argo-workflows|Deployment argo-server Available|kc -n argo scale deploy argo-server --replicas=0"
+  "argo-server-nodeport|argo-workflows|NodePort argo-server-nodeport is 32746|kc -n argo delete svc argo-server-nodeport"
+  "argo-runner-rbac|argo-workflows|workflow-runner can create workflowtaskresults|kc -n $ARGO_RUNS_NAMESPACE delete rolebinding workflow-runner"
+  "argo-submitter-rbac|argo-workflows|workflow-submitter can create workflows|kc -n $ARGO_RUNS_NAMESPACE delete rolebinding workflow-submitter"
+  "argo-runs-secret|argo-workflows|Secret mlpipeline-minio-artifact in argo and|kc -n $ARGO_RUNS_NAMESPACE delete secret mlpipeline-minio-artifact"
   # The dashboard's Profiles (P4-4), which install.sh makes and Argo CD does
   # not heal: one re-owned by hand, and one's namespace relaxed below Pod
   # Security baseline (the Profile controller never puts that label back).

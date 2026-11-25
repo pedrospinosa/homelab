@@ -1,0 +1,84 @@
+# The runs namespace, ${ARGO_RUNS_NAMESPACE}: where dagship's Argo adapter
+# submits, and its two ServiceAccounts. A template: render.sh fills in
+# ${ARGO_RUNS_NAMESPACE}.
+#
+# workflow-runner     what a dagship-compiled Workflow runs as
+#                     (`serviceAccountName: workflow-runner`): the Argo
+#                     executor's minimum, writing its step's results as
+#                     WorkflowTaskResults (Argo's docs, "Workflow RBAC").
+# workflow-submitter  whose token a client sends to argo-server, which runs
+#                     in client auth mode and makes every Kubernetes call with
+#                     the caller's token: create, read and watch Workflows, and
+#                     read their pods' logs, in this namespace only. Its token
+#                     is minted on demand (`kubectl create token`), never
+#                     stored (D5).
+#
+# The Secret the pods read the store with, `mlpipeline-minio-artifact`, is not
+# here: install.sh copies it from the store's own (D5).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workflow-runner
+  namespace: ${ARGO_RUNS_NAMESPACE}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workflow-runner
+  namespace: ${ARGO_RUNS_NAMESPACE}
+rules:
+- apiGroups: [argoproj.io]
+  resources: [workflowtaskresults]
+  verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workflow-runner
+  namespace: ${ARGO_RUNS_NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workflow-runner
+subjects:
+- kind: ServiceAccount
+  name: workflow-runner
+  namespace: ${ARGO_RUNS_NAMESPACE}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workflow-submitter
+  namespace: ${ARGO_RUNS_NAMESPACE}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workflow-submitter
+  namespace: ${ARGO_RUNS_NAMESPACE}
+rules:
+# Submit, status and list; `watch` for argo-server's streaming endpoints.
+- apiGroups: [argoproj.io]
+  resources: [workflows]
+  verbs: [create, get, list, watch]
+# argo-server reads a step's log from its pod, with the caller's token.
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workflow-submitter
+  namespace: ${ARGO_RUNS_NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workflow-submitter
+subjects:
+- kind: ServiceAccount
+  name: workflow-submitter
+  namespace: ${ARGO_RUNS_NAMESPACE}
