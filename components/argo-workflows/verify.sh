@@ -14,8 +14,10 @@
 #   verify.sh --smoke   also submits smoke/workflow.yaml.tmpl through the REST
 #                       API as workflow-submitter, waits for Succeeded through
 #                       the API, and reads both steps' logs through it: an
-#                       artifact written to the store and read back. Labelled
-#                       homelab.dagship.io/smoke=true, deleted on exit.
+#                       artifact written to the store and read back; then
+#                       smoke/terminate.yaml.tmpl, terminated through the API.
+#                       Both are deleted through the API, and again on exit if
+#                       that failed. Labelled homelab.dagship.io/smoke=true.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -74,11 +76,12 @@ hl_check "workflow-runner can create workflowtaskresults in $runs" hl_can "$runn
 hl_check "workflow-runner can patch workflowtaskresults in $runs" hl_can "$runner" patch workflowtaskresults.argoproj.io -n "$runs"
 hl_check "workflow-runner cannot create workflows (C7)" hl_cannot "$runner" create workflows.argoproj.io -n "$runs"
 hl_check "workflow-runner cannot get secrets (C7)" hl_cannot "$runner" get secrets -n "$runs"
-for v in create get list watch; do
+for v in create get list watch delete patch; do
   hl_check "workflow-submitter can $v workflows in $runs" hl_can "$submitter" "$v" workflows.argoproj.io -n "$runs"
 done
 hl_check "workflow-submitter can get pods/log in $runs" hl_can "$submitter" get pods --subresource=log -n "$runs"
-hl_check "workflow-submitter cannot delete workflows (C7)" hl_cannot "$submitter" delete workflows.argoproj.io -n "$runs"
+hl_check "workflow-submitter cannot update workflows (C7)" hl_cannot "$submitter" update workflows.argoproj.io -n "$runs"
+hl_check "workflow-submitter cannot deletecollection workflows (C7)" hl_cannot "$submitter" deletecollection workflows.argoproj.io -n "$runs"
 hl_check "workflow-submitter cannot create pods (C7)" hl_cannot "$submitter" create pods -n "$runs"
 hl_check "workflow-submitter cannot get secrets (C7)" hl_cannot "$submitter" get secrets -n "$runs"
 hl_check "workflow-submitter cannot list workflows in argo (C7)" hl_cannot "$submitter" list workflows.argoproj.io -n argo
@@ -98,12 +101,13 @@ hl_check "S3 refuses an anonymous listing of $ARGO_BUCKET (403, C7)" code_is 403
 
 if (( smoke )) && [[ -n "$tok" ]]; then
   RUN="$(date -u +%Y%m%d%H%M%S)-$RANDOM"
-  wf="hl-smoke-argo-$RUN"
+  wf="hl-smoke-argo-$RUN" stop="hl-smoke-argo-stop-$RUN"
   export RUN ARGO_RUNS_NAMESPACE ARGO_SMOKE_IMAGE
-  # The Workflow, and the artifacts it left in the store under its name (the
-  # default key format starts with the Workflow's name).
+  # The Workflows, if the API's DELETE did not get to them, and the artifacts
+  # the first left in the store under its name (the default key format starts
+  # with the Workflow's name).
   cleanup() {
-    kc -n "$runs" delete workflow "$wf" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    kc -n "$runs" delete workflow "$wf" "$stop" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     printf 'fs.rm -r /buckets/%s/%s\n' "$ARGO_BUCKET" "$wf" \
       | kc -n argo exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1 || true
   }
@@ -112,19 +116,40 @@ if (( smoke )) && [[ -n "$tok" ]]; then
     local m="$1" p="$2"; shift 2
     curl -fsS --max-time 30 -X "$m" -H @<(printf 'Authorization: Bearer %s\n' "$tok") "$@" "$api$p"
   }
-  submit() {
+  submit() {  # template file
     # shellcheck disable=SC2016   # the literal variable names envsubst replaces
-    envsubst '${ARGO_RUNS_NAMESPACE} ${ARGO_SMOKE_IMAGE} ${RUN}' < "$here/smoke/workflow.yaml.tmpl" \
+    envsubst '${ARGO_RUNS_NAMESPACE} ${ARGO_SMOKE_IMAGE} ${RUN}' < "$here/smoke/$1" \
       | python3 -I -c 'import json, sys, yaml; print(json.dumps({"workflow": yaml.safe_load(sys.stdin)}))' \
       | api_call POST "/api/v1/workflows/$runs" -H 'Content-Type: application/json' --data-binary @- >/dev/null
   }
-  # Polled through the API, so a Failed or Error phase ends the wait at once.
-  succeeded() {
+  # Polled through the API, so another final phase ends the wait at once.
+  phase_is() {  # name phase
     local phase="" i
     for (( i = 0; i < 100; i++ )); do
-      phase="$(api_call GET "/api/v1/workflows/$runs/$wf" | jq -r '.status.phase // ""')" || return 1
-      case "$phase" in Succeeded) return 0 ;; Failed|Error) return 1 ;; esac
+      phase="$(api_call GET "/api/v1/workflows/$runs/$1" | jq -r '.status.phase // ""')" || return 1
+      [[ "$phase" == "$2" ]] && return 0
+      case "$phase" in Succeeded|Failed|Error) return 1 ;; esac
       sleep 3
+    done
+    return 1
+  }
+  succeeded() { phase_is "$wf" Succeeded; }
+  terminate() {
+    phase_is "$stop" Running || return 1
+    api_call PUT "/api/v1/workflows/$runs/$stop/terminate" -H 'Content-Type: application/json' \
+      --data-binary "{\"name\": \"$stop\", \"namespace\": \"$runs\"}" >/dev/null
+  }
+  terminated() {
+    phase_is "$stop" Failed \
+      && [[ "$(api_call GET "/api/v1/workflows/$runs/$stop" | jq -r '.status.message // ""')" == "Stopped with strategy 'Terminate'" ]]
+  }
+  # DELETE answers 200, then a GET is 404 once the object is gone.
+  deleted() {  # name
+    local i
+    api_call DELETE "/api/v1/workflows/$runs/$1" >/dev/null || return 1
+    for (( i = 0; i < 20; i++ )); do
+      [[ "$(http_code "$tok" GET "$api/api/v1/workflows/$runs/$1")" == 404 ]] && return 0
+      sleep 1
     done
     return 1
   }
@@ -136,11 +161,18 @@ if (( smoke )) && [[ -n "$tok" ]]; then
   }
   report() { { jq -r '.result.content // empty' <<<"$logs" 2>/dev/null | grep 'HL-SMOKE' | sed 's/^/      /'; } || true; }
 
-  hl_check "smoke: POST /api/v1/workflows/$runs as workflow-submitter" submit
+  hl_check "smoke: POST /api/v1/workflows/$runs as workflow-submitter" submit workflow.yaml.tmpl
   if (( HL_LAST_OK )); then
     hl_check "smoke: $wf Succeeded (GET through argo-server): an artifact written to the store and read back" succeeded
     hl_check "smoke: both steps' logs read through argo-server" read_logs
     report
+    hl_check "smoke: DELETE $wf through argo-server" deleted "$wf"
+  fi
+  hl_check "smoke: POST $stop, a step that sleeps" submit terminate.yaml.tmpl
+  if (( HL_LAST_OK )); then
+    hl_check "smoke: PUT .../$stop/terminate once it is Running" terminate
+    hl_check "smoke: $stop Failed, \"Stopped with strategy 'Terminate'\"" terminated
+    hl_check "smoke: DELETE $stop through argo-server" deleted "$stop"
   fi
 fi
 

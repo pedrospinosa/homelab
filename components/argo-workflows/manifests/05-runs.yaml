@@ -58,10 +58,13 @@ metadata:
   name: workflow-submitter
   namespace: dagship
 rules:
-# Submit, status and list; `watch` for argo-server's streaming endpoints.
+# Submit, status and list; `watch` for argo-server's streaming endpoints;
+# `delete` for DELETE .../workflows/{name}; `patch` for PUT .../terminate,
+# which argo-server does as a merge patch of spec.shutdown. Not `update`, and
+# not `deletecollection`: one Workflow at a time, by name.
 - apiGroups: [argoproj.io]
   resources: [workflows]
-  verbs: [create, get, list, watch]
+  verbs: [create, get, list, watch, delete, patch]
 # argo-server reads a step's log from its pod, with the caller's token.
 - apiGroups: [""]
   resources: [pods]

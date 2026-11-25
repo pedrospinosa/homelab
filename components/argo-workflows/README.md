@@ -75,11 +75,15 @@ The SDK's `Configuration(host="http://localhost:52746")` with the header
   on: they declare only a name and a path.
 - **`workflow-runner`** gets the Argo executor's minimum,
   `workflowtaskresults` create and patch, and nothing else: no Secrets, no
-  Workflows. **`workflow-submitter`** may create, get, list and watch
-  Workflows and read pods and their logs in `dagship`, and nothing in any
-  other namespace. It cannot delete, stop or resubmit a Workflow (those are
-  `delete`, `update`/`patch`); add them in `extra/runs.yaml.tmpl` when the
-  adapter needs them.
+  Workflows. **`workflow-submitter`** may create, get, list, watch, delete
+  and terminate Workflows and read pods and their logs in `dagship`, and
+  nothing in any other namespace. Terminate (`PUT .../{name}/terminate`) is
+  argo-server merge-patching `spec.shutdown`, so the verb is `patch`, and
+  any other API call argo-server makes as a patch is open to the token too;
+  only terminate and delete are tested. It has no `update` and no
+  `deletecollection`:
+  Workflows are deleted one at a time, by name. Add verbs in
+  `extra/runs.yaml.tmpl` when the adapter needs them.
 - No NetworkPolicy. argo-server checks every token; the store needs its
   key; and NodePort traffic from the host arrives SNATed from a node, which
   no policy can tell apart from a pod on it.
@@ -97,6 +101,8 @@ The SDK's `Configuration(host="http://localhost:52746")` with the header
   through the REST API with a `workflow-submitter` token, waits for
   `Succeeded` through the API and reads the log through it. The Workflow
   writes an artifact to the store and reads it back, as `workflow-runner`.
+  It then submits `smoke/terminate.yaml.tmpl`, terminates it through the API
+  once it is Running, and deletes both Workflows through the API.
 - `drift.sh` checks the two Secrets; `tests/negative.sh` has five cases.
 
 ## What has gone wrong before
