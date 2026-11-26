@@ -5,7 +5,13 @@
 # workflow-runner     what a dagship-compiled Workflow runs as
 #                     (`serviceAccountName: workflow-runner`): the Argo
 #                     executor's minimum, writing its step's results as
-#                     WorkflowTaskResults (Argo's docs, "Workflow RBAC").
+#                     WorkflowTaskResults (Argo's docs, "Workflow RBAC"); and,
+#                     through dagship-trainjob-dispatcher, what a dagship
+#                     Dispatch Step needs to run a TrainJob in this namespace:
+#                     dagship's deploy/kubeflow-trainer/rbac.yaml, the rules
+#                     components/trainer binds to KFP's pipeline-runner.
+#                     Harmless where Trainer is not installed: RBAC names a
+#                     resource, it does not need its CRD.
 # workflow-submitter  whose token a client sends to argo-server, which runs
 #                     in client auth mode and makes every Kubernetes call with
 #                     the caller's token: create, read and watch Workflows, and
@@ -40,6 +46,33 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: workflow-runner
+subjects:
+- kind: ServiceAccount
+  name: workflow-runner
+  namespace: ${ARGO_RUNS_NAMESPACE}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dagship-trainjob-dispatcher
+  namespace: ${ARGO_RUNS_NAMESPACE}
+rules:
+- apiGroups: [trainer.kubeflow.org]
+  resources: [trainjobs]
+  verbs: [create, get, list, watch, patch, delete]
+- apiGroups: [""]
+  resources: [pods, pods/log]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dagship-trainjob-dispatcher
+  namespace: ${ARGO_RUNS_NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dagship-trainjob-dispatcher
 subjects:
 - kind: ServiceAccount
   name: workflow-runner

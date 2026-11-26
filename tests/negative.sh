@@ -20,6 +20,9 @@ hl_load_profile
 [[ "$LONG_LIVED" == 0 ]] || die "negative.sh breaks things on purpose; '$HL_PROFILE' is long-lived. Use a disposable profile."
 hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up first."
 ns="$KFP_NAMESPACE"
+# Who dispatches TrainJobs, and where (components/trainer/verify.sh): KFP's
+# pipeline-runner, or on a profile without kfp Argo's workflow-runner.
+if hl_installs kfp; then tns="$ns" tsa=pipeline-runner; else tns="$ARGO_RUNS_NAMESPACE" tsa=workflow-runner; fi
 
 # The first listed person's Profile (components/dashboard/profiles.py).
 dash_first() { hl_users | head -n 1 | python3 -I "$HL_ROOT/components/dashboard/profiles.py" | jq -r '.items[0].metadata.name'; }
@@ -30,7 +33,7 @@ CASES=(
   "kfp-nodeport|kfp|NodePort seaweedfs-s3-nodeport is 30333|kc -n $ns delete svc seaweedfs-s3-nodeport"
   "kfp-secret|kfp|Secret axl-object-store has its five keys|kc -n $ns delete secret axl-object-store"
   "kfp-rolebinding|kfp|workflow-runner can patch workflows|kc -n $ns delete rolebinding workflow-runner-pipeline-runner"
-  "trainer-rolebinding|trainer|pipeline-runner can create trainjobs|kc -n $ns delete rolebinding dagship-trainjob-dispatcher"
+  "trainer-rolebinding|trainer|$tsa can create trainjobs|kc -n $tns delete rolebinding dagship-trainjob-dispatcher"
   "trainer-runtime|trainer|runtime dagship-torch exists|kc delete clustertrainingruntime dagship-torch"
   "trainer-controller|trainer|Trainer controller Available|kc -n kubeflow-system scale deploy kubeflow-trainer-controller-manager --replicas=0"
   "spark-rolebinding|spark-operator|pipeline-runner can create sparkapplications|kc -n $ns delete rolebinding spark-application-submitter"

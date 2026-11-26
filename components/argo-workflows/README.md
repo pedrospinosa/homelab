@@ -74,8 +74,13 @@ The SDK's `Configuration(host="http://localhost:52746")` with the header
   reads (bucket `dagship` in the store), which dagship's Argo artifacts rely
   on: they declare only a name and a path.
 - **`workflow-runner`** gets the Argo executor's minimum,
-  `workflowtaskresults` create and patch, and nothing else: no Secrets, no
-  Workflows. **`workflow-submitter`** may create, get, list, watch, delete
+  `workflowtaskresults` create and patch, and, through the Role
+  `dagship-trainjob-dispatcher`, what a dagship Dispatch Step needs:
+  `trainjobs` create, get, list, watch, patch and delete, and pods and their
+  logs read, in `dagship` (dagship's `deploy/kubeflow-trainer/rbac.yaml`, as
+  `components/trainer` grants KFP's `pipeline-runner`). Nothing else: no
+  Secrets, no Workflows. `components/trainer/verify.sh` asserts it both ways
+  on this profile, and its smoke runs TrainJobs here. **`workflow-submitter`** may create, get, list, watch, delete
   and terminate Workflows and read pods and their logs in `dagship`, and
   nothing in any other namespace. Terminate (`PUT .../{name}/terminate`) is
   argo-server merge-patching `spec.shutdown`, so the verb is `patch`, and

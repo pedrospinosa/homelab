@@ -170,6 +170,7 @@ On the `argo` profile (`homelab-argo`), for dagship's Argo adapter:
 | Component | Namespace | What it does there |
 |---|---|---|
 | [`argo-workflows`](components/argo-workflows/README.md) | `argo`, `dagship` | Standalone Argo Workflows with `argo-server` (client auth, `http://homelab:52746`), its own seaweedfs, and the runs namespace `dagship` |
+| [`trainer`](components/trainer/README.md) | `kubeflow-system`, `dagship` | Kubeflow Trainer and JobSet, the standalone profiles' component; TrainJobs run in `dagship`, dispatched as `workflow-runner` |
 
 ### What it costs at idle
 

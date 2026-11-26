@@ -146,7 +146,8 @@ case "$verb" in
         fi
         continue
       fi
-      for f in "$HL_ROOT"/components/"$c"/manifests/*.yaml; do
+      mapfile -t files < <(hl_manifests "$c")
+      for f in "${files[@]}"; do
         set +e
         KUBECTL_EXTERNAL_DIFF="$HL_ROOT/lib/diff-normalized" \
           kc diff --server-side --force-conflicts --field-manager="$HL_FIELD_MANAGER" -f "$f" 2>"$diff_err"
@@ -169,7 +170,7 @@ case "$verb" in
       done
       # Replicas a manifest leaves out are not in what apply owns, so
       # kubectl diff cannot see them; `up` restores them (hl_restore_replicas).
-      if ! hl_replicas_drift "$HL_ROOT"/components/"$c"/manifests/*.yaml; then
+      if ! hl_replicas_drift "${files[@]}"; then
         err "$c: replicas drift"; (( rc < 1 )) && rc=1
       fi
       # Objects install.sh creates instead of committing them (Secrets, D5).

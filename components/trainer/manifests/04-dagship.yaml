@@ -1,50 +1,22 @@
-# Rendered by components/trainer/render.sh from dagship-io/dagship deploy/kubeflow-trainer/ @ v0.3.2. Do not edit.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: dagship-trainjob-dispatcher
-  namespace: kubeflow
-rules:
-- apiGroups:
-  - trainer.kubeflow.org
-  resources:
-  - trainjobs
-  verbs:
-  - create
-  - get
-  - list
-  - watch
-  - patch
-  - delete
-- apiGroups:
-  - ""
-  resources:
-  - pods
-  - pods/log
-  verbs:
-  - get
-  - list
-  - watch
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: dagship-trainjob-dispatcher
-  namespace: kubeflow
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: dagship-trainjob-dispatcher
-subjects:
-- kind: ServiceAccount
-  name: pipeline-runner
----
+# Rendered by components/trainer/render.sh from dagship-io/dagship deploy/kubeflow-trainer/dagship-torch.yaml @ v0.3.2. Do not edit.
+# The training runtime dagship's kubeflow-trainer Step Provider runs every TrainJob on
+# (ADR-0021 decision 5). Apply once per cluster, after Kubeflow Trainer v2:
+#
+#   kubectl apply -f deploy/kubeflow-trainer/dagship-torch.yaml
+#
+# It fails fast. Trainer's default torch runtime retries a crashed node in
+# place (backoffLimit 6, restartPolicy OnFailure), which took minutes to report
+# and deleted the crashed pod's logs. Here a crash fails the job at once and
+# its pod is kept, and the host retries the step, as it does any other.
+# Runtime patches can't set either field, so it has to be a runtime.
+#
+# The image is a placeholder: every TrainJob sets its own.
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: ClusterTrainingRuntime
 metadata:
+  name: dagship-torch
   labels:
     trainer.kubeflow.org/framework: torch
-  name: dagship-torch
 spec:
   mlPolicy:
     numNodes: 1
@@ -52,18 +24,18 @@ spec:
   template:
     spec:
       replicatedJobs:
-      - groupName: default
-        name: node
-        replicas: 1
-        template:
-          metadata:
-            labels:
-              trainer.kubeflow.org/trainjob-ancestor-step: trainer
-          spec:
-            backoffLimit: 0
-            template:
-              spec:
-                containers:
-                - image: ghcr.io/dagship-io/dagship/runner:latest
-                  name: node
-                restartPolicy: Never
+        - name: node
+          groupName: default
+          replicas: 1
+          template:
+            metadata:
+              labels:
+                trainer.kubeflow.org/trainjob-ancestor-step: trainer
+            spec:
+              backoffLimit: 0
+              template:
+                spec:
+                  restartPolicy: Never
+                  containers:
+                    - name: node
+                      image: ghcr.io/dagship-io/dagship/runner:latest

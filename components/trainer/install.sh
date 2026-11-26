@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 #
 # install.sh — JobSet, the Trainer controller, the stock runtimes, then
-# dagship's dispatcher RBAC and dagship-torch runtime, in that order.
+# dagship's dagship-torch runtime and, on a profile that installs kfp, its
+# dispatcher RBAC for pipeline-runner, in that order. On any other profile the
+# component whose ServiceAccount dispatches binds it (on `argo`,
+# argo-workflows' workflow-runner).
 #
 # Server-side apply is required, not just preferred: the CRDs exceed the
 # client-side annotation limit. Each controller is waited for before the next
@@ -26,4 +29,9 @@ ok "trainer: Trainer controller ready"
 
 hl_apply -f "$m/03-runtimes.yaml" >/dev/null
 hl_apply -f "$m/04-dagship.yaml" >/dev/null
-ok "trainer: runtimes, and dagship's RBAC and dagship-torch runtime, applied"
+if hl_installs kfp; then
+  hl_apply -f "$m/05-dagship-rbac.kfp.yaml" >/dev/null
+  ok "trainer: runtimes, dagship-torch, and dagship's RBAC for pipeline-runner in $KFP_NAMESPACE, applied"
+else
+  ok "trainer: runtimes and dagship-torch applied (no kfp here, so no pipeline-runner RBAC)"
+fi
