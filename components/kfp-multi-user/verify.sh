@@ -22,9 +22,11 @@
 #                       credentials, A's own prefixes are read and written,
 #                       B's objects are neither read, listed nor written,
 #                       and the administrator's operations are refused (P4-8);
-#                       A's owner runs a two-step pipeline through the
+#                       A's owner runs a three-step pipeline through the
 #                       gateway to success, its artifact under A's prefix,
-#                       and B's owner can neither read nor list it. Labelled
+#                       one step failing on its first attempt and passing on
+#                       its retry (patch 16), and B's owner can neither read
+#                       nor list it. Labelled
 #                       homelab.dagship.io/smoke=true, deleted on exit.
 
 set -euo pipefail
@@ -381,7 +383,12 @@ YAML
     # A run through the gateway, as A's owner; B's owner refused it.
     ta="$tmp/a" tb="$tmp/b"
     sed -e "s|HL_SMOKE_IMAGE|$SMOKE_KUBECTL_IMAGE|g" -e "s|HL_KFP_VERSION|$KFP_VERSION|g" "$here/smoke/pipeline.yaml" \
-      | python3 -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))' > "$tmp/spec.json"
+      | python3 -I -c '
+import json, sys, yaml
+# A pipeline with a platform spec (kfp-kubernetes) is two documents, which the
+# run API takes as one: {pipeline_spec, platform_spec}, as the kfp client sends.
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+print(json.dumps(docs[0] if len(docs) == 1 else {"pipeline_spec": docs[0], "platform_spec": docs[1]}))' > "$tmp/spec.json"
     run_id="" exp_id=""
     ran() {
       token "$A-owner" "$ta" && token "$B-owner" "$tb" || return 1
@@ -412,8 +419,21 @@ YAML
       done
       [[ "$state" == SUCCEEDED ]] || { echo "run still ${state:-unknown} after 10 min"; return 1; }
     }
-    hl_check "smoke: A's owner runs a two-step pipeline through the gateway to success" ran
+    hl_check "smoke: A's owner runs a three-step pipeline through the gateway to success" ran
     if (( HL_LAST_OK )); then
+      # flaky's attempts, oldest first: the first failed on purpose, and its
+      # retry passed. With upstream's OnError default there is no second
+      # attempt, and the run fails (patch 16).
+      retried() {
+        local wf got
+        wf="$(kc -n "$A" get workflows -l "pipeline/runid=$run_id" -o jsonpath='{.items[0].metadata.name}')"
+        [[ -n "$wf" ]] || { echo "no Workflow labelled with run $run_id"; return 1; }
+        got="$(kc -n "$A" get pods -l "workflows.argoproj.io/workflow=$wf" -o json \
+          | jq -r '[.items[] | select(.metadata.annotations["workflows.argoproj.io/node-name"] | test("[.]flaky[(]0[)][.]executor[(][0-9]+[)]$"))]
+                   | sort_by(.metadata.annotations["workflows.argoproj.io/node-name"]) | map(.status.phase) | join(" ")')"
+        [[ "$got" == "Failed Succeeded" ]] || { echo "flaky's attempts: '${got}'"; return 1; }
+      }
+      hl_check "smoke: a step with a retry, failing on its first attempt, is retried and passes (patch 16)" retried
       stored() {
         local out
         out="$(s3 "$A" list-objects-v2 --bucket "$BUCKET" --prefix "private-artifacts/$A/")" || { echo "$out"; return 1; }
