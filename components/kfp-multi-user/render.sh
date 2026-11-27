@@ -37,6 +37,8 @@
 #   - a ValidatingAdmissionPolicy: only Kubeflow Pipelines labels a Workflow
 #     with a run (pipeline/runid), which another person's Workflow used to
 #     rewrite one's run's state;
+#   - no default retryStrategy on Argo's templates: upstream's OnError
+#     default stopped a step's own retries from retrying its failures;
 #   - no v1 pipelines (BLOCK_V1_PIPELINES), whose cache one person could
 #     fill for another;
 #   - the gateway serves MLMD's reads only (manifests/04-gateway.yaml), so
@@ -251,6 +253,25 @@ view = one("ClusterRole", "aggregate-to-kubeflow-pipelines-view")
 # KFP 2.18 ships it so (its RBAC migration); checked, so a release that
 # gives the create back stops here.
 assert vr["verbs"] == ["get"], vr
+
+# A step's retries retry its failures. KFP 2.18's Argo configuration gives
+# every template a default retryStrategy, {limit: '2', retryPolicy: OnError}.
+# KFP's retry template (a step with set_retry, or dagship's `retries`) sets
+# its limit and backoff and no retryPolicy, so it inherits OnError, and Argo
+# then retries only its own errors, never a container's non-zero exit: seen on
+# platform-test, a step with three retries failed once ("Node not set to be
+# retried ... policy=OnError"). Without the default, a template's
+# retryStrategy is its own, as on KFP 2.16 (components/kfp): a step retries
+# what it asked for, on failure, and a step that asked for none runs once.
+# What goes: Argo retrying its own errors (an init or wait container failing)
+# on templates that set no retryStrategy. README patch 16.
+wcc = one("ConfigMap", "workflow-controller-configmap")["data"]
+defaults = yaml.safe_load(wcc["workflowDefaults"])
+assert defaults["spec"].get("templateDefaults") == {"retryStrategy": {"limit": "2", "retryPolicy": "OnError"}}, \
+    f"upstream's templateDefaults changed: {defaults['spec'].get('templateDefaults')}"
+del defaults["spec"]["templateDefaults"]
+assert list(defaults["spec"]) == ["ttlStrategy"], defaults
+wcc["workflowDefaults"] = yaml.safe_dump(defaults, sort_keys=False, default_flow_style=False)
 
 # Nobody but Kubeflow Pipelines itself labels a Workflow with a run: the
 # persistence agent reports a Workflow's state to the run its pipeline/runid
