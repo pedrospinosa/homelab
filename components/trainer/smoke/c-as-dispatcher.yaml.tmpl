@@ -41,7 +41,7 @@ spec:
               name: torch-distributed
             activeDeadlineSeconds: 120
             trainer:
-              image: ${RUNNER_IMAGE}
+              image: ${SMOKE_PYTHON_IMAGE}
               numNodes: 2
               numProcPerNode: 1
               command: ["python", "-c"]

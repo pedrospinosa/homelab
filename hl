@@ -72,6 +72,7 @@ case "$verb" in
       case "$a" in --force-conflicts) export HL_FORCE_CONFLICTS=1 ;; *) die "up: unknown flag $a" ;; esac
     done
     hl_load_profile
+    hl_requires || exit 2
     "$HL_ROOT/cluster/up.sh"
     for img in $IMAGES; do "$HL_ROOT/images/$img/build.sh"; done
     run_components install.sh

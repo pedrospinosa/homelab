@@ -63,7 +63,10 @@ hl_check "$sa_name refused: delete clustertrainingruntimes" hl_refused hl_can "$
 hl_check "$sa_name refused: create trainjobs in default" hl_refused hl_can "$SA" create trainjobs.trainer.kubeflow.org -n default
 
 if [[ -n "$smoke" ]]; then
-  export RUNNER_IMAGE="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
+  # Any Python will do for a rank that prints where it is, and any S3 client
+  # for the round trip: the smokes prove Trainer, the grants and the store,
+  # not a runner image.
+  export SMOKE_PYTHON_IMAGE="$PYTHON_BASE_IMAGE"
   export TRAINJOB_NAMESPACE="$ns" DISPATCHER_SA="$sa_name" STORE_ENDPOINT STORE_BUCKET
   cleanup() {
     kc -n "$ns" delete trainjob,pod -l "${HL_SMOKE_LABEL}=true" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -75,7 +78,7 @@ if [[ -n "$smoke" ]]; then
   cleanup
   create() {  # template: render with the pins and create it
     # shellcheck disable=SC2016   # the literal variable names envsubst replaces
-    envsubst '${RUNNER_IMAGE} ${SMOKE_KUBECTL_IMAGE} ${REGISTRY_PORT} ${TRAINJOB_NAMESPACE} ${DISPATCHER_SA} ${STORE_ENDPOINT} ${STORE_BUCKET}' \
+    envsubst '${SMOKE_PYTHON_IMAGE} ${SMOKE_KUBECTL_IMAGE} ${REGISTRY_PORT} ${TRAINJOB_NAMESPACE} ${DISPATCHER_SA} ${STORE_ENDPOINT} ${STORE_BUCKET}' \
       < "$here/smoke/$1.yaml.tmpl" | kc create -f - >/dev/null
   }
   lifecycle_ok() {

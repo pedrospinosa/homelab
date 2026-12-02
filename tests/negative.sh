@@ -35,7 +35,7 @@ CASES=(
   "trainer-rolebinding|trainer|$tsa can create trainjobs|kc -n $ns delete rolebinding $tbind"
   "trainer-runtime|trainer|runtime dagship-torch exists|kc delete clustertrainingruntime dagship-torch"
   "trainer-controller|trainer|Trainer controller Available|kc -n kubeflow-system scale deploy kubeflow-trainer-controller-manager --replicas=0"
-  "spark-rolebinding|spark-operator|pipeline-runner can create sparkapplications|kc -n $ns delete rolebinding spark-application-submitter"
+  "spark-rolebinding|spark-operator|$tsa can create sparkapplications|kc -n $ns delete rolebinding spark-application-submitter"
   "spark-controller|spark-operator|controller Available|kc -n spark-operator scale deploy spark-operator-controller --replicas=0"
   "spark-driver-sa|spark-operator|ServiceAccount spark-driver in $ns|kc -n $ns delete sa spark-driver"
   "spark-webhook|spark-operator|webhook Available|kc -n spark-operator scale deploy spark-operator-webhook --replicas=0"

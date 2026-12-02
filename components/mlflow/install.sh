@@ -24,7 +24,7 @@ if kc -n mlflow get secret mlflow-s3 >/dev/null 2>&1; then
 else
   ak="$(kc -n "$KFP_NAMESPACE" get secret mlpipeline-minio-artifact -o jsonpath='{.data.accesskey}' 2>/dev/null || true)"
   sk="$(kc -n "$KFP_NAMESPACE" get secret mlpipeline-minio-artifact -o jsonpath='{.data.secretkey}' 2>/dev/null || true)"
-  [[ -n "$ak" && -n "$sk" ]] || die "mlflow: $KFP_NAMESPACE/mlpipeline-minio-artifact has no accesskey/secretkey (is the kfp component installed?)"
+  [[ -n "$ak" && -n "$sk" ]] || die "mlflow: $KFP_NAMESPACE/mlpipeline-minio-artifact has no accesskey/secretkey (a host, kfp or argo-workflows, brings it and is installed first)"
   kc -n mlflow create -f - >/dev/null <<SECRET
 apiVersion: v1
 kind: Secret

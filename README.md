@@ -137,6 +137,11 @@ ships in its manifests; see [components/kfp/README.md](components/kfp/README.md)
 
 ## What runs
 
+A profile lists what it installs (`COMPONENTS`), in any combination that
+holds together: a component says what it needs beside it in
+`components/<name>/requires`, and `./hl up` refuses a profile that leaves it
+out, before it touches anything.
+
 | Component | Namespace | What a workflow uses it for |
 |---|---|---|
 | [`kfp`](components/kfp/README.md) | `kubeflow` | Runs the pipelines; seaweedfs is the S3 store everything shares |

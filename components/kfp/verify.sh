@@ -83,7 +83,10 @@ if (( smoke )); then
   name="hl-smoke-kfp-$(date +%s)"
   cleanup() { kc -n "$ns" delete workflow "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
   trap cleanup EXIT
-  image="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
+  # Any image with an S3 client will do: this proves the ServiceAccount, the
+  # Secret and the store, not a runner. SMOKE_KUBECTL_IMAGE carries the AWS
+  # CLI. Every \$ below is the pod's shell's; $name and $SMOKE_KUBECTL_IMAGE
+  # are filled in here.
   kc -n "$ns" create -f - >/dev/null <<WF
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
@@ -99,20 +102,21 @@ spec:
   templates:
   - name: roundtrip
     container:
-      image: $image
+      image: $SMOKE_KUBECTL_IMAGE
       envFrom:
       - secretRef:
           name: axl-object-store
-      command: [python, -c]
+      command: [sh, -c]
       args:
       - |
-        import os, boto3
-        s3 = boto3.client("s3")
-        key = "hl-smoke/$name"
-        s3.put_object(Bucket=os.environ["S3_BUCKET"], Key=key, Body=b"ok")
-        assert s3.get_object(Bucket=os.environ["S3_BUCKET"], Key=key)["Body"].read() == b"ok"
-        s3.delete_object(Bucket=os.environ["S3_BUCKET"], Key=key)
-        print("roundtrip ok")
+        set -eu
+        aws configure set default.s3.addressing_style path
+        s3() { aws --endpoint-url "\$AWS_ENDPOINT_URL" --region "\$AWS_REGION" s3 "\$@"; }
+        key="s3://\$S3_BUCKET/hl-smoke/$name"
+        printf ok | s3 cp - "\$key"
+        [ "\$(s3 cp "\$key" -)" = ok ]
+        s3 rm "\$key"
+        echo "roundtrip ok"
 WF
   hl_check "smoke: Argo Workflow as workflow-runner round-trips an object" \
     kc -n "$ns" wait "workflow/$name" --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s

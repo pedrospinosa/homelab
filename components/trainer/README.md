@@ -49,8 +49,9 @@ so this component is installed after one (`components/ORDER`).
 
 - **(a)** Two torch ranks on the stock runtime image rendezvous over gloo and
   check an `all_reduce`. The image is 3 GB, so only with `--smoke=heavy`.
-- **(b)** A TrainJob pod, on the dagship runner image, writes, reads back and
-  deletes an object in the store.
+- **(b)** A TrainJob pod, on an image with an S3 client (`SMOKE_KUBECTL_IMAGE`
+  carries the AWS CLI), writes, reads back and deletes an object in the store.
+  No runner image: the smoke proves the pod, the Secret and the store.
 - **(c)** The Dispatch Step's whole lifecycle, run as the dispatching
   ServiceAccount (`pipeline-runner`, or `workflow-runner` on `argo`) from an
   ordinary pod: read the runtime, create a TrainJob, wait on its condition,
@@ -60,7 +61,7 @@ The probes are templates too. To run one by hand:
 
 ```bash
 source lib/common.sh && HL_PROFILE=test hl_load_profile
-export RUNNER_IMAGE="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
+export SMOKE_PYTHON_IMAGE="$PYTHON_BASE_IMAGE"
 envsubst < components/trainer/smoke/probes/failure-probes.yaml.tmpl | kc create -f -
 ```
 
@@ -100,7 +101,7 @@ A pod whose image is already on the node is not affected.
 |---|---|
 | `verify.sh` | 22/22, including the 7 grants that must be refused (the kit's verify.sh of that day; the one imported on 2026-11-14 made 16 assertions, and today's makes 21) |
 | (a) 2-node torch, stock image | Complete in 10s; ranks 0 and 1 of 2 rendezvoused over gloo, `all_reduce` correct |
-| (b) store from a TrainJob pod | Wrote, read and deleted an object using the runner image; prefix empty afterwards |
+| (b) store from a TrainJob pod | Wrote, read and deleted an object (then with the runner image, since 2026-12-02 with the AWS CLI); prefix empty afterwards |
 | (c) lifecycle as `pipeline-runner` | Created, waited, read JobSet, pods and logs, deleted; 0 pods left |
 | KFP afterwards | Same deployment generations and images, same 14 running pods and restart counts, health OK |
 
