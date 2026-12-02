@@ -87,6 +87,8 @@ hl_installs() { [[ " $COMPONENTS " == *" $1 "* ]]; }
 hl_manifests() {
   local f tag
   for f in "$HL_ROOT/components/$1"/manifests/*.yaml; do
+    # A component with nothing to apply to a cluster (gc) has no manifests.
+    [[ -e "$f" ]] || continue
     tag="${f##*/}"; tag="${tag%.yaml}"
     if [[ "$tag" == *.* ]]; then
       tag="${tag##*.}"

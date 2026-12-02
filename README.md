@@ -113,6 +113,8 @@ into your kubeconfig.
 ./hl render                                 regenerate every rendered file
 ./hl lint                                   T0, the static checks
 ./hl registry-gc [--apply] [--keep REPO]    unused registry tags; --apply deletes them
+./hl prune [--apply] [--older-than DAYS]    what clusters left in Docker and the registry; --apply removes it
+./hl [-p <profile>] doctor                  is this host, and that profile, ready for up?
 ```
 
 The Makefile forwards to `./hl` (`make up P=test`); `make` itself is not on

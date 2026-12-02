@@ -9,3 +9,6 @@ trainer
 spark-operator
 redis
 mlflow
+# Not in the cluster: a timer on the host that runs `hl prune --apply`.
+# Optional, and last.
+gc
