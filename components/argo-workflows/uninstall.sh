@@ -11,7 +11,6 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
-m="$HL_ROOT/components/argo-workflows/manifests"
 
 yes=0 live=0
 for a in "$@"; do
@@ -25,8 +24,13 @@ elif (( ! yes && ! live )); then
 fi
 
 # Workflows first, while the controller can still remove their finalizers.
-kc -n "$ARGO_RUNS_NAMESPACE" delete workflows --all --ignore-not-found --timeout=120s >/dev/null 2>&1 || true
-for f in 05-runs.yaml 04-seaweedfs.yaml 03-argo-workflows.yaml 02-crds.yaml 01-namespaces.yaml; do
-  kc delete --ignore-not-found -f "$m/$f" >/dev/null
+# Workflows first, while the controller can still take their finalizers off.
+kc -n "$KFP_NAMESPACE" delete workflows --all --ignore-not-found --timeout=120s >/dev/null 2>&1 || true
+# In reverse, and only what this profile applied: beside Kubeflow Pipelines
+# that is argo-server and the submitter, and the controller, the store and
+# the namespace stay, as they are its.
+mapfile -t files < <(hl_manifests argo-workflows | tac)
+for f in "${files[@]}"; do
+  kc delete --ignore-not-found -f "$f" >/dev/null
 done
 ok "argo-workflows removed from $CLUSTER_NAME"

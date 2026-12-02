@@ -29,9 +29,7 @@ ok "trainer: Trainer controller ready"
 
 hl_apply -f "$m/03-runtimes.yaml" >/dev/null
 hl_apply -f "$m/04-dagship.yaml" >/dev/null
-if hl_installs kfp; then
-  hl_apply -f "$m/05-dagship-rbac.kfp.yaml" >/dev/null
-  ok "trainer: runtimes, dagship-torch, and dagship's RBAC for pipeline-runner in $KFP_NAMESPACE, applied"
-else
-  ok "trainer: runtimes and dagship-torch applied (no kfp here, so no pipeline-runner RBAC)"
-fi
+kc get namespace "$KFP_NAMESPACE" >/dev/null 2>&1 \
+  || die "trainer: no namespace $KFP_NAMESPACE; a host (kfp or argo-workflows) brings it and is installed first"
+hl_apply -f "$m/05-dagship-rbac.yaml" >/dev/null
+ok "trainer: runtimes, dagship-torch, and dagship's RBAC for pipeline-runner and workflow-runner in $KFP_NAMESPACE, applied"

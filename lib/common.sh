@@ -88,13 +88,23 @@ hl_components() {
 hl_installs() { [[ " $COMPONENTS " == *" $1 "* ]]; }
 
 # A component's committed manifests that the loaded profile applies, in order:
-# every manifests/*.yaml, except that one named *.kfp.yaml is only for a
-# profile that installs kfp (it names KFP_NAMESPACE or its ServiceAccounts).
-# `hl diff` and install.sh both go by this list.
+# every manifests/*.yaml, except that one named *.<component>.yaml is only for
+# a profile that installs that component (it names what that component
+# brings), and one named *.no-<component>.yaml only for a profile that does
+# not (it brings what that component would have). `hl diff` and install.sh
+# both go by this list.
 hl_manifests() {
-  local f
+  local f tag
   for f in "$HL_ROOT/components/$1"/manifests/*.yaml; do
-    [[ "$f" == *.kfp.yaml ]] && ! hl_installs kfp && continue
+    tag="${f##*/}"; tag="${tag%.yaml}"
+    if [[ "$tag" == *.* ]]; then
+      tag="${tag##*.}"
+      if [[ "$tag" == no-* ]]; then
+        hl_installs "${tag#no-}" && continue
+      else
+        hl_installs "$tag" || continue
+      fi
+    fi
     printf '%s\n' "$f"
   done
 }

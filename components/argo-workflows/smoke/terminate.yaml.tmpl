@@ -1,13 +1,13 @@
 # verify.sh --smoke submits this through argo-server's REST API, as
 # workflow-submitter, then terminates it (PUT .../terminate) and deletes it
 # (DELETE .../{name}) through the API: one step that would sleep ten minutes.
-# A template: verify.sh fills in ${ARGO_RUNS_NAMESPACE}, ${ARGO_SMOKE_IMAGE}
+# A template: verify.sh fills in ${KFP_NAMESPACE}, ${ARGO_SMOKE_IMAGE}
 # and ${RUN}.
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
 metadata:
   name: hl-smoke-argo-stop-${RUN}
-  namespace: ${ARGO_RUNS_NAMESPACE}
+  namespace: ${KFP_NAMESPACE}
   labels:
     homelab.dagship.io/smoke: "true"
 spec:

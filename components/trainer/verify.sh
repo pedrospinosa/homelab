@@ -4,12 +4,10 @@
 # Dispatch Step runs as have exactly the grants it needs? One `ok` or `FAIL`
 # line per assertion; exit 1 if any failed.
 #
-# That ServiceAccount, and where TrainJobs run, follow the profile: KFP's
-# pipeline-runner in KFP_NAMESPACE on a profile with kfp (RBAC from
-# manifests/05-dagship-rbac.kfp.yaml), Argo's workflow-runner in
-# ARGO_RUNS_NAMESPACE on one with argo-workflows (RBAC from that component's
-# runs.yaml.tmpl). The store is the one in that namespace's
-# mlpipeline-minio-artifact.
+# TrainJobs run in KFP_NAMESPACE with either host, and that ServiceAccount is
+# the host's: pipeline-runner on a profile with kfp, workflow-runner on one
+# with argo-workflows alone (manifests/05-dagship-rbac.yaml binds both). The
+# store is the one that namespace's mlpipeline-minio-artifact opens.
 #
 #   verify.sh                 read-only
 #   verify.sh --smoke         also (b) a TrainJob pod round-trips an object in
@@ -27,12 +25,13 @@ set -euo pipefail
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
 smoke="" ; case "${1:-}" in --smoke) smoke=light ;; --smoke=heavy) smoke=heavy ;; "") ;; *) die "Unknown argument: $1" ;; esac
+# Both hosts run their steps in KFP_NAMESPACE and bring the same store.
+ns="$KFP_NAMESPACE"
+STORE_ENDPOINT="http://seaweedfs.${KFP_NAMESPACE}:8333" STORE_BUCKET=mlpipeline
 if hl_installs kfp; then
-  ns="$KFP_NAMESPACE" sa_name=pipeline-runner
-  STORE_ENDPOINT="http://seaweedfs.${KFP_NAMESPACE}:8333" STORE_BUCKET=mlpipeline
+  sa_name=pipeline-runner
 elif hl_installs argo-workflows; then
-  ns="$ARGO_RUNS_NAMESPACE" sa_name=workflow-runner
-  STORE_ENDPOINT="http://seaweedfs.argo.svc.cluster.local:8333" STORE_BUCKET="$ARGO_BUCKET"
+  sa_name=workflow-runner
 else
   die "trainer: this profile installs neither kfp nor argo-workflows, so nothing dispatches TrainJobs"
 fi

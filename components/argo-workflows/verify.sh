@@ -4,13 +4,17 @@
 # client auth, and may each ServiceAccount do what it is for and no more?
 # One `ok` or `FAIL` line per assertion; exit 1 if any failed.
 #
-#   verify.sh           read-only: the three Deployments at their pins,
-#                       argo-server's flags, the artifact repository, the
-#                       Secrets, RBAC both ways (C7), and from the host:
-#                       argo-server refuses no token and a bad one, a
-#                       workflow-submitter token lists the runs namespace and
-#                       is refused `argo`, and S3 answers and refuses anonymous
-#                       requests. Minting a token (TokenRequest) stores nothing.
+#   verify.sh           read-only: argo-server, the workflow controller and
+#                       the store at their pins (the last two are Kubeflow
+#                       Pipelines' own where the profile installs kfp, and
+#                       this component's where it does not: the same objects
+#                       either way), argo-server's flags, the artifact
+#                       repository, the Secrets, RBAC both ways (C7), and from
+#                       the host: argo-server refuses no token and a bad one,
+#                       a workflow-submitter token lists the runs namespace
+#                       and is refused another, and S3 answers and refuses
+#                       anonymous requests. Minting a token (TokenRequest)
+#                       stores nothing.
 #   verify.sh --smoke   also submits smoke/workflow.yaml.tmpl through the REST
 #                       API as workflow-submitter, waits for Succeeded through
 #                       the API, and reads both steps' logs through it: an
@@ -26,23 +30,24 @@ hl_load_profile
 smoke=0
 case "${1:-}" in --smoke*) smoke=1 ;; "") ;; *) die "Unknown argument: $1" ;; esac
 here="$HL_ROOT/components/argo-workflows"
-runs="$ARGO_RUNS_NAMESPACE"
+runs="$KFP_NAMESPACE"
+bucket=mlpipeline
 api="http://localhost:$ARGO_PORT"
 s3="http://localhost:$S3_PORT"
 
-available() { [[ "$(kc -n argo get deploy "$1" -o jsonpath='{.status.availableReplicas}')" -ge 1 ]]; }
-image_is() { [[ "$(kc -n argo get deploy "$1" -o jsonpath='{.spec.template.spec.containers[0].image}')" == "$2" ]]; }
-server_args() { [[ "$(kc -n argo get deploy argo-server -o jsonpath='{.spec.template.spec.containers[0].args}')" == '["server","--auth-mode=client","--secure=false"]' ]]; }
-nodeport_is() { [[ "$(kc -n argo get svc "$1" -o jsonpath='{.spec.ports[0].nodePort}')" == "$2" ]]; }
+available() { [[ "$(kc -n "$runs" get deploy "$1" -o jsonpath='{.status.availableReplicas}')" -ge 1 ]]; }
+image_is() { [[ "$(kc -n "$runs" get deploy "$1" -o jsonpath='{.spec.template.spec.containers[0].image}')" == "$2" ]]; }
+server_args() { [[ "$(kc -n "$runs" get deploy argo-server -o jsonpath='{.spec.template.spec.containers[0].args}')" == '["server","--namespaced","--auth-mode=client","--secure=false"]' ]]; }
+nodeport_is() { [[ "$(kc -n "$runs" get svc "$1" -o jsonpath='{.spec.ports[0].nodePort}')" == "$2" ]]; }
 artifact_repo() {
-  kc -n argo get configmap workflow-controller-configmap -o jsonpath='{.data.artifactRepository}' | python3 -I -c '
+  kc -n "$runs" get configmap workflow-controller-configmap -o jsonpath='{.data.artifactRepository}' | python3 -I -c '
 import sys, yaml
 s3 = yaml.safe_load(sys.stdin)["s3"]
-assert s3["bucket"] == sys.argv[1] and s3["endpoint"] == "seaweedfs.argo.svc.cluster.local:8333"
+assert s3["bucket"] == sys.argv[1] and s3["endpoint"].startswith("seaweedfs." + sys.argv[2] + "."), s3
 assert s3["accessKeySecret"] == {"name": "mlpipeline-minio-artifact", "key": "accesskey"}
-assert s3["secretKeySecret"] == {"name": "mlpipeline-minio-artifact", "key": "secretkey"}' "$ARGO_BUCKET"
+assert s3["secretKeySecret"] == {"name": "mlpipeline-minio-artifact", "key": "secretkey"}' "$bucket" "$runs"
 }
-secrets_match() { "$here/drift.sh" >/dev/null; }
+secrets_there() { "$here/drift.sh" >/dev/null; }
 
 sa() { printf 'system:serviceaccount:%s:%s' "$runs" "$1"; }
 runner="$(sa workflow-runner)" submitter="$(sa workflow-submitter)"
@@ -69,13 +74,18 @@ hl_check "seaweedfs runs SEAWEEDFS_IMAGE" image_is seaweedfs "$SEAWEEDFS_IMAGE"
 hl_check "argo-server: --auth-mode=client only, plain HTTP" server_args
 hl_check "NodePort argo-server-nodeport is 32746" nodeport_is argo-server-nodeport 32746
 hl_check "NodePort seaweedfs-s3-nodeport is 30333" nodeport_is seaweedfs-s3-nodeport 30333
-hl_check "default artifact repository: bucket $ARGO_BUCKET in the store, with mlpipeline-minio-artifact" artifact_repo
-hl_check "Secret mlpipeline-minio-artifact in argo and $runs, the same key" secrets_match
+hl_check "default artifact repository: bucket $bucket in the store, with mlpipeline-minio-artifact" artifact_repo
+hl_check "Secrets mlpipeline-minio-artifact and axl-object-store in $runs, with their keys" secrets_there
 
 hl_check "workflow-runner can create workflowtaskresults in $runs" hl_can "$runner" create workflowtaskresults.argoproj.io -n "$runs"
 hl_check "workflow-runner can patch workflowtaskresults in $runs" hl_can "$runner" patch workflowtaskresults.argoproj.io -n "$runs"
-hl_check "workflow-runner cannot create workflows (C7)" hl_cannot "$runner" create workflows.argoproj.io -n "$runs"
-hl_check "workflow-runner cannot get secrets (C7)" hl_cannot "$runner" get secrets -n "$runs"
+# Beside Kubeflow Pipelines, workflow-runner is bound to its pipeline-runner
+# Role, which may do more (components/kfp/verify.sh asserts what); on its own
+# it gets what Argo's executor needs and no more.
+if ! hl_installs kfp; then
+  hl_check "workflow-runner cannot create workflows (C7)" hl_cannot "$runner" create workflows.argoproj.io -n "$runs"
+  hl_check "workflow-runner cannot get secrets (C7)" hl_cannot "$runner" get secrets -n "$runs"
+fi
 for v in create get list watch delete patch; do
   hl_check "workflow-submitter can $v workflows in $runs" hl_can "$submitter" "$v" workflows.argoproj.io -n "$runs"
 done
@@ -84,7 +94,7 @@ hl_check "workflow-submitter cannot update workflows (C7)" hl_cannot "$submitter
 hl_check "workflow-submitter cannot deletecollection workflows (C7)" hl_cannot "$submitter" deletecollection workflows.argoproj.io -n "$runs"
 hl_check "workflow-submitter cannot create pods (C7)" hl_cannot "$submitter" create pods -n "$runs"
 hl_check "workflow-submitter cannot get secrets (C7)" hl_cannot "$submitter" get secrets -n "$runs"
-hl_check "workflow-submitter cannot list workflows in argo (C7)" hl_cannot "$submitter" list workflows.argoproj.io -n argo
+hl_check "workflow-submitter cannot list workflows in kube-system (C7)" hl_cannot "$submitter" list workflows.argoproj.io -n kube-system
 hl_check "workflow-submitter cannot create workflows in default (C7)" hl_cannot "$submitter" create workflows.argoproj.io -n default
 
 tok=""
@@ -94,22 +104,22 @@ hl_check "argo-server ($api) refuses a request without a token (401, C7)" code_i
 hl_check "argo-server refuses a forged token (401, C7)" code_is 401 "not-a-token" GET "$api/api/v1/workflows/$runs"
 if [[ -n "$tok" ]]; then
   hl_check "argo-server lists $runs's Workflows with workflow-submitter's token (200)" code_is 200 "$tok" GET "$api/api/v1/workflows/$runs"
-  hl_check "argo-server refuses that token namespace argo (403, C7)" code_is 403 "$tok" GET "$api/api/v1/workflows/argo"
+  hl_check "argo-server refuses that token another namespace (403, C7)" code_is 403 "$tok" GET "$api/api/v1/workflows/default"
 fi
 hl_check "S3 ($s3) answers" code_is 200 "" GET "$s3/status"
-hl_check "S3 refuses an anonymous listing of $ARGO_BUCKET (403, C7)" code_is 403 "" GET "$s3/$ARGO_BUCKET/"
+hl_check "S3 refuses an anonymous listing of $bucket (403, C7)" code_is 403 "" GET "$s3/$bucket/"
 
 if (( smoke )) && [[ -n "$tok" ]]; then
   RUN="$(date -u +%Y%m%d%H%M%S)-$RANDOM"
   wf="hl-smoke-argo-$RUN" stop="hl-smoke-argo-stop-$RUN"
-  export RUN ARGO_RUNS_NAMESPACE ARGO_SMOKE_IMAGE
+  export RUN KFP_NAMESPACE ARGO_SMOKE_IMAGE
   # The Workflows, if the API's DELETE did not get to them, and the artifacts
-  # the first left in the store under its name (the default key format starts
-  # with the Workflow's name).
+  # the first left in the store (the key format is Kubeflow Pipelines':
+  # private-artifacts/<namespace>/<workflow>/...).
   cleanup() {
     kc -n "$runs" delete workflow "$wf" "$stop" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-    printf 'fs.rm -r /buckets/%s/%s\n' "$ARGO_BUCKET" "$wf" \
-      | kc -n argo exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1 || true
+    printf 'fs.rm -r /buckets/%s/private-artifacts/%s/%s\n' "$bucket" "$runs" "$wf" \
+      | kc -n "$runs" exec -i deploy/seaweedfs -c seaweedfs -- weed shell >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
   api_call() {  # method path [curl args...]: the body, failing on an HTTP error
@@ -118,7 +128,7 @@ if (( smoke )) && [[ -n "$tok" ]]; then
   }
   submit() {  # template file
     # shellcheck disable=SC2016   # the literal variable names envsubst replaces
-    envsubst '${ARGO_RUNS_NAMESPACE} ${ARGO_SMOKE_IMAGE} ${RUN}' < "$here/smoke/$1" \
+    envsubst '${KFP_NAMESPACE} ${ARGO_SMOKE_IMAGE} ${RUN}' < "$here/smoke/$1" \
       | python3 -I -c 'import json, sys, yaml; print(json.dumps({"workflow": yaml.safe_load(sys.stdin)}))' \
       | api_call POST "/api/v1/workflows/$runs" -H 'Content-Type: application/json' --data-binary @- >/dev/null
   }
