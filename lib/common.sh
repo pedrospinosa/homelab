@@ -140,7 +140,10 @@ hl_requires() {
 hl_rolled_out() {
   local ns="$1" d="$2" deadline=$(( $(date +%s) + $3 )) s
   while :; do
-    s="$(kc -n "$ns" get deploy "$d" -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.spec.replicas} {.status.replicas} {.status.updatedReplicas} {.status.availableReplicas}' 2>/dev/null || true)"
+    # A count the status leaves out is zero: a Deployment scaled to zero has
+    # none, and is rolled out.
+    s="$(kc -n "$ns" get deploy "$d" -o json 2>/dev/null \
+      | jq -r '[.metadata.generation, .status.observedGeneration // 0, .spec.replicas // 1, .status.replicas // 0, .status.updatedReplicas // 0, .status.availableReplicas // 0] | map(tostring) | join(" ")' 2>/dev/null || true)"
     # shellcheck disable=SC2086   # the six numbers, one word each
     set -- $s
     if (( $# == 6 )) && [[ "$1" == "$2" && "$3" == "$4" && "$3" == "$5" && "$3" == "$6" ]]; then return 0; fi

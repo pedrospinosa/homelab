@@ -89,7 +89,8 @@ fi
 # pulled. hl_rolled_out waits for the new pods, and past the Deployment's
 # progress deadline, which a first install over Wi-Fi can reach.
 info "kfp: waiting up to ${READY_TIMEOUT}s for each deployment to roll out (a first install pulls about ten images)"
-for d in $(kc -n "$KFP_NAMESPACE" get deploy -o name); do
+# Its own Deployments only: others share the namespace (argo-server).
+for d in $(kc get -f "$here/manifests/02-kfp.yaml" -o name 2>/dev/null | grep '^deployment'); do
   why="$(hl_rolled_out "$KFP_NAMESPACE" "${d#*/}" "$READY_TIMEOUT")" \
     || die "kfp: $why; see kubectl -n $KFP_NAMESPACE describe $d"
 done
