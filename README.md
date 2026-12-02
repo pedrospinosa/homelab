@@ -56,7 +56,7 @@ interruption.
 Your box is not called `homelab`: set `LAN_HOST_NAME` in
 `profiles/common.env` to its name, which the standalone MLflow admits as a
 Host and an Origin (the cluster's registry already uses the machine's own
-hostname). The platform profiles' address is `PLATFORM_URL` in each of them.
+hostname).
 
 Rendering the Trainer component also needs a checkout of
 [dagship](https://github.com/dagship-io/dagship) with its release tags, at
@@ -67,17 +67,17 @@ not: the rendered output is committed.
 
 Every verb that touches a cluster takes a profile, and none has a default.
 
-| | `homelab` | `test` | `platform` (P4) | `platform-test` (P4) | `argo` |
-|---|---|---|---|---|---|
-| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-kf`, multi-user, long-lived | `homelab-kf-test`, disposable | `homelab-argo`, standalone Argo Workflows, disposable |
-| `down` | refused without `--yes-destroy-live` | `--yes` | refused without `--yes-destroy-live` | `--yes` | `--yes` |
-| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | through the gateway | through the gateway | none; argo-server `http://homelab:52746` |
-| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | not published | not published | `:58333` (bucket `dagship`) |
-| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | through the gateway | through the gateway | none |
-| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:26443` | `127.0.0.1:36443` | `127.0.0.1:56443` |
-| Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | 8880, 8443 | 18880, 18443 | not bound |
-| Kubernetes, kind | 1.33.1, v0.29.0 (dagship's nightly) | the same | 1.36.1, v0.32.0 (what Kubeflow tests its distribution on) | the same | 1.36.1, v0.32.0 (Argo v4.1 tests 1.34 and 1.36) |
-| Registry | `localhost:5001`, shared | the same | the same | the same | the same |
+| | `homelab` | `test` | `argo` |
+|---|---|---|---|
+| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-argo`, standalone Argo Workflows, disposable |
+| `down` | refused without `--yes-destroy-live` | `--yes` | `--yes` |
+| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | none; argo-server `http://homelab:52746` |
+| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | `:58333` (bucket `dagship`) |
+| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | none |
+| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:56443` |
+| Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | not bound |
+| Kubernetes, kind | 1.33.1, v0.29.0 (dagship's nightly) | the same | 1.36.1, v0.32.0 (Argo v4.1 tests 1.34 and 1.36) |
+| Registry | `localhost:5001`, shared | the same | the same |
 
 After a reboot, `homelab-kind.service` (installed from the host repository)
 runs `./hl -p homelab recover`; see [docs/kind.md](docs/kind.md#after-a-reboot).
@@ -145,26 +145,6 @@ ships in its manifests; see [components/kfp/README.md](components/kfp/README.md)
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
 
-On the platform profiles (the multi-user cluster of P4 and P5, not yet cut
-over to; P6), in install order:
-
-| Component | Namespace | What it does there |
-|---|---|---|
-| [`argocd`](components/argocd/README.md) | `argocd` | Applies every other component from git (C13); applied by script itself |
-| [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Certificates: Kubeflow's webhooks now, the gateway's wildcard later |
-| [`istio`](components/istio/README.md) | `istio-system` | The mesh, and the one gateway every request comes in through; a cluster-local gateway for callers inside the cluster |
-| [`oauth2-proxy`](components/oauth2-proxy/README.md) | `oauth2-proxy` | Signs people in at the gateway, and accepts service-account tokens |
-| [`dex`](components/dex/README.md) | `auth` | The identity provider oauth2-proxy asks, with GitHub behind it |
-| [`kubeflow-roles`](components/kubeflow-roles/README.md) | (cluster-wide) | The roles a Profile binds people to in their namespace |
-| [`dashboard`](components/dashboard/README.md) | `kubeflow` | The central dashboard and Profiles: one namespace per person |
-| [`kfp-multi-user`](components/kfp-multi-user/README.md) | `kubeflow` | Pipelines, each run in its owner's namespace; seaweedfs, with a store user per namespace |
-| [`trainer-multi-user`](components/trainer-multi-user/README.md) | `kubeflow-system` | TrainJobs in a person's namespace (dagship's Dispatch Step) |
-| [`spark-operator-multi-user`](components/spark-operator-multi-user/README.md) | `kubeflow` | SparkApplications in a person's namespace, behind an admission guard |
-| [`mlflow-multi-user`](components/mlflow-multi-user/README.md) | `kubeflow` | MLflow with a workspace per namespace, decided by Kubernetes RBAC |
-| [`redis-multi-user`](components/redis-multi-user/README.md) | each Profile's | Feast's online store: a Redis per namespace, reached from that namespace only |
-| [`knative-serving`](components/knative-serving/README.md) | `knative-serving` | Scales a served model to zero and back, behind the gateway |
-| [`kserve`](components/kserve/README.md) | `kserve` | InferenceServices: a Profile's models served at `<name>.<namespace>.<SERVING_DOMAIN>` |
-
 On the `argo` profile (`homelab-argo`), for dagship's Argo adapter:
 
 | Component | Namespace | What it does there |
@@ -205,32 +185,6 @@ thousand lines a minute. It starts after about three days; see
 2.16.1 fixes it, and both clusters moved to 2.16.1 the same day: live
 then measured 261 millicores and 2,763 MiB for all pods, its `kubeflow`
 namespace down from 1,010 millicores to 79.
-
-On the platform profiles, measured the same way on 2026-11-18 on
-`platform-test` (three kind nodes), 13 hours after a clean `up`, with every
-platform component above and two Profiles, no workload:
-
-| Namespace | CPU (millicores) | Memory (MiB) |
-|---|---:|---:|
-| `kubeflow` (dashboard, Pipelines, MySQL, seaweedfs, Spark Operator, MLflow) | 150 | 2,263 |
-| `kube-system` (Kubernetes itself on three nodes, Istio's CNI) | 391 | 1,550 |
-| `argocd` | 48 | 503 |
-| `kubeflow-system` (Trainer, JobSet) | 22 | 107 |
-| `istio-system` (istiod, the gateway) | 12 | 104 |
-| `cert-manager` | 5 | 91 |
-| each Profile namespace | 4 | 90 |
-| `auth` (Dex) | 2 | 28 |
-| `oauth2-proxy` | 1 | 15 |
-| `local-path-storage` | 0 | 9 |
-| **all pods** | **640** | **4,850** |
-
-The three nodes used 1.8, 1.9 and 3.8 GiB: about 7.5 GiB. Within `kubeflow`,
-MLflow takes 600 MiB, MySQL 493 and seaweedfs 182; the Spark Operator takes
-37. The mesh's 20 sidecars take 670 MiB, about 34 each. With Argo CD and the
-third node's share of `kube-system`, they make up most of the 2.6 GiB more
-than `test`. A Profile namespace costs 90 MiB at idle: the Pipelines UI's
-artifact server, which the Pipelines profile controller puts in every Profile
-namespace, and its sidecar.
 
 ## The line with the demo
 
@@ -280,6 +234,3 @@ same on any box:
 ```bash
 HL_CI_COMPONENT=mlflow ./hl -p ci up && HL_CI_COMPONENT=mlflow ./hl -p ci verify --smoke
 ```
-
-The platform profiles (Istio, Dex, multi-user Kubeflow) are not tried there:
-they need a login, and far more than a runner has.

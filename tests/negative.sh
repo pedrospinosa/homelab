@@ -24,9 +24,6 @@ ns="$KFP_NAMESPACE"
 # pipeline-runner, or on a profile without kfp Argo's workflow-runner.
 if hl_installs kfp; then tns="$ns" tsa=pipeline-runner; else tns="$ARGO_RUNS_NAMESPACE" tsa=workflow-runner; fi
 
-# The first listed person's Profile (components/dashboard/profiles.py).
-dash_first() { hl_users | head -n 1 | python3 -I "$HL_ROOT/components/dashboard/profiles.py" | jq -r '.items[0].metadata.name'; }
-
 # name | component | expected FAIL line (substring) | command that breaks it
 CASES=(
   "kfp-ui|kfp|every deployment in $ns Available|kc -n $ns scale deploy ml-pipeline-ui --replicas=0"
@@ -51,29 +48,6 @@ CASES=(
   "argo-runner-rbac|argo-workflows|workflow-runner can create workflowtaskresults|kc -n $ARGO_RUNS_NAMESPACE delete rolebinding workflow-runner"
   "argo-submitter-rbac|argo-workflows|workflow-submitter can create workflows|kc -n $ARGO_RUNS_NAMESPACE delete rolebinding workflow-submitter"
   "argo-runs-secret|argo-workflows|Secret mlpipeline-minio-artifact in argo and|kc -n $ARGO_RUNS_NAMESPACE delete secret mlpipeline-minio-artifact"
-  # The dashboard's Profiles (P4-4), which install.sh makes and Argo CD does
-  # not heal: one re-owned by hand, and one's namespace relaxed below Pod
-  # Security baseline (the Profile controller never puts that label back).
-  "dashboard-owner|dashboard|each listed person has their Profile|kc patch profile \"\$(dash_first)\" --type merge -p '{\"spec\":{\"owner\":{\"kind\":\"User\",\"name\":\"hl-negative@example.invalid\"}}}'"
-  "dashboard-pss|dashboard|Pod Security baseline or stricter|kc label namespace \"\$(dash_first)\" pod-security.kubernetes.io/enforce=privileged --overwrite"
-  "dashboard-wall|dashboard|walls its pods labelled out of the mesh|kc -n \"\$(dash_first)\" delete networkpolicy outside-the-mesh"
-  # Pipelines' store administrator, which install.sh makes and Argo CD does
-  # not heal: lost, `up` makes a new one and restarts what reads it.
-  "kfp-store-admin|kfp-multi-user|random credentials, not upstream's published ones|kc -n kubeflow delete secret mlpipeline-minio-artifact"
-  # A second administrator key in the store, as a replaced one would stay:
-  # up deletes it.
-  "kfp-store-admin-key|kfp-multi-user|the store's administrator has one key|printf 's3.configure -user kubeflow-admin -access_key hlnegative -secret_key hlnegativehlnegative -apply\\n' | kc -n kubeflow exec -i deploy/seaweedfs -c seaweedfs -- weed shell"
-  # A store user whose namespace is gone, as a deleted Profile leaves: up
-  # deletes it, with its keys.
-  "kfp-store-orphan|kfp-multi-user|no store user outlives its namespace|printf 's3.configure -user hl-negative-gone -access_key hlnegorphan -secret_key hlnegorphanhlnegorphan -actions Read -buckets mlpipeline/private-artifacts/hl-negative-gone/* -apply\\n' | kc -n kubeflow exec -i deploy/seaweedfs -c seaweedfs -- weed shell"
-  # MLflow's store user (P4-7), which install.sh makes and Argo CD does not
-  # heal: gone, MLflow cannot reach its artifacts; up gives it its key back.
-  "mlflow-store-user|mlflow-multi-user|store user mlflow_multi_user holds|printf 's3.configure -user mlflow_multi_user -delete -apply\\n' | kc -n kubeflow exec -i deploy/seaweedfs -c seaweedfs -- weed shell"
-  # Argo CD itself (P4-12): what it cannot heal on its own. A break in a
-  # component it applies is undone by its self-heal (T8), not by `hl up`.
-  "argocd-repo-secret|argocd|repository Secret repo-homelab holds the deploy key|kc -n argocd delete secret repo-homelab"
-  "argocd-repo-server|argocd|every Argo CD workload rolled out|kc -n argocd scale deploy argocd-repo-server --replicas=0"
-  "argocd-controller|argocd|every Argo CD workload rolled out|kc -n argocd scale statefulset argocd-application-controller --replicas=0"
 )
 
 only="${1:-}"

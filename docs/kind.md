@@ -129,7 +129,6 @@ already proven unreliable for object-store traffic.
 | 52746 (`argo`) | 32746 | now | `argo-server` (`components/argo-workflows`), plain HTTP, client auth | the same NodePort; the `argo` profile is the one that runs it (its S3 is 58333, NodePort 30333; API server 127.0.0.1:56443) |
 | 8888 | 30888 | P3-4 | MLflow (`components/mlflow`) | reserved first for KFP API debugging; given to MLflow, whose UI and API the host reaches here |
 | 80, 443 | 80, 443 | later | ingress controller | ingress-nginx's [kind manifest](https://github.com/kubernetes/ingress-nginx/blob/main/deploy/static/provider/kind/deploy.yaml) binds `hostPort` 80/443 on the node labelled `ingress-ready=true`, which is why the control plane carries that label |
-| 8880, 8443 (`platform`), 18880, 18443 (`platform-test`) | 30008, 30043 | P4-2 | Istio's ingress gateway (`components/istio`) | a NodePort, not a hostPort: see the platform profiles below |
 
 Nothing on the host listens on any of these today; `ss -ltn` shows only
 sshd and the stub resolver.
@@ -519,64 +518,13 @@ purpose. Never `netplan apply` anything while doing this — not that the
 cluster touches netplan, but the rule stands: this box has one link and it
 is Wi-Fi.
 
-## Two toolsets: the platform profiles
+## Two toolsets
 
-The multi-user profiles (`platform`, `platform-test`, spec P4) run the kind
-and node image that Kubeflow's Community Distribution is tested on at
-`KUBEFLOW_DIST_VERSION`, read from its
-`tests/install_KinD_create_KinD_cluster_install_kustomize.sh` at that tag: for
-26.03.1, kind v0.32.0 and Kubernetes 1.36.1. Kubeflow's script takes whatever
-kubectl is newest; here it is pinned to the newest 1.36 patch, since kubectl
-supports one minor version of skew either way and 1.33 against 1.36 is three.
-The standalone profiles keep dagship's nightly versions above. A profile
-chooses with `TOOLS=platform`, and `lib/common.sh` then takes the
-`PLATFORM_*` pins from `versions.env`.
-
-From the same script, two more create-time settings, kept only for the
-platform profiles (the `hl:platform` blocks of `cluster/kind.yaml.tmpl`): the
-API server issues service-account tokens as `https://kubernetes.default.svc`,
-which the distribution's oauth2-proxy and Istio expect of in-cluster tokens,
-and there is a second worker. Ours, not the script's: the API server also
-runs the `DenyServiceExternalIPs` admission plugin (with kubeadm's
-`NodeRestriction`), since a Profile's editors may create Services and a
-Service's `externalIPs` could take traffic meant for any address
-(CVE-2020-8554; components/kubeflow-roles).
-
-**How the gateway gets 8443 and 8880.** kind maps the host ports to NodePorts
-30043 and 30008 on the control-plane node (`GATEWAY_NODE_HTTPS_PORT`,
-`GATEWAY_NODE_HTTP_PORT`, set by each platform profile), and the Istio
-component makes the gateway's Service a NodePort on those; lint checks the
-two agree. The gateway pod runs on that same node and its Service has
-`externalTrafficPolicy: Local`, so traffic reaches it unNATed, with its
-client's address, and its NetworkPolicy can tell the cluster's own pods
-(which it refuses) from everyone else. Both ports sit in the NodePort range's
-static band (30000 to 30085 for the default range), which the API server
-never assigns on its own, so no Service created earlier can hold them.
-
-P4-1 first planned the ingress-nginx pattern instead, the gateway pod taking
-the node's own 80 and 443 as `hostPort`; that cannot work, because
-`istio-system` enforces the restricted Pod Security standard, which forbids
-a hostPort, and relaxing it would weaken istiod too. The mapping is
-create-time, and it changed before any platform cluster depended on it
-(`platform-test` was recreated; `platform` did not exist). The standalone
-profiles keep the node's 80 and 443, as the live cluster was created (C5).
-
-Two kinds and two kubectls live side by side in `~/.local/bin`, each under its
-version (`kind-<version>`, `kubectl-<version>`), and every script calls them
-through the `kind()` and `kubectl()` functions in `lib/common.sh`, never
-through whatever is first on `PATH`. Those functions never download: `up`,
-`down`, `render` and `registry-gc` fetch (`hl_tool`), and `recover`, which runs
-at boot when the network may be down, only checks (`hl_need`). A plain `kind`
-or `kubectl` from before this change whose checksum is the pin is adopted
-under its versioned name, offline. `registry-gc` reads each cluster with the
-kubectl of the profile that names it.
-
-To run a profile's kubectl by hand, call it by version with the profile's
-context: `~/.local/bin/kubectl-<version> --context kind-<cluster>`; the
-versions are in `versions.env`. Plain `kubectl` and `kind` on `PATH` are
-whatever you installed yourself.
-
-Checked on `platform-test` when this was set up (2026-11-16): the
-`ingress-ready` node label still applies through the same kubeadm patch, and
-containerd 2.3 on the 1.36 node image still reads the registry `config_path`,
-so pulls from `localhost:5001` work unchanged.
+A profile with `TOOLS=platform` (`argo`) runs kind v0.32.0 and Kubernetes
+1.36.1, which Argo Workflows 4.1 is tested on, with kubectl at the same minor
+(`PLATFORM_*` in `versions.env`). The others run what dagship's nightly runs.
+Both sets of binaries sit side by side in `~/.local/bin`, named by version,
+and every script reaches them through `kind()` and `kubectl()` in
+`lib/common.sh`, so the profile decides which one runs. The multi-user
+Kubeflow profiles these pins were first made for are at the git tag
+`multi-user-final`.

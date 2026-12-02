@@ -153,17 +153,11 @@ python3 -I - "$tmp/files" > "$tmp/secrets.out" <<'PY'
 import sys, yaml
 # C8: upstream KFP ships these with public default credentials. Trainer and
 # JobSet ship their webhook-certificate Secrets empty, for the controllers to
-# fill in, as do Knative Serving's webhooks, and Argo CD its server and
-# notifications Secrets, which it fills itself; they must stay empty.
+# fill in; they must stay empty.
 CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
-TRAINER = ("components/trainer/manifests/", "components/trainer-multi-user/manifests/")
+TRAINER = ("components/trainer/manifests/",)
 EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": TRAINER,
-                   "kubeflow-trainer-webhook-cert": TRAINER,
-                   "webhook-certs": "components/knative-serving/manifests/",
-                   "net-istio-webhook-certs": "components/knative-serving/manifests/",
-                   "kserve-webhook-server-secret": "components/kserve/manifests/",
-                   "argocd-secret": "components/argocd/manifests/",
-                   "argocd-notifications-secret": "components/argocd/manifests/"}
+                   "kubeflow-trainer-webhook-cert": TRAINER}
 bad = []
 for path in open(sys.argv[1]).read().split():
     if not path.endswith((".yaml", ".yml", ".tmpl")):
@@ -243,50 +237,6 @@ PY
   done
 }
 hl_check "every profile renders its kind config, one mapping per published port" profiles_render
-
-# The gateway's node ports live in two places, the profiles that install
-# istio (kind's containerPort, fixed at creation) and the Istio Service's
-# nodePorts (components/istio/render.sh): they must agree, or the host's
-# gateway ports lead nowhere and the fix is a new cluster. Keyed on istio,
-# not TOOLS=platform: the `argo` profile runs the platform tools and no
-# gateway; the same for Dex below.
-gateway_nodeports() {
-  local p want
-  want="$(python3 -I -c '
-import sys, yaml
-for d in yaml.safe_load_all(open(sys.argv[1])):
-    if d and d["kind"] == "Service" and d["metadata"]["name"] == "istio-ingressgateway":
-        ports = {p["name"]: p.get("nodePort") for p in d["spec"]["ports"]}
-        print(ports["http2"], ports["https"])' components/istio/manifests/03-istio.yaml)"
-  [[ -n "$want" ]] || { echo "no istio-ingressgateway Service in components/istio/manifests/03-istio.yaml"; return 1; }
-  for p in $(hl_profiles); do
-    # shellcheck source=/dev/null
-    ( set -a; source profiles/common.env; source "profiles/$p.env"
-      [[ " $COMPONENTS " != *" istio "* || "$GATEWAY_NODE_HTTP_PORT $GATEWAY_NODE_HTTPS_PORT" == "$want" ]] ) \
-      || { echo "$p: GATEWAY_NODE_*_PORT differ from the gateway's nodePorts ($want)"; return 1; }
-  done
-}
-hl_check "the platform profiles' gateway node ports are the Istio gateway's nodePorts" gateway_nodeports
-
-# Dex's issuer is each platform profile's PLATFORM_URL/dex (components/dex),
-# and the gateway's dex-jwt RequestAuthentication, rendered by
-# components/oauth2-proxy/render.sh, has one rule per issuer: they must
-# agree, or every Dex token on that cluster is refused.
-dex_issuers() {
-  local have want p
-  have="$(python3 -I -c '
-import sys, yaml
-for d in yaml.safe_load_all(open(sys.argv[1])):
-    if d and d["kind"] == "RequestAuthentication" and d["metadata"]["name"] == "dex-jwt":
-        print("\n".join(sorted(r["issuer"] for r in d["spec"]["jwtRules"])))' components/oauth2-proxy/manifests/04-gateway-auth.yaml)"
-  want="$(for p in $(hl_profiles); do
-    # shellcheck source=/dev/null
-    ( set -a; source profiles/common.env; source "profiles/$p.env"
-      [[ " $COMPONENTS " == *" dex "* ]] && printf '%s/dex\n' "${PLATFORM_URL:?$p sets no PLATFORM_URL}" ) || true
-  done | LC_ALL=C sort -u)"
-  [[ -n "$want" && "$have" == "$want" ]] || { echo "dex-jwt issuers: ${have//$'\n'/ }; profiles: ${want//$'\n'/ }"; return 1; }
-}
-hl_check "the gateway's Dex issuers are the platform profiles' PLATFORM_URL/dex" dex_issuers
 
 # --- 6. profiles don't collide -----------------------------------------------
 

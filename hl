@@ -75,11 +75,7 @@ case "$verb" in
     "$HL_ROOT/cluster/up.sh"
     for img in $IMAGES; do "$HL_ROOT/images/$img/build.sh"; done
     run_components install.sh
-    if hl_gitops && [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]]; then
-      ok "$CLUSTER_NAME: Argo CD and the Applications are applied, NOT synced (P4-15): read each diff in Argo CD, sync them in components/ORDER's order, then ./hl -p $HL_PROFILE verify"
-    else
-      ok "$CLUSTER_NAME is up. Next: ./hl -p $HL_PROFILE verify"
-    fi
+    ok "$CLUSTER_NAME is up. Next: ./hl -p $HL_PROFILE verify"
     ;;
 
   down)
@@ -121,31 +117,6 @@ case "$verb" in
     diff_err="$(mktemp)"
     trap 'rm -f "$diff_err"' EXIT
     while read -r c; do
-      # On a GitOps profile Argo CD applies every component but itself, and
-      # its sync status is the diff (C13): drift unless it is synced, at the
-      # commit its branch is on GitHub, and healthy.
-      if hl_gitops && [[ "$c" != argocd ]]; then
-        # The Application itself first: a change made in Argo CD's UI (another
-        # branch, auto-sync turned on) is drift too.
-        if why="$(hl_app_spec_ok "$c")"; then :
-        else err "$c: its Application is not this profile's: ${why//$'\n'/; }"; (( rc < 1 )) && rc=1; fi
-        set +e; hl_app_synced "$c"; r=$?; set -e
-        st="$(hl_app_status "$c" 2>/dev/null || true)"
-        case "$r" in
-          0) ok "$c: Argo CD synced, healthy (${st##* })" ;;
-          1) err "$c: Argo CD: ${st:-no Application}"; (( rc < 1 )) && rc=1 ;;
-          *) err "$c: cannot ask GitHub or the cluster"; rc=2 ;;
-        esac
-        if [[ -x "$HL_ROOT/components/$c/drift.sh" ]]; then
-          set +e; "$HL_ROOT/components/$c/drift.sh"; r=$?; set -e
-          case "$r" in
-            0) ok "$c: created objects present" ;;
-            1) err "$c: created objects drift"; (( rc < 1 )) && rc=1 ;;
-            *) err "$c: drift.sh failed (exit $r)"; rc=2 ;;
-          esac
-        fi
-        continue
-      fi
       mapfile -t files < <(hl_manifests "$c")
       for f in "${files[@]}"; do
         set +e
@@ -195,7 +166,7 @@ case "$verb" in
     info "deployments not fully available"
     kc get deploy -A --no-headers | awk '{ split($3, r, "/"); if (r[1] != r[2]) print }'
     echo
-    # A platform profile publishes neither; it is reached through the gateway.
+    # Only what the profile publishes.
     if [[ -n "${KFP_UI_PORT:-}" ]]; then
       printf 'KFP UI     http://%s:%s  ' "$(hostname)" "$KFP_UI_PORT"
       curl -fsS --max-time 5 -o /dev/null "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" && echo up || echo down
