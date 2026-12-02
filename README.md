@@ -1,11 +1,13 @@
 # homelab
 
-The platform layer of the Dagship homelab as code: a kind cluster running
-Kubeflow Pipelines standalone, Kubeflow Trainer, the Spark Operator, Redis and
-MLflow, rebuilt from this repository with one command and proven with a
-second. The plan, the
-contracts every file here follows, and what "done" means for each phase are
-in [docs/spec.md](docs/spec.md).
+The platform layer of the Dagship homelab as code: one kind cluster with two
+hosts for dagship workflows, Kubeflow Pipelines and Argo Workflows, over one
+set of components (Kubeflow Trainer, the Spark Operator, MLflow, Redis for
+Feast), rebuilt from this repository with one command and proven with a
+second. It is one person's test area: no logins, no multi-tenancy (that stack
+is at the git tag `multi-user-final`). The contracts every file here follows
+and every decision, with its date and reason, are in
+[docs/spec.md](docs/spec.md).
 
 The host layer (kernel, network, Docker on the MacBook) lives in
 [t2-mac-ubuntu-server](https://github.com/pedrospinosa/t2-mac-ubuntu-server).
@@ -25,43 +27,73 @@ On an amd64 Linux host with:
     | sudo tee /etc/sysctl.d/99-kind-inotify.conf && sudo sysctl --system
   ```
 
-  (kind's multi-node clusters fail with "too many open files" below about
-  524288 and 512; these are the values dagship's nightly runs on. On the
+  (kind fails with "too many open files" below about 524288 and 512. On the
   homelab box the host repository's `scripts/05-k8s-host.sh` does this.)
-- Room: the `test` profile's whole standalone stack uses about 2.2 GB of pods
-  and 3.5 GB in its two kind nodes at idle (below, "What it costs at idle"),
-  more while it builds images and runs workloads: 16 GB of memory and 4 CPUs
-  is comfortable. Less will do with the `ci` profile, which runs Kubeflow
-  Pipelines plus one component (Tests, below).
 - `git`, `curl`, `jq`, `tar`, `envsubst` (`gettext-base`) and `python3` with
-  PyYAML (`python3-yaml`), from the distribution. Each script checks for the
-  ones it uses before it starts.
+  PyYAML (`python3-yaml`), from the distribution.
 - [`uv`](https://docs.astral.sh/uv/), for `e2e` and `render` only.
+- Room: about 20 GB of disk and 6 GB of memory for the smallest cluster (the
+  `ci` profile); 16 GB of memory and 4 CPUs is comfortable for the whole of
+  `homelab`.
 
 `kind`, `kubectl`, `kubeconform` and `shellcheck` are fetched by the scripts,
-pinned and checksummed, into `~/.local/bin`.
+pinned and checksummed, into `~/.local/bin`. Nothing else is needed: every
+password and key is made by the install, on the cluster, and none is kept
+outside it.
 
 ```bash
 git clone https://github.com/dagship-io/homelab.git && cd homelab
-./hl -p test up         # registry, kind cluster, images, then every component
-./hl -p test verify     # every component's assertions; add --smoke to run workloads
-./hl -p test e2e        # dagship's iris example on the cluster, compared with a local run
+./hl -p homelab doctor          # is this host ready? says what is missing, changes nothing
+./hl -p homelab up              # registry, kind cluster, images, then every component
+./hl -p homelab verify --smoke  # every component's assertions, and real workloads
+./hl -p homelab e2e             # dagship's iris example on the cluster, compared with a local run
 ```
 
-A first `up` pulls a few gigabytes of images, builds three (the dagship
-runner, Spark and MLflow), and takes a quarter of an hour or more; later ones
-are quick. Every verb is safe to run again after an
-interruption.
+A first `up` pulls several gigabytes of images over the network, builds three
+(the dagship runner, Spark and MLflow), and takes half an hour or more on a
+slow link; later ones are quick. Every verb is safe to run again after an
+interruption: if `up` stops halfway, run it again.
+
+`homelab` is the long-lived profile, and `./hl -p homelab down` refuses
+without `--yes-destroy-live`. To try things, use a disposable profile instead:
+`test` is the same cluster on other ports, and `kfp` and `argo` are one host
+each (below).
 
 Your box is not called `homelab`: set `LAN_HOST_NAME` in
-`profiles/common.env` to its name, which the standalone MLflow admits as a
-Host and an Origin (the cluster's registry already uses the machine's own
-hostname).
+`profiles/common.env` to its name, which MLflow admits as a Host and an
+Origin (the cluster's registry already uses the machine's own hostname).
 
 Rendering the Trainer component also needs a checkout of
 [dagship](https://github.com/dagship-io/dagship) with its release tags, at
 `~/dev/dagship-io/dagship` or wherever `DAGSHIP_SRC` points. Installing does
 not: the rendered output is committed.
+
+### Using it from dagship
+
+| | Kubeflow Pipelines | Argo Workflows |
+|---|---|---|
+| `dship submit --target` | `kfp` | `argo` |
+| `--endpoint` | `http://homelab:8080` | `http://homelab:2746` (`argo-server`, plain HTTP) |
+| Token | none | `kubectl --context kind-homelab -n kubeflow create token workflow-submitter --duration=8h`, kept by `dship ctl context set ... --token-file` |
+| Namespace | `kubeflow` | `kubeflow` |
+| A step runs as | `pipeline-runner` | `workflow-runner` |
+
+Both hosts share one store, so a Run Config is the same for either:
+
+```yaml
+config_version: "1.0"
+artifact_store:
+  type: minio                              # `s3` from the dagship release after 0.3.2
+  bucket: mlpipeline
+  prefix: my-project
+  endpoint: http://homelab:8333            # from this machine
+  in_cluster_endpoint: http://seaweedfs.kubeflow:8333
+  credentials_secret: mlpipeline-minio-artifact
+```
+
+MLflow is `http://homelab:8888` from the host and
+`http://mlflow.mlflow.svc.cluster.local:5000` from a step; Feast's online
+store is `redis.redis.svc.cluster.local:6379`.
 
 ## Profiles
 
@@ -126,8 +158,8 @@ the box.
 |---|---|
 | `hl` | The entry point. |
 | `versions.env` | Every version, tag, digest and checksum, and nowhere else. |
-| `profiles/` | One file per cluster: its name and host ports. |
-| `cluster/` | The kind config template and the scripts that create and delete a cluster. |
+| `profiles/` | One file per cluster: its name, its host ports, and what it installs (`COMPONENTS`). |
+| `cluster/` | The kind config template; the scripts that create, recover and delete a cluster; `prune.sh`, `registry-gc.sh` and `doctor.sh`. |
 | `components/<name>/` | `render.sh`, `install.sh`, `verify.sh`, `uninstall.sh`, a README, and `manifests/`: the exact YAML applied. `components/ORDER` is the install order. |
 | `images/<name>/` | A `Dockerfile`, `build.sh` and `verify.sh` per image built on the box. |
 | `lib/` | What every script sources, and `hl diff`'s normaliser. |
@@ -140,13 +172,20 @@ Manifests are rendered from upstream at a pinned version and committed (D2):
 
 1. Change a pin in `versions.env`, or an overlay in a component.
 2. `./hl render`, then read the diff: that is the change.
-3. `./hl -p test up && ./hl -p test verify --smoke && ./hl -p test e2e`.
-4. `./hl -p homelab diff` to see what the live cluster would get, then
-   `./hl -p homelab up`.
+3. `./hl -p test up && ./hl -p test verify --smoke && ./hl -p test e2e`, and
+   the same on `kfp` and `argo` if the change touches a host.
+4. `./hl -p homelab diff` to see what the server's cluster would get, then
+   `./hl -p homelab up`. A change to `cluster/kind.yaml.tmpl` reaches a cluster
+   only when it is made again.
 
 Secrets are never committed (D5): `install.sh` creates them. The one
 exception is KFP's own pair with public default credentials, which upstream
 ships in its manifests; see [components/kfp/README.md](components/kfp/README.md).
+
+What clusters leave behind on the host is `./hl prune`'s to list and, with
+`--apply`, remove; the optional component [`gc`](components/gc/README.md)
+schedules it. Inside a cluster, the kubelet removes images nothing has used
+for a week by itself.
 
 ## What runs
 
@@ -162,6 +201,7 @@ out, before it touches anything.
 | [`spark-operator`](components/spark-operator/README.md) | `spark-operator` | SparkApplications submitted by steps, on [`images/spark`](images/spark/README.md) |
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
+| [`gc`](components/gc/README.md) | (the host) | Optional: a timer that runs `./hl prune --apply` |
 
 Argo Workflows is a second host, beside Kubeflow Pipelines or without it:
 
@@ -172,36 +212,13 @@ Argo Workflows is a second host, beside Kubeflow Pipelines or without it:
 ### What it costs at idle
 
 Measured with [`tests/idle-resources.sh`](tests/idle-resources.sh) on
-2026-11-15 with no workload running, on `test` two hours after a clean `up`.
-The table is the script's output without its container counts:
-
-| Namespace | CPU (millicores) | Memory (MiB) |
-|---|---:|---:|
-| `kubeflow` (KFP, MySQL, seaweedfs) | 41 | 930 |
-| `kube-system` (Kubernetes itself) | 165 | 660 |
-| `mlflow` | 7 | 561 |
-| `kubeflow-system` (Trainer, JobSet) | 7 | 40 |
-| `spark-operator` | 6 | 35 |
-| `local-path-storage` | 0 | 9 |
-| `redis` | 26 | 6 |
-| **all pods** | **251** | **2,242** |
-
-The two kind nodes, which also hold the kubelet and containerd, used
-0.8 GiB and 2.7 GiB: about 3.5 GiB, on a box with 16 CPUs and 62 GiB.
-Redis's CPU is its probes, which run `redis-cli` every few seconds; the empty
-store itself is idle.
-
-The live cluster, 71 days old, measured 1,333 millicores and 3,554 MiB for
-all pods the same day (nodes: 1.1 and 3.8 GiB). Its MySQL and seaweedfs hold
-real data, which accounts for most of the extra memory. Nearly all the extra
-CPU is one container, KFP 2.16.0's `metadata-writer`, which spends a full core
-restarting its pod watch in a loop inside the process; the container stays
-up, so `kubectl get pods` shows no restarts, only its log growing by about a
-thousand lines a minute. It starts after about three days; see
-[components/kfp](components/kfp/README.md#what-has-gone-wrong-before). KFP
-2.16.1 fixes it, and both clusters moved to 2.16.1 the same day: live
-then measured 261 millicores and 2,763 MiB for all pods, its `kubeflow`
-namespace down from 1,010 millicores to 79.
+2026-11-15 with no workload running, on the standalone Kubeflow Pipelines
+stack of then (Pipelines 2.16, Trainer, Spark Operator, Redis, MLflow), two
+hours after a clean `up`: 0.25 CPU and 2.2 GiB of pods, and 3.5 GiB in the two
+kind nodes, on a box with 16 CPUs and 62 GiB. Kubeflow Pipelines with MySQL
+and seaweedfs was 930 MiB of it and MLflow 561 MiB. `argo-server` adds about
+50 MiB beside Kubeflow Pipelines. Not measured again since Pipelines 2.18 and
+Kubernetes 1.36.
 
 ## The line with the demo
 
