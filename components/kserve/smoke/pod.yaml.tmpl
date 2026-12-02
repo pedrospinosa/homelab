@@ -1,0 +1,71 @@
+# verify.sh --smoke renders this twice, with NAME, the script's arguments
+# (ARGS, a JSON list) and the Secret its S3 key comes from, and deletes the
+# pods, and the ConfigMap holding the scripts, on exit.
+#
+#   hl-smoke-kserve-seed     seed.py with the store's administrator key
+#                            (mlpipeline-minio-artifact): the model, written
+#                            where MLflow keeps artifacts
+#   hl-smoke-kserve-client   client.py with the model reader's key
+#                            (kserve-models-s3): a prediction through the
+#                            model's Service, and what the reader is refused
+#
+# The image is the scikit-learn runtime's own: it has scikit-learn and boto3,
+# and is on the node for the model anyway.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${NAME}
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 900
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: main
+    image: ${SMOKE_IMAGE}
+    command: [python]
+    args: ${ARGS}
+    env:
+    - name: S3_ENDPOINT
+      value: http://${STORE_ENDPOINT}
+    - name: AWS_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: ${KEY_SECRET}
+          key: ${KEY_ID_KEY}
+    - name: AWS_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: ${KEY_SECRET}
+          key: ${KEY_SECRET_KEY}
+    - name: HOME
+      value: /tmp
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 512Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+    volumeMounts:
+    - name: smoke
+      mountPath: /smoke
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+  volumes:
+  - name: smoke
+    configMap:
+      name: hl-smoke-kserve
+  - name: tmp
+    emptyDir: {}

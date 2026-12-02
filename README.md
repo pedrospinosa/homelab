@@ -160,6 +160,8 @@ out, before it touches anything.
 | [`spark-operator`](components/spark-operator/README.md) | `spark-operator` | SparkApplications submitted by steps, on [`images/spark`](images/spark/README.md) |
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
+| [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Issues KServe's webhook certificate |
+| [`kserve`](components/kserve/README.md) | `kserve`; models in `kubeflow` | Serves a model a step registered through MLflow, in Standard mode (plain Deployments) |
 
 Argo Workflows is a second host, beside Kubeflow Pipelines or without it:
 

@@ -131,13 +131,16 @@ hl_check "C3: no pin outside versions.env ($(wc -l < "$tmp/needles") pinned stri
 
 python3 -I - "$tmp/files" > "$tmp/secrets.out" <<'PY'
 import sys, yaml
-# C8: upstream KFP ships these with public default credentials. Trainer and
-# JobSet ship their webhook-certificate Secrets empty, for the controllers to
-# fill in; they must stay empty.
+# C8: upstream KFP ships these with public default credentials. Trainer,
+# JobSet and KServe ship their webhook-certificate Secrets empty, for the
+# controllers to fill in; they must stay empty.
 CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
 TRAINER = ("components/trainer/manifests/",)
+# KServe ships one too, which nothing fills: its webhooks serve the
+# certificate cert-manager issues.
 EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": TRAINER,
-                   "kubeflow-trainer-webhook-cert": TRAINER}
+                   "kubeflow-trainer-webhook-cert": TRAINER,
+                   "kserve-webhook-server-secret": ("components/kserve/manifests/",)}
 bad = []
 for path in open(sys.argv[1]).read().split():
     if not path.endswith((".yaml", ".yml", ".tmpl")):

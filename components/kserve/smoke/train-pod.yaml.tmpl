@@ -1,0 +1,56 @@
+# smoke-heavy.sh renders this with KFP_NAMESPACE, MLFLOW_IMAGE and ARGS (a
+# JSON list) and deletes it on exit: a pod of the MLflow image that trains,
+# logs and registers a model through the tracking server, as a step would.
+# It holds no store key: MLflow proxies the artifacts. It installs
+# scikit-learn at the pinned version from PyPI when it starts.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-kserve-train
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 900
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: main
+    image: ${MLFLOW_IMAGE}
+    imagePullPolicy: Always
+    command: [python]
+    args: ${ARGS}
+    env:
+    - name: MLFLOW_TRACKING_URI
+      value: http://mlflow.mlflow.svc.cluster.local:5000
+    - name: HOME
+      value: /tmp
+    - name: GIT_PYTHON_REFRESH
+      value: quiet
+    resources:
+      requests: {cpu: 50m, memory: 256Mi}
+      limits: {memory: 1Gi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+    volumeMounts:
+    - name: smoke
+      mountPath: /smoke
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+  volumes:
+  - name: smoke
+    configMap:
+      name: hl-smoke-kserve
+  - name: tmp
+    emptyDir: {}

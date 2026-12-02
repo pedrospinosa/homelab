@@ -44,6 +44,15 @@ CASES=(
   "mlflow-down|mlflow|Deployment mlflow Available|kc -n mlflow scale deploy mlflow --replicas=0"
   "mlflow-secret|mlflow|Secret mlflow-s3 holds KFP's S3 credentials|kc -n mlflow delete secret mlflow-s3"
   "mlflow-nodeport|mlflow|NodePort mlflow-nodeport is 30888|kc -n mlflow delete svc mlflow-nodeport"
+  # Model serving. Each `up` that restores one goes through cert-manager's
+  # webhook again, so its own break is last.
+  "kserve-controller|kserve|KServe's controller rolled out|kc -n kserve scale deploy kserve-controller-manager --replicas=0"
+  "kserve-rolebinding|kserve|$tsa can create inferenceservices|kc -n $ns delete rolebinding inferenceservice-deployer"
+  "kserve-runtime|kserve|ClusterServingRuntime kserve-sklearnserver exists|kc delete clusterservingruntimes.serving.kserve.io kserve-sklearnserver"
+  "kserve-reader-secret|kserve|the model reader is as install.sh leaves it|kc -n $ns delete secret kserve-models-s3"
+  "kserve-reader-sa|kserve|ServiceAccount kserve-models in $ns carries that Secret|kc -n $ns delete sa kserve-models"
+  "cert-manager-webhook|cert-manager|cert-manager, cainjector and webhook rolled out|kc -n cert-manager scale deploy cert-manager-webhook --replicas=0"
+  "cert-manager-psa|cert-manager|namespace cert-manager enforces the restricted|kc label namespace cert-manager pod-security.kubernetes.io/enforce-"
   # Argo Workflows as a host: argo-server and who may submit through it.
   "argo-server-down|argo-workflows|Deployment argo-server Available|kc -n $ns scale deploy argo-server --replicas=0"
   "argo-server-nodeport|argo-workflows|NodePort argo-server-nodeport is 32746|kc -n $ns delete svc argo-server-nodeport"

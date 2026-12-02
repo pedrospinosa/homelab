@@ -1,0 +1,24 @@
+# verify.sh --smoke renders this with KFP_NAMESPACE and STORAGE_URI, creates
+# it as a step's ServiceAccount would, and deletes it on exit.
+#
+# The lightest stock runtime, named outright: left to choose, KServe gives a
+# scikit-learn model asked for over protocol v2 to MLServer, whose image is
+# two orders of magnitude larger. The model is read as kserve-models.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: hl-smoke-sklearn
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  predictor:
+    serviceAccountName: kserve-models
+    model:
+      modelFormat:
+        name: sklearn
+      runtime: kserve-sklearnserver
+      storageUri: ${STORAGE_URI}
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: "1", memory: 1Gi}
