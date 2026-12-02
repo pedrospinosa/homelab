@@ -25,4 +25,4 @@ kc -n spark-operator rollout status deploy/spark-operator-webhook --timeout=300s
 ok "spark-operator: controller and webhook ready"
 
 hl_apply -f "$m/04-submitter.yaml" >/dev/null
-ok "spark-operator: pipeline-runner may submit SparkApplications in $KFP_NAMESPACE"
+ok "spark-operator: pipeline-runner and workflow-runner may submit SparkApplications in $KFP_NAMESPACE"

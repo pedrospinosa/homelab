@@ -109,6 +109,34 @@ hl_manifests() {
   done
 }
 
+# What a component needs beside it: components/<name>/requires, one need a
+# line, a component's name or alternatives separated by `|` (`kfp |
+# argo-workflows`: a host, either one). hl_requires says, for the loaded
+# profile, every need that no installed component meets, and fails if there is
+# one; `hl up` asks before it touches anything, so a profile that leaves out
+# what a component needs is refused with the reason, not found out halfway
+# through an install.
+hl_requires() {
+  local c line alt met rc=0
+  while read -r c; do
+    [[ -r "$HL_ROOT/components/$c/requires" ]] || continue
+    while read -r line; do
+      line="${line%%#*}"
+      [[ -n "${line//[[:space:]]/}" ]] || continue
+      met=0
+      for alt in ${line//|/ }; do
+        if hl_installs "$alt"; then met=1; fi
+      done
+      if (( ! met )); then
+        alt="$(sed -e 's/[[:space:]]*|[[:space:]]*/ or /g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"$line")"
+        err "profile '$HL_PROFILE' installs $c, which needs $alt beside it (components/$c/requires). Add it to COMPONENTS, or take $c out."
+        rc=1
+      fi
+    done < "$HL_ROOT/components/$c/requires"
+  done < <(hl_components)
+  return "$rc"
+}
+
 # --- kubectl -----------------------------------------------------------------
 
 # kind and kubectl are the profile's versions (TOOLS, above), installed side by
