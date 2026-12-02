@@ -69,10 +69,10 @@ Every verb that touches a cluster takes a profile, and none has a default.
 
 | | `homelab` | `test` | `argo` |
 |---|---|---|---|
-| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-argo`, standalone Argo Workflows, disposable |
+| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-argo`, Argo Workflows without Kubeflow Pipelines, disposable |
 | `down` | refused without `--yes-destroy-live` | `--yes` | `--yes` |
 | KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | none; argo-server `http://homelab:52746` |
-| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | `:58333` (bucket `dagship`) |
+| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | `:58333` |
 | MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | none |
 | Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:56443` |
 | Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | not bound |
@@ -145,12 +145,11 @@ ships in its manifests; see [components/kfp/README.md](components/kfp/README.md)
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
 
-On the `argo` profile (`homelab-argo`), for dagship's Argo adapter:
+Argo Workflows is a second host, beside Kubeflow Pipelines or without it:
 
 | Component | Namespace | What it does there |
 |---|---|---|
-| [`argo-workflows`](components/argo-workflows/README.md) | `argo`, `dagship` | Standalone Argo Workflows with `argo-server` (client auth, `http://homelab:52746`), its own seaweedfs, and the runs namespace `dagship` |
-| [`trainer`](components/trainer/README.md) | `kubeflow-system`, `dagship` | Kubeflow Trainer and JobSet, the standalone profiles' component; TrainJobs run in `dagship`, dispatched as `workflow-runner` |
+| [`argo-workflows`](components/argo-workflows/README.md) | `kubeflow` | `argo-server`, the API dagship's Argo adapter calls (client auth, plain HTTP). Beside Kubeflow Pipelines it uses KFP's own workflow controller and store. Without, as on the `argo` profile, it brings the same controller, store and `workflow-runner` under the same names, so every other component works beside either host. |
 
 ### What it costs at idle
 
