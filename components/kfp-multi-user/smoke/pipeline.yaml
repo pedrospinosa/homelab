@@ -1,6 +1,8 @@
 # PIPELINE DEFINITION
 # Name: hl-smoke
 components:
+  comp-flaky:
+    executorLabel: exec-flaky
   comp-read:
     executorLabel: exec-read
     inputDefinitions:
@@ -19,6 +21,15 @@ components:
             schemaVersion: 0.0.1
 deploymentSpec:
   executors:
+    exec-flaky:
+      container:
+        args:
+        - 'case "$HL_NODE" in *"(0)") echo "first attempt: failing on purpose"; exit
+          1 ;; esac'
+        command:
+        - sh
+        - -c
+        image: HL_SMOKE_IMAGE
     exec-read:
       container:
         args:
@@ -42,6 +53,17 @@ pipelineInfo:
 root:
   dag:
     tasks:
+      flaky:
+        cachingOptions: {}
+        componentRef:
+          name: comp-flaky
+        retryPolicy:
+          backoffDuration: 0s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 1
+        taskInfo:
+          name: flaky
       read:
         cachingOptions: {}
         componentRef:
@@ -64,3 +86,12 @@ root:
           name: write
 schemaVersion: 2.1.0
 sdkVersion: kfp-HL_KFP_VERSION
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-flaky:
+          fieldPathAsEnv:
+          - fieldPath: metadata.annotations['workflows.argoproj.io/node-name']
+            name: HL_NODE
