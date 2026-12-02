@@ -169,6 +169,35 @@ hl_merge_kubeconfig() {
 
 HL_NODE_IP_FILE="/kind/homelab-node-ip"
 
+# The Docker network every kind cluster shares, made before kind makes it.
+# kind creates `kind` with an IPv6 subnet it derives from the name and
+# whatever IPv4 subnet Docker picks. Some Docker releases (the hosted runner's
+# on 2026-11-25; not 29.8, which this was written on) give a static address
+# only on a network whose IPv4 subnet was declared when it was created
+# ("user specified IP address is supported only when connecting to networks
+# with user configured subnets"), and pinning a node is a static address: on
+# such a Docker the first `up` of a machine died right after creating its
+# cluster (the hosted runner, 2026-11-25). So the network is made here the
+# way kind makes it (cluster/provider/docker/network.go: bridge, masquerade,
+# the default bridge's MTU, kind's IPv6 subnet for this name, and IPv4 alone
+# where the host has no IPv6), with the IPv4 subnet Docker would have picked
+# declared. kind uses a network of that name as it finds it. One that already
+# exists is left alone: recover.sh says so if it cannot pin on it.
+hl_kind_network() {
+  docker network inspect kind >/dev/null 2>&1 && return 0
+  local probe="hl-subnet-probe-$$" subnet mtu
+  docker network create "$probe" >/dev/null || die "could not ask Docker for a free subnet (docker network create)"
+  subnet="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' "$probe" | grep -v : | head -n 1)"
+  docker network rm "$probe" >/dev/null
+  [[ -n "$subnet" ]] || die "Docker gave the probe network no IPv4 subnet"
+  mtu="$(docker network inspect bridge -f '{{index .Options "com.docker.network.driver.mtu"}}' 2>/dev/null || true)"
+  local opts=(-d bridge -o com.docker.network.bridge.enable_ip_masquerade=true -o "com.docker.network.driver.mtu=${mtu:-1500}" --subnet "$subnet")
+  docker network create "${opts[@]}" --ipv6 --subnet fc00:f853:ccd:e793::/64 kind >/dev/null 2>&1 \
+    || docker network create "${opts[@]}" kind >/dev/null \
+    || die "could not create the Docker network 'kind' on $subnet"
+  ok "Docker network 'kind' created on $subnet (declared, so a node's address can be pinned)"
+}
+
 # Nodes of the profile's cluster, control plane first.
 hl_nodes() {
   docker ps -a --filter "label=io.x-k8s.kind.cluster=$CLUSTER_NAME" --format '{{.Names}}' \

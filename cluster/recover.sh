@@ -188,7 +188,15 @@ for node in "${nodes[@]}"; do
     if [[ "$(static_ip "$node")" != "$want" ]]; then
       info "recover: pinning $node to $want"
       docker network disconnect kind "$node" >/dev/null 2>&1 || true
-      docker network connect --ip "$want" kind "$node"
+      if ! out="$(docker network connect --ip "$want" kind "$node" 2>&1)"; then
+        # A `kind` network that kind itself made, on a Docker that pins only
+        # where the subnet was declared (hl_kind_network): the node still
+        # works, it only may move at a reboot. Anything else stops here.
+        [[ "$out" == *"user configured subnets"* ]] || die "recover: could not pin $node to $want: $out"
+        docker network connect kind "$node" || die "recover: could not put $node back on the kind network"
+        err "recover: $node is NOT pinned to $want: this Docker gives a static address only on a network made with a declared subnet, and 'kind' was made without one."
+        err "          It runs, but a reboot may move it. To fix: delete every kind cluster, \`docker network rm kind\`, and \`up\` makes the network anew."
+      fi
     fi
   fi
   info "recover: starting $node"
@@ -201,12 +209,27 @@ put_registry_back
 
 # --- 3. kubelets --------------------------------------------------------------
 
-for node in "${nodes[@]}"; do
-  for _ in $(seq 1 60); do
-    docker exec "$node" systemctl is-active --quiet kubelet 2>/dev/null && break
+# A kubelet that is active at one instant right after its node starts may be
+# on its way down again: systemd restarts it until the node has settled. On
+# the hosted runner (2026-12-02) the first look found it active and the next,
+# half a second later, did not, and recover died "after 120s" within a second
+# of starting the node. So it has to be found active three times running,
+# 2s apart, inside the 120s.
+kubelet_steady() {
+  local node="$1" deadline=$(( $(mono) + 120 )) streak=0
+  while (( $(mono) < deadline )); do
+    if docker exec "$node" systemctl is-active --quiet kubelet 2>/dev/null; then
+      streak=$(( streak + 1 ))
+      (( streak < 3 )) || return 0
+    else
+      streak=0
+    fi
     sleep 2
   done
-  docker exec "$node" systemctl is-active --quiet kubelet || die "recover: kubelet on $node is not active after 120s"
+  return 1
+}
+for node in "${nodes[@]}"; do
+  kubelet_steady "$node" || die "recover: kubelet on $node did not stay active within 120s"
 done
 ok "recover: every kubelet active"
 

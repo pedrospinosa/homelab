@@ -80,6 +80,7 @@ if hl_cluster_exists; then
   ok "kind cluster '$CLUSTER_NAME' exists"
 else
   created=1
+  hl_kind_network
   info "creating kind cluster '$CLUSTER_NAME' from cluster/kind.yaml.tmpl"
   config="$(mktemp)"
   "$HL_ROOT/cluster/render-kind.sh" > "$config"
