@@ -106,6 +106,15 @@ spec:
 WF
   hl_check "smoke: Argo Workflow as workflow-runner round-trips an object" \
     kc -n "$ns" wait "workflow/$name" --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s
+  # The wait only says it timed out: say what the Workflow and its pod did.
+  if (( ! HL_LAST_OK )); then
+    {
+      echo "workflow: $(kc -n "$ns" get workflow "$name" -o jsonpath='{.status.phase} {.status.message}' 2>&1)"
+      kc -n "$ns" get pods -l "workflows.argoproj.io/workflow=$name" -o wide 2>&1
+      kc -n "$ns" get events --sort-by=.lastTimestamp 2>&1 | grep -F "$name" | tail -n 15
+      kc -n "$ns" logs -l "workflows.argoproj.io/workflow=$name" --all-containers --tail=30 2>&1
+    } | sed 's/^/      /' || true
+  fi
 fi
 
 hl_verify_done
