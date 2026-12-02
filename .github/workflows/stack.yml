@@ -44,7 +44,7 @@ jobs:
         # weekly run adds every component beside each single host.
         include: ${{ fromJSON(github.event_name == 'pull_request'
           && '[{"host":"kfp","component":"redis"},{"host":"argo","component":"redis"},{"host":"both","component":""}]'
-          || '[{"host":"kfp","component":"trainer"},{"host":"kfp","component":"spark-operator"},{"host":"kfp","component":"redis"},{"host":"kfp","component":"mlflow"},{"host":"argo","component":"trainer"},{"host":"argo","component":"spark-operator"},{"host":"argo","component":"redis"},{"host":"argo","component":"mlflow"},{"host":"both","component":""}]') }}
+          || '[{"host":"kfp","component":"trainer"},{"host":"kfp","component":"spark-operator"},{"host":"kfp","component":"redis"},{"host":"kfp","component":"mlflow"},{"host":"argo","component":"trainer"},{"host":"argo","component":"spark-operator"},{"host":"argo","component":"redis"},{"host":"argo","component":"mlflow"},{"host":"kfp","component":"kserve"},{"host":"argo","component":"kserve"},{"host":"both","component":""}]') }}
     env:
       HL_CI_HOST: ${{ matrix.host }}
       HL_CI_COMPONENT: ${{ matrix.component }}

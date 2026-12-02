@@ -9,6 +9,10 @@ trainer
 spark-operator
 redis
 mlflow
+# Model serving: cert-manager for KServe's webhook certificates, then KServe,
+# which reads models from the store where MLflow keeps them.
+cert-manager
+kserve
 # Not in the cluster: a timer on the host that runs `hl prune --apply`.
 # Optional, and last.
 gc
