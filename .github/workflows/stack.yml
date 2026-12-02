@@ -45,6 +45,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get install -y --no-install-recommends python3-yaml jq gettext-base
+      # A hosted runner starts with about 14 GB free of 72, and the images of
+      # Kubeflow Pipelines and one component need more: on 2026-12-02 the disk
+      # was at 99% and each run failed somewhere else (a smoke Workflow that
+      # never started, a Deployment that never rolled out), wherever the pull
+      # that found no room happened to be. The toolchains removed are ones
+      # nothing here uses.
+      - name: make room
+        run: |
+          df -h / | tail -n 1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+          df -h / | tail -n 1
       - name: up
         run: ./hl -p ci up
       - name: verify --smoke
@@ -56,8 +69,8 @@ jobs:
       - name: what the cluster looked like
         if: failure()
         run: |
-          k="$HOME/.local/bin/kubectl --context kind-homelab-ci"
-          nproc; free -m; df -h /
+          k="kubectl --context kind-homelab-ci"
+          nproc; free -m; df -h /; docker system df
           $k get nodes -o wide || true
           $k get pods -A -o wide || true
           $k get events -A --sort-by=.lastTimestamp | tail -n 80 || true
@@ -67,6 +80,9 @@ jobs:
             $k -n "$ns" logs "$pod" --all-containers --tail=40 || true
             echo "::endgroup::"
           done
+      - name: what it took
+        if: success()
+        run: df -h / | tail -n 1; docker system df
       - name: down
         if: always()
         run: ./hl -p ci down --yes
