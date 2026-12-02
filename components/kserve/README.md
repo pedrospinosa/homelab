@@ -151,12 +151,12 @@ in `lib.sh` and run `up`.
 ## What it costs
 
 Measured on `test` (2026-12-02, three kind nodes, `tests/idle-resources.sh`
-over 90 s, nothing served):
+over 90 s, nothing served; the range of three runs on three fresh clusters):
 
 | | CPU | Memory |
 |---|---|---|
-| `kserve` (the controller and its kube-rbac-proxy), idle | 8 millicores | 44 MiB |
-| `cert-manager` (three pods), idle | 5 millicores | 107 MiB |
+| `kserve` (the controller and its kube-rbac-proxy), idle | 6 to 8 millicores | 34 to 44 MiB |
+| `cert-manager` (three pods), idle | 4 to 5 millicores | 88 to 107 MiB |
 | Requested | 100 millicores (KServe's controller; cert-manager requests nothing) | 200 MiB |
 
 The multi-user stack's Serverless KServe, with Knative and the cluster-local
@@ -164,9 +164,10 @@ gateway, idled at about 56 millicores and 800 MiB and requested 1.05 CPU.
 The price of Standard mode is in the other column: every served model keeps
 a pod running, whether or not anyone calls it.
 
-A model is Ready about 40 s after it is created when its images are on the
-node (the smoke's scikit-learn model, two runs: 42 s both). The first model
-on a node also pulls the storage initializer (92 MB) and its runtime.
+A model is Ready 40 s to a minute after it is created when its images are
+on the node (the smoke's scikit-learn model, four runs: 42, 42, 51 and
+65 s). The first model on a node also pulls the storage initializer (92 MB)
+and its runtime: 442 s the first time here.
 
 ## Files
 
@@ -180,7 +181,7 @@ on a node also pulls the storage initializer (92 MB) and its runtime.
 | `install.sh` | Applies the manifests in order, waiting for the CRDs, the controller and its webhook, then makes the reader. Needs cert-manager and a host (for `kubeflow` and the store). |
 | `drift.sh` | For `hl diff`: the reader's Secret (keys' shape, annotations) and the store user (that key alone, no action of its own, the one policy, its document). Never prints a key. |
 | `verify.sh` | 51 read-only assertions; `--smoke` and `--smoke=heavy` below. |
-| `smoke-heavy.sh`, `smoke/` | The smoke tests' scripts and templates. |
+| `smoke-heavy.sh`, `smoke/` | The smoke tests' scripts and templates. `smoke/mlflow_purge.py` removes what the heavy smoke made in MLflow. |
 | `uninstall.sh` | Deletes every InferenceService, then the manifests, then the reader's Secret, store user and policy. Asks first. |
 
 ## Smoke tests
@@ -217,9 +218,20 @@ each asked over protocol v2 for the same prediction:
   that nothing unpinned is installed to make it (`smoke/onnx_seed.py`),
   served from a Triton model repository under the same prefix.
 
+Afterwards (a) purges what it made in MLflow (`smoke/mlflow_purge.py`:
+the registered model, experiment, run and LoggedModel, with the model's
+files) and checks the files are gone from the store.
+
+Run on `test` on 2026-12-02: 72 assertions, 0 failed, 210 s with the images
+already on the nodes; each large model was Ready 7 to 33 s after it was
+created. The images were pulled on the box first (MLServer 16.2 GB in
+21 min, Triton 19.9 GB in 18 min) and imported into each worker
+(`docker save IMAGE | docker exec -i NODE ctr -n k8s.io images import
+--platform linux/amd64 -`, about 9 min per image per node), since a kubelet
+pull on this link would take longer than the timeout below, twice over.
+
 `KSERVE_SMOKE_TIMEOUT` (default 900 s) and `KSERVE_SMOKE_HEAVY_TIMEOUT`
-(default 3600 s) are how long a model may take to become Ready; on this
-box's link the heavy images take longer than that to pull the first time.
+(default 3600 s) are how long a model may take to become Ready.
 
 Everything the smoke makes carries `homelab.dagship.io/smoke=true` and is
 removed on exit; an interrupted run is cleaned up by the next one.
@@ -241,6 +253,16 @@ removed on exit; an interrupted run is cleaned up by the next one.
 - **MLflow 3's scikit-learn models were unreadable by MLServer** (multi-user
   stack): "Unrecognized serialization format". Log with cloudpickle and the
   pinned scikit-learn.
+- **MLflow 3's LoggedModels outlive their experiment.** Deleting an
+  experiment leaves the models logged in it active, and
+  `components/mlflow/smoke/purge.py`, written for runs and artifacts, then
+  passes them to MLflow's garbage collector, which refuses active ones, or
+  misses them once deleted. The heavy smoke has its own purge. MLflow
+  deletes a purged model's files and leaves its folders, which this store
+  keeps; the smoke removes the emptied experiment folder.
+- **Importing Triton into a node failed with `--all-platforms`** (2026-12-02):
+  its image is multi-platform and `docker save` writes the index without the
+  arm64 layers. `--platform linux/amd64` imports it.
 - **`weed shell` exits 0 whatever a command answered.** `install.sh` reads
   the store's configuration back after changing it and fails if it is not
   what it wrote.

@@ -31,16 +31,14 @@ if hl_installs mlflow; then
   mname=hl-smoke-mlflow
   registered="hl-smoke-kserve-$RUN"
   model_uri=""
-  # Every hl-smoke-* experiment and registered model is soft-deleted and then
-  # purged with its artifacts, as components/mlflow's own smoke does it, here
-  # from inside the server's pod.
+  # What the smoke made in MLflow, permanently deleted from inside the
+  # server's pod (smoke/mlflow_purge.py): its registered model, experiment,
+  # run and LoggedModel, with the model's artifacts in the store.
   mlflow_sweep() {
     local out
-    out="$(kc -n mlflow exec -i deploy/mlflow -c mlflow -- env MLFLOW_TRACKING_URI=http://localhost:5000 python - sweep \
-      < "$HL_ROOT/components/mlflow/smoke/client.py" 2>&1)" || return 1
-    grep -q '^HL-SMOKE SWEPT' <<<"$out" || return 1
-    out="$(kc -n mlflow exec -i deploy/mlflow -c mlflow -- python - < "$HL_ROOT/components/mlflow/smoke/purge.py" 2>&1)" || return 1
-    grep -q '^HL-SMOKE PURGED' <<<"$out"
+    out="$(kc -n mlflow exec -i deploy/mlflow -c mlflow -- python - < "$here/smoke/mlflow_purge.py" 2>&1)" || { detail="$(tail -3 <<<"$out")"; return 1; }
+    grep -q '^HL-SMOKE PURGED' <<<"$out" || { detail="$(tail -3 <<<"$out")"; return 1; }
+    detail="$(grep '^HL-SMOKE PURGED' <<<"$out")"
   }
   heavy_trained=0 heavy_swept=0
   heavy_cleanup() { if (( heavy_trained && ! heavy_swept )); then mlflow_sweep >/dev/null 2>&1 || true; fi; }
@@ -85,8 +83,27 @@ if hl_installs mlflow; then
       show
     fi
   fi
-  hl_check "heavy (a): its experiment, run and registered model deleted and purged from MLflow" mlflow_sweep
+  hl_check "heavy (a): its registered model, experiment, run and logged model purged from MLflow" mlflow_sweep
+  show
   if (( HL_LAST_OK )); then heavy_swept=1; fi
+  # The model's artifacts went with it: the smoke's experiment directory
+  # holds no byte. MLflow deletes files and leaves their folders, which this
+  # store keeps, so once it is empty the directory itself is removed, by its
+  # experiment's number taken from where the model was.
+  model_files_gone() {
+    [[ -n "$model_uri" ]] || return 0
+    local key="${model_uri#s3://"$KSERVE_MODELS_BUCKET"/"$KSERVE_MODELS_PREFIX"/}" dir du
+    [[ "${key%%/*}" =~ ^[0-9]+$ ]] || { detail="no experiment number in $model_uri"; return 1; }
+    dir="/buckets/$KSERVE_MODELS_BUCKET/$KSERVE_MODELS_PREFIX/${key%%/*}"
+    du="$(echo "fs.du $dir" | kserve_store weed shell 2>/dev/null)" || return 1
+    if [[ -n "$du" ]]; then
+      [[ "$du" =~ logical\ size:[[:space:]]+0[[:space:]] ]] || { detail="$du"; return 1; }
+      echo "fs.rm -r $dir" | kserve_weed || return 1
+    fi
+    [[ -z "$(echo "fs.ls $dir" | kserve_store weed shell 2>/dev/null)" ]]
+  }
+  hl_check "heavy (a): its files are gone from the store" model_files_gone
+  show
 else
   info "kserve: heavy (a) skipped: this profile does not install mlflow"
 fi
