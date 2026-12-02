@@ -11,7 +11,6 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
-m="$HL_ROOT/components/argo-workflows/manifests"
 
 yes=0 live=0
 for a in "$@"; do
