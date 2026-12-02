@@ -1,16 +1,14 @@
 # The stranger's clean clone (spec P7-3): `up`, `verify --smoke` and `e2e`
 # on a GitHub-hosted runner, from nothing but this repository and the
-# internet, with the `ci` profile. A hosted runner is too small for the
-# whole standalone stack, so each job is Kubeflow Pipelines plus one
-# component (HL_CI_COMPONENT, profiles/ci.env), and `e2e` runs dagship's
-# iris workflow on it. The platform profiles (Istio, Dex, the multi-user
-# stack) are not tried here: they need a login and far more than a runner.
-# Weekly and on demand, each job taking about 30 to 45 minutes; and on a
-# pull request that changes how a cluster is made (cluster/, lib/, profiles/,
-# hl, this file), with two jobs: redis, the smallest, and argo-workflows, the
-# second host beside the first. A broken first `up` shows on the pull request
-# that broke it, not a week later. A failed weekly
-# run opens an issue, or comments on the one still open.
+# internet, with the `ci` profile. A hosted runner is too small for a whole
+# cluster, so each job is one host (Kubeflow Pipelines, Argo Workflows) or
+# both, plus at most one component (HL_CI_HOST and HL_CI_COMPONENT,
+# profiles/ci.env), and `e2e` runs dagship's iris workflow on it.
+# Weekly and on demand, every combination; and on a pull request that changes
+# how a cluster is made (cluster/, lib/, profiles/, hl, this file), the three
+# install paths once each: a broken first `up` shows on the pull request that
+# broke it, not a week later. A failed weekly run opens an issue, or comments
+# on the one still open.
 
 name: stack
 
@@ -37,11 +35,18 @@ jobs:
   stack:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    name: stack (${{ matrix.host }}${{ matrix.component && format(', {0}', matrix.component) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        component: ${{ fromJSON(github.event_name == 'pull_request' && '["redis", "argo-workflows"]' || '["trainer", "spark-operator", "redis", "mlflow", "argo-workflows"]') }}
+        # The three ways this repository installs: Kubeflow Pipelines alone,
+        # Argo Workflows alone, and both. A pull request runs each once; the
+        # weekly run adds every component beside each single host.
+        include: ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"host":"kfp","component":"redis"},{"host":"argo","component":"redis"},{"host":"both","component":""}]'
+          || '[{"host":"kfp","component":"trainer"},{"host":"kfp","component":"spark-operator"},{"host":"kfp","component":"redis"},{"host":"kfp","component":"mlflow"},{"host":"argo","component":"trainer"},{"host":"argo","component":"spark-operator"},{"host":"argo","component":"redis"},{"host":"argo","component":"mlflow"},{"host":"both","component":""}]') }}
     env:
+      HL_CI_HOST: ${{ matrix.host }}
       HL_CI_COMPONENT: ${{ matrix.component }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -67,7 +72,11 @@ jobs:
         run: ./hl -p ci up
       - name: verify --smoke
         run: ./hl -p ci verify --smoke
+      # dagship's iris workflow, through Kubeflow Pipelines. Through Argo it
+      # needs a dagship with the Argo adapter, which the pinned release
+      # (DAGSHIP_VERSION) does not have yet.
       - name: e2e
+        if: matrix.host != 'argo'
         run: ./hl -p ci e2e
       # A failure here cannot be looked at afterwards: the cluster goes with
       # the runner. So say what it looked like, before `down`.

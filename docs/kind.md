@@ -518,13 +518,24 @@ purpose. Never `netplan apply` anything while doing this — not that the
 cluster touches netplan, but the rule stands: this box has one link and it
 is Wi-Fi.
 
-## Two toolsets
+## One toolset
 
-A profile with `TOOLS=platform` (`argo`) runs kind v0.32.0 and Kubernetes
-1.36.1, which Argo Workflows 4.1 is tested on, with kubectl at the same minor
-(`PLATFORM_*` in `versions.env`). The others run what dagship's nightly runs.
-Both sets of binaries sit side by side in `~/.local/bin`, named by version,
-and every script reaches them through `kind()` and `kubectl()` in
-`lib/common.sh`, so the profile decides which one runs. The multi-user
-Kubeflow profiles these pins were first made for are at the git tag
-`multi-user-final`.
+Every profile runs the same kind and Kubernetes: `KIND_VERSION` with its
+default node image, and kubectl at the same minor (`versions.env`), which
+Kubeflow Pipelines 2.18 and Argo Workflows 4.1 are tested on. The binaries
+sit in `~/.local/bin` under their versions, and every script reaches them
+through `kind()` and `kubectl()` in `lib/common.sh`. There were two sets
+while the standalone profiles followed dagship's nightly and the multi-user
+ones the Kubeflow distribution; both reasons are gone.
+
+## Images a node no longer runs
+
+kind turns the kubelet's image collection off, so a node kept every image it
+ever pulled: by 2026-12-02 four clusters held 230 GB, about 85% of it images
+no container used. `cluster/kind.yaml.tmpl` turns it back on: an image
+unused for `IMAGE_GC_MAX_AGE` (`profiles/common.env`, a week) is removed,
+and all unused ones once the disk the nodes share with the host passes 85%,
+until it is back under 75%. It is the kubelet's own setting, fixed when the
+cluster is created, so a cluster made before this keeps collecting nothing.
+A pod that needs a removed image pulls it again, from the local registry or
+the internet.

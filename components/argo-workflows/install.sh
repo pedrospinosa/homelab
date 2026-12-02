@@ -88,7 +88,7 @@ SECRET
   hl_apply -f "$m/04-runs.no-kfp.yaml" >/dev/null
   # Each rollout, not just Available (see components/kfp/install.sh).
   for d in workflow-controller seaweedfs; do
-    kc -n "$ns" rollout status "deploy/$d" --timeout=600s >/dev/null \
+    hl_rolled_out "$ns" "$d" 600 >&2 \
       || die "argo-workflows: $d did not roll out; see kubectl --context $KCTX -n $ns describe deploy/$d"
   done
   ok "argo-workflows: the workflow controller, the store and workflow-runner, as Kubeflow Pipelines brings them"
@@ -97,6 +97,9 @@ fi
 hl_restore_replicas "$m/05-server.yaml"
 hl_apply -f "$m/05-server.yaml" >/dev/null
 hl_apply -f "$m/06-submitter.yaml" >/dev/null
-kc -n "$ns" rollout status deploy/argo-server --timeout=600s >/dev/null \
+hl_rolled_out "$ns" "argo-server" 600 >&2 \
   || die "argo-workflows: argo-server did not roll out; see kubectl --context $KCTX -n $ns describe deploy/argo-server"
+# Client auth: without a token it answers 401, which means it is up.
+hl_answers "http://localhost:${ARGO_PORT}/api/v1/workflows/$ns" 120 401 >/dev/null \
+  || die "argo-workflows: argo-server does not answer on host port $ARGO_PORT"
 ok "argo-workflows: argo-server at http://$LAN_HOST_NAME:$ARGO_PORT (client auth), runs in $ns as workflow-runner"

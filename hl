@@ -182,9 +182,6 @@ case "$verb" in
       # Client auth: without a token the API answers 401, which means it is up.
       [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://localhost:${ARGO_PORT}/api/v1/workflows/${KFP_NAMESPACE}" 2>/dev/null || true)" == 401 ]] && echo up || echo down
     fi
-    if [[ -n "${GATEWAY_HTTPS_PORT:-}" ]]; then
-      printf 'gateway    https://%s:%s (HTTP %s)\n' "$(hostname)" "$GATEWAY_HTTPS_PORT" "${GATEWAY_HTTP_PORT:-}"
-    fi
     printf 'registry   localhost:%s\n' "$REGISTRY_PORT"
     printf 'context    %s\n' "$KCTX"
     ;;

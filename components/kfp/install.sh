@@ -20,7 +20,7 @@ set -euo pipefail
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
 here="$HL_ROOT/components/kfp"
-READY_TIMEOUT="${KFP_READY_TIMEOUT:-900s}"
+READY_TIMEOUT="${KFP_READY_TIMEOUT:-1800}"
 
 hl_restore_replicas "$here/manifests/02-kfp.yaml"
 
@@ -86,10 +86,14 @@ fi
 # Each rollout, not just Available: a one-replica RollingUpdate keeps its old
 # pod Available until the new one is Ready, so on an upgrade `wait
 # --for=Available` returns at once, even while the new image cannot be
-# pulled. `rollout status` waits for the new pods, or fails.
-info "kfp: waiting up to $READY_TIMEOUT for each deployment to roll out (a first install pulls about ten images)"
-for d in $(kc -n "$KFP_NAMESPACE" get deploy -o name); do
-  kc -n "$KFP_NAMESPACE" rollout status "$d" --timeout="$READY_TIMEOUT" >/dev/null \
-    || die "kfp: $d did not finish rolling out; see kubectl -n $KFP_NAMESPACE describe $d"
+# pulled. hl_rolled_out waits for the new pods, and past the Deployment's
+# progress deadline, which a first install over Wi-Fi can reach.
+info "kfp: waiting up to ${READY_TIMEOUT}s for each deployment to roll out (a first install pulls about ten images)"
+# Its own Deployments only: others share the namespace (argo-server).
+for d in $(kc get -f "$here/manifests/02-kfp.yaml" -o name 2>/dev/null | grep '^deployment'); do
+  why="$(hl_rolled_out "$KFP_NAMESPACE" "${d#*/}" "$READY_TIMEOUT")" \
+    || die "kfp: $why; see kubectl -n $KFP_NAMESPACE describe $d"
 done
+hl_answers "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" 120 >/dev/null \
+  || die "kfp: the UI server does not answer on host port $KFP_UI_PORT"
 ok "kfp: every deployment rolled out and Available"

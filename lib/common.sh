@@ -43,15 +43,6 @@ hl_load_profile() {
   source "$HL_ROOT/profiles/common.env"
   # shellcheck source=/dev/null
   source "$HL_ROOT/profiles/$p.env"
-  # TOOLS=platform: the kind, node image and kubectl the Kubeflow distribution
-  # is tested on (versions.env), in place of the standalone profiles' ones.
-  if [[ "${TOOLS:-}" == platform ]]; then
-    KIND_VERSION="$PLATFORM_KIND_VERSION" KIND_SHA256="$PLATFORM_KIND_SHA256"
-    KIND_NODE_IMAGE="$PLATFORM_KIND_NODE_IMAGE"
-    KUBECTL_VERSION="$PLATFORM_KUBECTL_VERSION" KUBECTL_SHA256="$PLATFORM_KUBECTL_SHA256"
-  elif [[ -n "${TOOLS:-}" ]]; then
-    set +a; die "Profile '$p': unknown TOOLS='$TOOLS' (empty, or platform)."
-  fi
   set +a
   HL_PROFILE="$p"
   KCTX="kind-$CLUSTER_NAME"
@@ -137,9 +128,51 @@ hl_requires() {
   return "$rc"
 }
 
+# hl_rolled_out NAMESPACE DEPLOYMENT SECONDS: wait until the Deployment has as
+# many pods as it asks for, every one updated to its current spec (which its
+# controller has seen) and available. The test `kubectl rollout status` makes,
+# but without its early exit: rollout status gives up once the Deployment's
+# progressDeadlineSeconds (600 s upstream) pass without progress, which a
+# first install over a slow network reaches while images are still being
+# pulled (seen on the box, 2026-12-02: Kubeflow Pipelines' metadata server
+# took over ten minutes while a second cluster was pulling too, and was fine).
+# Prints why when it gives up.
+hl_rolled_out() {
+  local ns="$1" d="$2" deadline=$(( $(date +%s) + $3 )) s
+  while :; do
+    # A count the status leaves out is zero: a Deployment scaled to zero has
+    # none, and is rolled out.
+    s="$(kc -n "$ns" get deploy "$d" -o json 2>/dev/null \
+      | jq -r '[.metadata.generation, .status.observedGeneration // 0, .spec.replicas // 1, .status.replicas // 0, .status.updatedReplicas // 0, .status.availableReplicas // 0] | map(tostring) | join(" ")' 2>/dev/null || true)"
+    # shellcheck disable=SC2086   # the six numbers, one word each
+    set -- $s
+    if (( $# == 6 )) && [[ "$1" == "$2" && "$3" == "$4" && "$3" == "$5" && "$3" == "$6" ]]; then return 0; fi
+    if (( $(date +%s) >= deadline )); then
+      echo "deployment $d in $ns: generation/observed/replicas/current/updated/available are ${s:-unknown}"
+      return 1
+    fi
+    sleep 5
+  done
+}
+
+# hl_answers URL SECONDS [STATUS]: wait until the host gets STATUS (200 by
+# default) from URL. A Service's node port answers from the host a few
+# seconds after the Service is made, so `up`, which may have just made it,
+# waits for it before it says the component is ready (seen on the box,
+# 2026-12-02: MLflow's recreated NodePort refused the host for some seconds).
+hl_answers() {
+  local url="$1" deadline=$(( $(date +%s) + $2 )) want="${3:-200}" got
+  while :; do
+    got="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null || true)"
+    [[ "$got" == "$want" ]] && return 0
+    (( $(date +%s) < deadline )) || { echo "$url answered ${got:-nothing}, not $want"; return 1; }
+    sleep 3
+  done
+}
+
 # --- kubectl -----------------------------------------------------------------
 
-# kind and kubectl are the profile's versions (TOOLS, above), installed side by
+# kind and kubectl are installed under their versions, side by
 # side as kind-<version> and kubectl-<version>, so every call in these
 # scripts goes through these two functions and never through whatever `kind`
 # or `kubectl` is first on PATH. They never fetch: recover runs at boot, when
@@ -407,7 +440,7 @@ hl_tool_adopt() {
 hl_tool() {
   local name="$1" url sha member="" bin stamp tmp
   bin="$HL_BIN_DIR/$name"
-  # kind and kubectl differ per profile (TOOLS), so they live under their
+  # kind and kubectl live under their
   # version; the kind() and kubectl() functions above call them by it.
   case "$name" in kind) bin+="-$KIND_VERSION" ;; kubectl) bin+="-$KUBECTL_VERSION" ;; esac
   stamp="$HL_BIN_DIR/.hl-$name.sha256"

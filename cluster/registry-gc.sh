@@ -34,23 +34,15 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 hl_load_versions
 hl_require docker curl jq
-# Every cluster is read with the kubectl its profile runs (TOOLS): a 1.33
-# client against a 1.36 server is outside kubectl's skew. Both are fetched.
 hl_tool kubectl
-# shellcheck disable=SC2030,SC2031   # the subshell is the point: only hl_tool sees these
-( KUBECTL_VERSION="$PLATFORM_KUBECTL_VERSION" KUBECTL_SHA256="$PLATFORM_KUBECTL_SHA256"; hl_tool kubectl )
-# kubectl_for CLUSTER: the kubectl binary of the profile that names it, or
-# nothing when no profile does (that cluster is then incomplete: nobody
-# knows which client may read it).
+# kubectl_for CLUSTER: the kubectl binary, when a profile names the cluster,
+# or nothing when none does (that cluster is then incomplete: nobody here
+# made it, so nobody knows what may read it).
 kubectl_for() {
-  local p tools
+  local p
   for p in $(hl_profiles); do
     [[ "$(hl_profile_cluster "$p")" == "$1" ]] || continue
-    tools="$(sed -n 's/^TOOLS=\(.*\)$/\1/p' "$HL_ROOT/profiles/$p.env" | tr -d '"')"
-    local v="$PLATFORM_KUBECTL_VERSION"
-    # shellcheck disable=SC2031   # the standalone pin, which the subshell above left alone
-    [[ "$tools" == platform ]] || v="$KUBECTL_VERSION"
-    printf '%s\n' "$HL_BIN_DIR/kubectl-$v"
+    printf '%s\n' "$HL_BIN_DIR/kubectl-$KUBECTL_VERSION"
     return 0
   done
 }
