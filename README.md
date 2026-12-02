@@ -271,7 +271,8 @@ commit to the demo; a new service the demo needs is a component here first.
 
 **The stranger's clean clone (P7-3)** is `.github/workflows/stack.yml`:
 `up`, `verify --smoke` and `e2e` with the `ci` profile on a GitHub-hosted
-runner, weekly and on demand. A hosted runner cannot hold the whole
+runner, weekly, on demand, and (one job, redis) on a pull request that changes
+`cluster/`, `lib/`, `profiles/` or `hl`; a failed weekly run opens an issue. A hosted runner cannot hold the whole
 standalone stack, so each job is Kubeflow Pipelines plus **one** component
 (Trainer, Spark Operator, Redis, MLflow), named by `HL_CI_COMPONENT`. The
 same on any box:
