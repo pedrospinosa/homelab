@@ -1,0 +1,23 @@
+# smoke-heavy.sh renders this once per large runtime, with NAME, FORMAT,
+# RUNTIME and STORAGE_URI, creates it as a step's ServiceAccount would, and
+# deletes it on exit. Both runtimes speak the Open Inference Protocol (v2).
+# The requests are small and the limits are the runtimes' own.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: ${NAME}
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  predictor:
+    serviceAccountName: kserve-models
+    model:
+      modelFormat:
+        name: ${FORMAT}
+      runtime: ${RUNTIME}
+      protocolVersion: v2
+      storageUri: ${STORAGE_URI}
+      resources:
+        requests: {cpu: 100m, memory: 1Gi}
+        limits: {cpu: "1", memory: 2Gi}

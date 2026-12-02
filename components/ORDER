@@ -9,3 +9,7 @@ trainer
 spark-operator
 redis
 mlflow
+# Model serving: cert-manager for KServe's webhook certificates, then KServe,
+# which reads models from the store where MLflow keeps them.
+cert-manager
+kserve
