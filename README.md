@@ -216,9 +216,8 @@ Measured with [`tests/idle-resources.sh`](tests/idle-resources.sh) on
 stack of then (Pipelines 2.16, Trainer, Spark Operator, Redis, MLflow), two
 hours after a clean `up`: 0.25 CPU and 2.2 GiB of pods, and 3.5 GiB in the two
 kind nodes, on a box with 16 CPUs and 62 GiB. Kubeflow Pipelines with MySQL
-and seaweedfs was 930 MiB of it and MLflow 561 MiB. `argo-server` adds about
-50 MiB beside Kubeflow Pipelines. Not measured again since Pipelines 2.18 and
-Kubernetes 1.36.
+and seaweedfs was 930 MiB of it and MLflow 561 MiB. Not measured again since
+Pipelines 2.18, Kubernetes 1.36 and `argo-server`.
 
 ## The line with the demo
 
