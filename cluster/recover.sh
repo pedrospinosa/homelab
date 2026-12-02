@@ -188,7 +188,15 @@ for node in "${nodes[@]}"; do
     if [[ "$(static_ip "$node")" != "$want" ]]; then
       info "recover: pinning $node to $want"
       docker network disconnect kind "$node" >/dev/null 2>&1 || true
-      docker network connect --ip "$want" kind "$node"
+      if ! out="$(docker network connect --ip "$want" kind "$node" 2>&1)"; then
+        # A `kind` network that kind itself made, on a Docker that pins only
+        # where the subnet was declared (hl_kind_network): the node still
+        # works, it only may move at a reboot. Anything else stops here.
+        [[ "$out" == *"user configured subnets"* ]] || die "recover: could not pin $node to $want: $out"
+        docker network connect kind "$node" || die "recover: could not put $node back on the kind network"
+        err "recover: $node is NOT pinned to $want: this Docker gives a static address only on a network made with a declared subnet, and 'kind' was made without one."
+        err "          It runs, but a reboot may move it. To fix: delete every kind cluster, \`docker network rm kind\`, and \`up\` makes the network anew."
+      fi
     fi
   fi
   info "recover: starting $node"

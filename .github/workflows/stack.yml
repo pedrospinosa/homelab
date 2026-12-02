@@ -5,7 +5,11 @@
 # component (HL_CI_COMPONENT, profiles/ci.env), and `e2e` runs dagship's
 # iris workflow on it. The platform profiles (Istio, Dex, the multi-user
 # stack) are not tried here: they need a login and far more than a runner.
-# Weekly and on demand; each job takes about 30 to 45 minutes.
+# Weekly and on demand, each job taking about 30 to 45 minutes; and on a
+# pull request that changes how a cluster is made (cluster/, lib/, profiles/,
+# hl, this file), with one job only, redis, the smallest: a broken first `up`
+# shows on the pull request that broke it, not a week later. A failed weekly
+# run opens an issue, or comments on the one still open.
 
 name: stack
 
@@ -13,9 +17,20 @@ on:
   schedule:
     - cron: "41 4 * * 3"    # Wednesdays, 04:41 UTC
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "cluster/**"
+      - "lib/**"
+      - "profiles/**"
+      - "hl"
+      - ".github/workflows/stack.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: stack-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   stack:
@@ -24,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [trainer, spark-operator, redis, mlflow]
+        component: ${{ fromJSON(github.event_name == 'pull_request' && '["redis"]' || '["trainer", "spark-operator", "redis", "mlflow"]') }}
     env:
       HL_CI_COMPONENT: ${{ matrix.component }}
     steps:
@@ -39,3 +54,27 @@ jobs:
       - name: down
         if: always()
         run: ./hl -p ci down --yes
+
+  report:
+    needs: stack
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="stack: the weekly rebuild from a clean clone failed"
+          n="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')"
+          if [[ -n "$n" ]]; then
+            gh issue comment "$n" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The scheduled \`stack\` run failed: $RUN_URL
+
+          A clean machine can no longer run \`./hl -p ci up\`, \`verify --smoke\` or \`e2e\` from this repository alone."
+          fi
+
