@@ -88,15 +88,53 @@ hl_components() {
 hl_installs() { [[ " $COMPONENTS " == *" $1 "* ]]; }
 
 # A component's committed manifests that the loaded profile applies, in order:
-# every manifests/*.yaml, except that one named *.kfp.yaml is only for a
-# profile that installs kfp (it names KFP_NAMESPACE or its ServiceAccounts).
-# `hl diff` and install.sh both go by this list.
+# every manifests/*.yaml, except that one named *.<component>.yaml is only for
+# a profile that installs that component (it names what that component
+# brings), and one named *.no-<component>.yaml only for a profile that does
+# not (it brings what that component would have). `hl diff` and install.sh
+# both go by this list.
 hl_manifests() {
-  local f
+  local f tag
   for f in "$HL_ROOT/components/$1"/manifests/*.yaml; do
-    [[ "$f" == *.kfp.yaml ]] && ! hl_installs kfp && continue
+    tag="${f##*/}"; tag="${tag%.yaml}"
+    if [[ "$tag" == *.* ]]; then
+      tag="${tag##*.}"
+      if [[ "$tag" == no-* ]]; then
+        hl_installs "${tag#no-}" && continue
+      else
+        hl_installs "$tag" || continue
+      fi
+    fi
     printf '%s\n' "$f"
   done
+}
+
+# What a component needs beside it: components/<name>/requires, one need a
+# line, a component's name or alternatives separated by `|` (`kfp |
+# argo-workflows`: a host, either one). hl_requires says, for the loaded
+# profile, every need that no installed component meets, and fails if there is
+# one; `hl up` asks before it touches anything, so a profile that leaves out
+# what a component needs is refused with the reason, not found out halfway
+# through an install.
+hl_requires() {
+  local c line alt met rc=0
+  while read -r c; do
+    [[ -r "$HL_ROOT/components/$c/requires" ]] || continue
+    while read -r line; do
+      line="${line%%#*}"
+      [[ -n "${line//[[:space:]]/}" ]] || continue
+      met=0
+      for alt in ${line//|/ }; do
+        if hl_installs "$alt"; then met=1; fi
+      done
+      if (( ! met )); then
+        alt="$(sed -e 's/[[:space:]]*|[[:space:]]*/ or /g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"$line")"
+        err "profile '$HL_PROFILE' installs $c, which needs $alt beside it (components/$c/requires). Add it to COMPONENTS, or take $c out."
+        rc=1
+      fi
+    done < "$HL_ROOT/components/$c/requires"
+  done < <(hl_components)
+  return "$rc"
 }
 
 # --- kubectl -----------------------------------------------------------------

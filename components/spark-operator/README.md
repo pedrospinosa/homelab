@@ -18,7 +18,7 @@ operator's own Dockerfile uses), so the driver and the submitter agree.
 | Path | What |
 |---|---|
 | `render.sh` | Fetches the chart from the release, checks `SPARK_OPERATOR_CHART_SHA256`, and renders it with `helm template` (D2: helm never touches a cluster). Byte-identical when re-run. |
-| `extra/pipeline-runner-rbac.yaml.tmpl` | Our one addition: what a KFP step may do with SparkApplications. |
+| `extra/pipeline-runner-rbac.yaml.tmpl` | Our one addition: what a step may do with SparkApplications, with either host. |
 | `manifests/01-namespace.yaml` … `04-submitter.yaml` | The exact YAML applied: the namespace, the CRDs, the operator, and the submitter Role. |
 | `install.sh` | Applies them in that order, waiting for the CRDs and both Deployments. |
 | `verify.sh` | The three CRDs, controller, webhook, the `spark-driver` account; pipeline-runner's 7 grants and 5 refusals. `--smoke` runs spark-pi's whole lifecycle as pipeline-runner: create, wait for COMPLETED, read the driver's log, delete. |
@@ -30,6 +30,7 @@ operator's own Dockerfile uses), so the driver and the submitter agree.
 - **ServiceAccount `spark-driver` in `kubeflow`**, with the chart's Role for
   drivers. A SparkApplication names it as `driver.serviceAccount`.
 - **Role and RoleBinding `spark-application-submitter` in `kubeflow`**: `pipeline-runner`
+  (a Kubeflow Pipelines step) and `workflow-runner` (an Argo Workflows step)
   may create, get, list, watch, patch (so `kubectl apply` works) and delete
   SparkApplications, read their status, and read pods and their logs. It may
   not replace them (`update`), write their status (which would let a step fake

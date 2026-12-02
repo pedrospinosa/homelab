@@ -1,0 +1,52 @@
+# Rendered by components/argo-workflows/render.sh from components/argo-workflows/render.sh itself: workflow-submitter. Do not edit.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workflow-submitter
+  namespace: kubeflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workflow-submitter
+  namespace: kubeflow
+rules:
+- apiGroups:
+  - argoproj.io
+  resources:
+  - workflows
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - delete
+  - patch
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ''
+  resources:
+  - pods/log
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workflow-submitter
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workflow-submitter
+subjects:
+- kind: ServiceAccount
+  name: workflow-submitter
+  namespace: kubeflow

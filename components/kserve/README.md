@@ -72,7 +72,8 @@ from the Kubeflow distribution, which is gone from this repository.
 
 A step that deploys a model runs as `pipeline-runner` (Kubeflow Pipelines)
 or `workflow-runner` (Argo Workflows) in `kubeflow`. `manifests/05-deployers.yaml`
-gives both one Role, `inferenceservice-deployer`: `create`, `get`, `list`,
+gives both one Role, `inferenceservice-deployer`, through one RoleBinding that
+names both, as the Spark Operator's grant does: `create`, `get`, `list`,
 `watch`, `patch` and `delete` on InferenceServices there. Not `update` (a
 client that replaces the whole object with a PUT is refused: use `patch`),
 not `deletecollection`, and nothing on
@@ -98,6 +99,11 @@ it needs a key, and gets a read-only one of its own:
 - the ServiceAccount `kserve-models` carries the Secret. An InferenceService
   names it as `serviceAccountName`. It has no permissions in the cluster and
   mounts no token.
+
+Either host brings that store: Kubeflow Pipelines' seaweedfs, or, on a
+profile with Argo Workflows alone, the same image, bucket and Secret that
+`components/argo-workflows` makes in `kubeflow`. The reader is made the same
+way on both; only the first has been run (the `test` profile).
 
 MLflow stays the only writer: the reader can write, overwrite or delete
 nothing, anywhere. The key reaches the storage initializer only, not the
@@ -168,8 +174,9 @@ on a node also pulls the storage initializer (92 MB) and its runtime.
 |---|---|
 | `render.sh` | Fetches the three release assets (each refused unless its SHA-256 is the pin), takes the core out of the bundle, applies the changes above, each after asserting what upstream ships. Byte-identical when re-run; about 15 s, most of it parsing 10 MB of YAML. |
 | `extra/deployers.yaml.tmpl` | The deployers' Role and bindings, and the `kserve-models` ServiceAccount. |
-| `manifests/01-namespace.yaml` … `05-deployers.yaml` | The exact YAML applied: the namespace, six CRDs, the 23 objects of the core, fifteen runtimes, and the four objects in `kubeflow`. |
+| `manifests/01-namespace.yaml` … `05-deployers.yaml` | The exact YAML applied: the namespace, six CRDs, the 23 objects of the core, fifteen runtimes, and the three objects in `kubeflow`. |
 | `lib.sh` | The model reader: its names, its policy, and the functions that make it and check it. |
+| `requires` | What a profile must install beside it (`hl up` refuses one that does not): `cert-manager`, and a host, `kfp` or `argo-workflows`. |
 | `install.sh` | Applies the manifests in order, waiting for the CRDs, the controller and its webhook, then makes the reader. Needs cert-manager and a host (for `kubeflow` and the store). |
 | `drift.sh` | For `hl diff`: the reader's Secret (keys' shape, annotations) and the store user (that key alone, no action of its own, the one policy, its document). Never prints a key. |
 | `verify.sh` | 51 read-only assertions; `--smoke` and `--smoke=heavy` below. |

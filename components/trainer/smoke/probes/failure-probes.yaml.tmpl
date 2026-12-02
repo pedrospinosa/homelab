@@ -11,7 +11,7 @@ spec:
   runtimeRef:
     name: torch-distributed
   trainer:
-    image: ${RUNNER_IMAGE}
+    image: ${SMOKE_PYTHON_IMAGE}
     numNodes: 2
     numProcPerNode: 1
     command: ["python", "-c"]
@@ -36,7 +36,7 @@ spec:
     name: torch-distributed
   activeDeadlineSeconds: 20
   trainer:
-    image: ${RUNNER_IMAGE}
+    image: ${SMOKE_PYTHON_IMAGE}
     numNodes: 1
     numProcPerNode: 1
     command: ["python", "-c", "import time; time.sleep(900)"]
@@ -51,7 +51,7 @@ spec:
   runtimeRef:
     name: torch-distributed
   trainer:
-    image: localhost:${REGISTRY_PORT}/dagship-runner:does-not-exist
+    image: localhost:${REGISTRY_PORT}/hl-no-such-image:does-not-exist
     numNodes: 1
     numProcPerNode: 1
     command: ["python", "-c", "print('never runs')"]
@@ -67,7 +67,7 @@ spec:
     name: torch-distributed
   activeDeadlineSeconds: 20
   trainer:
-    image: localhost:${REGISTRY_PORT}/dagship-runner:does-not-exist
+    image: localhost:${REGISTRY_PORT}/hl-no-such-image:does-not-exist
     numNodes: 1
     numProcPerNode: 1
     command: ["python", "-c", "print('never runs')"]

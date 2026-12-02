@@ -2,13 +2,13 @@
 # workflow-submitter: two steps in the shape dagship compiles to
 # (`serviceAccountName: workflow-runner`, one parameter `dagship-params`), the
 # first writing an output artifact to the default artifact repository, the
-# second reading it back. A template: verify.sh fills in ${ARGO_RUNS_NAMESPACE},
+# second reading it back. A template: verify.sh fills in ${KFP_NAMESPACE},
 # ${ARGO_SMOKE_IMAGE} and ${RUN}; every other `$` stays.
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
 metadata:
   name: hl-smoke-argo-${RUN}
-  namespace: ${ARGO_RUNS_NAMESPACE}
+  namespace: ${KFP_NAMESPACE}
   labels:
     homelab.dagship.io/smoke: "true"
 spec:

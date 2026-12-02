@@ -72,6 +72,7 @@ case "$verb" in
       case "$a" in --force-conflicts) export HL_FORCE_CONFLICTS=1 ;; *) die "up: unknown flag $a" ;; esac
     done
     hl_load_profile
+    hl_requires || exit 2
     "$HL_ROOT/cluster/up.sh"
     for img in $IMAGES; do "$HL_ROOT/images/$img/build.sh"; done
     run_components install.sh
@@ -175,11 +176,11 @@ case "$verb" in
       printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
       curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
     fi
-    # ARGO_PORT is reserved on the KFP profiles too; only `argo` runs a server.
+    # ARGO_PORT is reserved on every profile; only one with argo-workflows runs a server.
     if [[ " $COMPONENTS " == *" argo-workflows "* ]]; then
       printf 'argo-server http://%s:%s  ' "$(hostname)" "$ARGO_PORT"
       # Client auth: without a token the API answers 401, which means it is up.
-      [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://localhost:${ARGO_PORT}/api/v1/workflows/${ARGO_RUNS_NAMESPACE}" 2>/dev/null || true)" == 401 ]] && echo up || echo down
+      [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://localhost:${ARGO_PORT}/api/v1/workflows/${KFP_NAMESPACE}" 2>/dev/null || true)" == 401 ]] && echo up || echo down
     fi
     if [[ -n "${GATEWAY_HTTPS_PORT:-}" ]]; then
       printf 'gateway    https://%s:%s (HTTP %s)\n' "$(hostname)" "$GATEWAY_HTTPS_PORT" "${GATEWAY_HTTP_PORT:-}"

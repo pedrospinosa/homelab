@@ -16,17 +16,19 @@ Runtimes (`ClusterTrainingRuntime`): the eight stock ones (`torch-distributed`,
 `deepspeed-distributed`, three `torchtune-*`) and `dagship-torch`. Only
 `torch-distributed` and `dagship-torch` have been run here.
 
-Where TrainJobs run, and who dispatches them, follow the profile:
+TrainJobs run in `kubeflow` with either host, since both hosts run their steps
+there and bring the same store (`seaweedfs.kubeflow:8333`, bucket
+`mlpipeline`). Who dispatches them is the host's ServiceAccount, and
+`manifests/05-dagship-rbac.yaml` gives the same Role to both:
 
-| Profile | Namespace | Dispatch Step's ServiceAccount | Its RBAC | Store |
-|---|---|---|---|---|
-| with `kfp` (`homelab`, `test`, `ci`) | `kubeflow`, beside KFP | `pipeline-runner` | `manifests/05-dagship-rbac.kfp.yaml` | `seaweedfs.kubeflow:8333`, bucket `mlpipeline` |
-| `argo` (no KFP) | `dagship` (`ARGO_RUNS_NAMESPACE`) | `workflow-runner` | `components/argo-workflows/extra/runs.yaml.tmpl`, the same rules | `seaweedfs.argo.svc.cluster.local:8333`, bucket `dagship` |
+| Host | Dispatch Step's ServiceAccount |
+|---|---|
+| Kubeflow Pipelines (`kfp`) | `pipeline-runner` |
+| Argo Workflows (`argo-workflows`) | `workflow-runner` |
 
-Either way a TrainJob's pods run as the namespace's `default` ServiceAccount
-and read the store with its `mlpipeline-minio-artifact` Secret. A file named
-`*.kfp.yaml` is applied, and diffed, only on a profile that installs `kfp`
-(`hl_manifests` in `lib/common.sh`).
+A TrainJob's pods run as the namespace's `default` ServiceAccount and read the
+store with its `mlpipeline-minio-artifact` Secret. The namespace is a host's,
+so this component is installed after one (`components/ORDER`).
 
 ## Files
 
@@ -36,7 +38,7 @@ and read the store with its `mlpipeline-minio-artifact` Secret. A file named
 | `manifests/01-jobset.yaml`, `02-trainer.yaml` | Trainer's `overlays/manager`, split so JobSet goes first. |
 | `manifests/03-runtimes.yaml` | Trainer's `overlays/runtimes`. |
 | `manifests/04-dagship.yaml` | dagship's `deploy/kubeflow-trainer/dagship-torch.yaml`: the `dagship-torch` runtime. |
-| `manifests/05-dagship-rbac.kfp.yaml` | dagship's `deploy/kubeflow-trainer/rbac.yaml`: the `dagship-trainjob-dispatcher` Role and RoleBinding for `pipeline-runner` in `kubeflow`. Only with `kfp`. |
+| `manifests/05-dagship-rbac.yaml` | dagship's `deploy/kubeflow-trainer/rbac.yaml`: the `dagship-trainjob-dispatcher` Role and RoleBinding for `pipeline-runner` in `kubeflow`. Only with `kfp`. |
 | `install.sh` | Applies them in that order (`05` only with `kfp`), waiting for each controller. Server-side apply is required: the CRDs are too large for client-side. |
 | `verify.sh` | Controllers, runtimes, and the dispatching ServiceAccount's grants both ways: 10 that must be allowed, 6 that must be refused. `--smoke` runs (b) and (c) below, `--smoke=heavy` adds (a). |
 | `uninstall.sh` | Removes it all. Deleting the CRDs deletes every TrainJob, so it asks first. |
@@ -47,8 +49,9 @@ and read the store with its `mlpipeline-minio-artifact` Secret. A file named
 
 - **(a)** Two torch ranks on the stock runtime image rendezvous over gloo and
   check an `all_reduce`. The image is 3 GB, so only with `--smoke=heavy`.
-- **(b)** A TrainJob pod, on the dagship runner image, writes, reads back and
-  deletes an object in the store.
+- **(b)** A TrainJob pod, on an image with an S3 client (`SMOKE_KUBECTL_IMAGE`
+  carries the AWS CLI), writes, reads back and deletes an object in the store.
+  No runner image: the smoke proves the pod, the Secret and the store.
 - **(c)** The Dispatch Step's whole lifecycle, run as the dispatching
   ServiceAccount (`pipeline-runner`, or `workflow-runner` on `argo`) from an
   ordinary pod: read the runtime, create a TrainJob, wait on its condition,
@@ -58,7 +61,7 @@ The probes are templates too. To run one by hand:
 
 ```bash
 source lib/common.sh && HL_PROFILE=test hl_load_profile
-export RUNNER_IMAGE="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
+export SMOKE_PYTHON_IMAGE="$PYTHON_BASE_IMAGE"
 envsubst < components/trainer/smoke/probes/failure-probes.yaml.tmpl | kc create -f -
 ```
 
@@ -98,7 +101,7 @@ A pod whose image is already on the node is not affected.
 |---|---|
 | `verify.sh` | 22/22, including the 7 grants that must be refused (the kit's verify.sh of that day; the one imported on 2026-11-14 made 16 assertions, and today's makes 21) |
 | (a) 2-node torch, stock image | Complete in 10s; ranks 0 and 1 of 2 rendezvoused over gloo, `all_reduce` correct |
-| (b) store from a TrainJob pod | Wrote, read and deleted an object using the runner image; prefix empty afterwards |
+| (b) store from a TrainJob pod | Wrote, read and deleted an object (then with the runner image, since 2026-12-02 with the AWS CLI); prefix empty afterwards |
 | (c) lifecycle as `pipeline-runner` | Created, waited, read JobSet, pods and logs, deleted; 0 pods left |
 | KFP afterwards | Same deployment generations and images, same 14 running pods and restart counts, health OK |
 

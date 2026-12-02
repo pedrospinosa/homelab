@@ -27,7 +27,7 @@ spec:
                   restartPolicy: Never
                   containers:
                     - name: node
-                      image: ${RUNNER_IMAGE}
+                      image: ${SMOKE_PYTHON_IMAGE}
 ---
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
