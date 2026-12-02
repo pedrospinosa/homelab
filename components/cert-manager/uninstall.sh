@@ -31,4 +31,6 @@ if kc get namespace kserve >/dev/null 2>&1; then
 fi
 
 kc delete --ignore-not-found --timeout=300s -f "$m" >/dev/null
+# What its controllers left outside its namespace: their leader-election leases.
+kc -n kube-system delete lease cert-manager-controller cert-manager-cainjector-leader-election --ignore-not-found >/dev/null
 ok "cert-manager removed from $CLUSTER_NAME"
