@@ -1,0 +1,7 @@
+# Rendered by components/kserve/render.sh from the kserve namespace @ v0.21.0. Do not edit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kserve
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
