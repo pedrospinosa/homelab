@@ -128,6 +128,45 @@ hl_requires() {
   return "$rc"
 }
 
+# hl_rolled_out NAMESPACE DEPLOYMENT SECONDS: wait until the Deployment has as
+# many pods as it asks for, every one updated to its current spec (which its
+# controller has seen) and available. The test `kubectl rollout status` makes,
+# but without its early exit: rollout status gives up once the Deployment's
+# progressDeadlineSeconds (600 s upstream) pass without progress, which a
+# first install over a slow network reaches while images are still being
+# pulled (seen on the box, 2026-12-02: Kubeflow Pipelines' metadata server
+# took over ten minutes while a second cluster was pulling too, and was fine).
+# Prints why when it gives up.
+hl_rolled_out() {
+  local ns="$1" d="$2" deadline=$(( $(date +%s) + $3 )) s
+  while :; do
+    s="$(kc -n "$ns" get deploy "$d" -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.spec.replicas} {.status.replicas} {.status.updatedReplicas} {.status.availableReplicas}' 2>/dev/null || true)"
+    # shellcheck disable=SC2086   # the six numbers, one word each
+    set -- $s
+    if (( $# == 6 )) && [[ "$1" == "$2" && "$3" == "$4" && "$3" == "$5" && "$3" == "$6" ]]; then return 0; fi
+    if (( $(date +%s) >= deadline )); then
+      echo "deployment $d in $ns: generation/observed/replicas/current/updated/available are ${s:-unknown}"
+      return 1
+    fi
+    sleep 5
+  done
+}
+
+# hl_answers URL SECONDS [STATUS]: wait until the host gets STATUS (200 by
+# default) from URL. A Service's node port answers from the host a few
+# seconds after the Service is made, so `up`, which may have just made it,
+# waits for it before it says the component is ready (seen on the box,
+# 2026-12-02: MLflow's recreated NodePort refused the host for some seconds).
+hl_answers() {
+  local url="$1" deadline=$(( $(date +%s) + $2 )) want="${3:-200}" got
+  while :; do
+    got="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null || true)"
+    [[ "$got" == "$want" ]] && return 0
+    (( $(date +%s) < deadline )) || { echo "$url answered ${got:-nothing}, not $want"; return 1; }
+    sleep 3
+  done
+}
+
 # --- kubectl -----------------------------------------------------------------
 
 # kind and kubectl are installed under their versions, side by

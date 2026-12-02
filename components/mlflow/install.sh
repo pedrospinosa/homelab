@@ -40,5 +40,8 @@ SECRET
 fi
 
 hl_apply -f "$m/02-mlflow.yaml" >/dev/null
-kc -n mlflow rollout status deploy/mlflow --timeout=600s >/dev/null
+hl_rolled_out mlflow "mlflow" 600 >&2
+if [[ -n "${PORT_30888:-}" ]]; then
+  hl_answers "http://localhost:${PORT_30888}/health" 120 >/dev/null || die "mlflow: /health does not answer on host port $PORT_30888"
+fi
 ok "mlflow: ready at http://mlflow.mlflow.svc.cluster.local:5000 and on host port $PORT_30888"
