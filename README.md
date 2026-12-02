@@ -76,7 +76,7 @@ Every verb that touches a cluster takes a profile, and none has a default.
 | MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | none |
 | Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:56443` |
 | Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | not bound |
-| Kubernetes, kind | 1.33.1, v0.29.0 (dagship's nightly) | the same | 1.36.1, v0.32.0 (Argo v4.1 tests 1.34 and 1.36) |
+| Kubernetes, kind | 1.33.1, v0.29.0, as the cluster was made | 1.36.1, v0.32.0 (what Argo Workflows 4.1 and Kubeflow Pipelines 2.18 are tested on) | the same |
 | Registry | `localhost:5001`, shared | the same | the same |
 
 After a reboot, `homelab-kind.service` (installed from the host repository)

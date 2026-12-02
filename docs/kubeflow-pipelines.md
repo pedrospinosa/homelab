@@ -17,28 +17,26 @@ kubectl -n kubeflow wait deploy --all --for=condition=Available --timeout=900s
 Two applies because the second contains an `Application` custom resource
 whose CRD the first creates — the order upstream's own README and axl's
 nightly script use. Both kustomizations reference
-`github.com/kubeflow/pipelines` at `ref=2.16.1`; kubectl's built-in
+`github.com/kubeflow/pipelines` at `ref=$KFP_VERSION`; kubectl's built-in
 kustomize fetches that with `git`, which is installed, and the KFP manifests
 themselves reference Argo's manifests the same way, so the apply needs
 network. Nothing upstream is vendored.
 
 ## What is installed
 
-KFP 2.16.1 standalone, `env/platform-agnostic`, namespace `kubeflow`. That
-brings the API server, the UI server, the persistence agent, the
-scheduled-workflow controller, MLMD, the visualization server,
+KFP standalone at `KFP_VERSION` (2.18.0), `env/platform-agnostic`, namespace
+`kubeflow`. That brings the API server, the UI server, the persistence agent,
+the scheduled-workflow controller, MLMD, the visualization server,
 `cache-server` and `cache-deployer`, the bundled Argo workflow controller
-(v3.7.3, referenced remotely by the KFP manifests), MySQL 8.4, and seaweedfs
-as the object store: 4.51 here, overlaid on KFP 2.16's 4.00 (see below).
+(v4.1.6, referenced remotely by the KFP manifests), MySQL 8.4, and seaweedfs
+4.51 as the object store.
 
-**Why 2.16.1.** dagship locks `kfp==2.16.1` and the backend is tagged in
-lockstep with the SDK — `scripts/ci/kfp-env.sh` in dagship says exactly that.
-It was 2.16.0 ([published](https://github.com/kubeflow/pipelines/releases/tag/2.16.0)
-2026-02-25) until 2026-11-15, when both moved to the
-[2.16.1](https://github.com/kubeflow/pipelines/releases/tag/2.16.1) patch
-release for its `metadata-writer` fix (see `components/kfp/README.md`). If
-dagship bumps its SDK, bump `KFP_VERSION` in `versions.env` and run
-`./hl render`.
+**Why 2.18.0.** It is upstream's current release, and its Argo controller is
+the version `components/argo-workflows` adds `argo-server` to. dagship locks
+`kfp==2.16.1` and its nightly runs that backend, so the nightly covers 2.16.1
+and this cluster 2.18.0; `tests/e2e` runs dagship with the SDK dagship locks
+(`KFP_CLIENT_VERSION`), against the newer server. It was 2.16.0 until
+2026-11-15 and 2.16.1 until 2026-12-02 (see `components/kfp/README.md`).
 
 **seaweedfs, not MinIO.** 2.16.0 finished removing MinIO
 (`chore: Remove minio`, kubeflow/pipelines#12613). The object store is the
@@ -90,9 +88,9 @@ port would answer in-cluster and be silently unreachable from the host. The
 overlay adds an ingress rule admitting any source on 8333 — the same fix
 upstream's own `env/dev-kind` overlay applies. The UI server has no policy.
 
-### seaweedfs 4.51 instead of KFP 2.16's 4.00
+### seaweedfs 4.51, which KFP 2.16 did not ship
 
-KFP 2.16.0 and 2.16.1 ship `chrislusf/seaweedfs:4.00`, and 4.00 breaks Hadoop's S3A
+KFP 2.16.0 and 2.16.1 shipped `chrislusf/seaweedfs:4.00`, and 4.00 breaks Hadoop's S3A
 client, so every Spark write to the store failed (P3-2). Once S3A has
 written a directory marker `dir/` (it does on every `mkdirs`), 4.00 answers
 `HEAD dir`, without the slash, with 200 and `Content-Type:
@@ -101,17 +99,11 @@ rename into `_temporary/0/` returns false; deleting such a tree also gets
 500s. The same S3A probe against a local seaweedfs 4.00 fails and against
 4.51 passes, so it is the server, not Spark or its jars.
 
-The overlay replaces the image with `SEAWEEDFS_IMAGE`, the one KFP 2.18.0
-pins (`ghcr.io/chrislusf/seaweedfs:4.51@sha256:f7a4…`), and takes 2.18's
-larger requests with it (64m CPU, 256Mi). That is all of the difference: a
-`diff -u` of `third-party/seaweedfs/base/seaweedfs/` at tags 2.16.0 and 2.18.0
-shows only the image and the requests in the Deployment (the same args, and
-the same postStart that creates the S3 identity from
-`mlpipeline-minio-artifact`), plus a NetworkPolicy rule for the multi-user
-profile controller that standalone has no use for. The patch first tests that
-upstream's image is `SEAWEEDFS_REPLACED_IMAGE`, so when a KFP bump brings a
-different seaweedfs, render fails and someone decides: drop the overlay if
-upstream is at 4.51 or later, or update the expected image.
+While this cluster ran KFP 2.16, an overlay replaced the image with the one
+KFP 2.18.0 pins (`SEAWEEDFS_IMAGE`). On 2.18.0 that image is upstream's own,
+and the overlay is a check: render fails if upstream's seaweedfs is no
+longer `SEAWEEDFS_IMAGE` with 2.18's requests, so a KFP bump that moves it
+is a decision, not something that passes unseen.
 
 **Upgrading a store in place.** It keeps the data: on the test cluster every
 object read back with the same SHA-256 afterwards. But the Deployment is
