@@ -66,24 +66,35 @@ not: the rendered output is committed.
 ## Profiles
 
 Every verb that touches a cluster takes a profile, and none has a default.
+A profile is a file in `profiles/`: a cluster's name, its host ports, and
+what it installs. The repository installs three ways, and each is tested:
 
-| | `homelab` | `test` | `argo` |
-|---|---|---|---|
-| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-argo`, Argo Workflows without Kubeflow Pipelines, disposable |
-| `down` | refused without `--yes-destroy-live` | `--yes` | `--yes` |
-| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | none; argo-server `http://homelab:52746` |
-| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | `:58333` |
-| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | none |
-| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:56443` |
-| Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | not bound |
-| Kubernetes, kind | 1.33.1, v0.29.0, as the cluster was made | 1.36.1, v0.32.0 (what Argo Workflows 4.1 and Kubeflow Pipelines 2.18 are tested on) | the same |
-| Registry | `localhost:5001`, shared | the same | the same |
+| | `homelab` | `test` | `kfp` | `argo` |
+|---|---|---|---|---|
+| What it is | the server's cluster: both hosts | its disposable twin | Kubeflow Pipelines alone | Argo Workflows alone |
+| Cluster | `homelab` | `homelab-test` | `homelab-kfp` | `homelab-argo` |
+| `down` | refused without `--yes-destroy-live` | `--yes` | `--yes` | `--yes` |
+| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | `http://homelab:28080` | none |
+| argo-server | `http://homelab:2746` | `http://homelab:12746` | none | `http://homelab:52746` |
+| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | `:28333` | `:58333` |
+| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | `http://homelab:28888` | `http://homelab:58888` |
+| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:26443` | `127.0.0.1:56443` |
+
+All of them run the same kind and Kubernetes (`KIND_VERSION`,
+`KIND_NODE_IMAGE` in `versions.env`: what Kubeflow Pipelines 2.18 and Argo
+Workflows 4.1 are tested on), a control plane and one worker, and share the
+registry at `localhost:5001`. A fifth profile, `ci`, is what a hosted runner
+can hold: one host or both, plus at most one component (Tests, below).
+
+To install something else, copy a profile and change `COMPONENTS`: Kubeflow
+Pipelines and nothing more is `COMPONENTS="kfp"`. A component says what it
+needs beside it, and `./hl up` refuses a profile that leaves that out.
 
 After a reboot, `homelab-kind.service` (installed from the host repository)
 runs `./hl -p homelab recover`; see [docs/kind.md](docs/kind.md#after-a-reboot).
 
-Everything destructive happens on `test`. The live cluster is never torn down
-to prove anything: it is adopted in place and diffed against git.
+Everything destructive happens on the disposable profiles. The server's
+cluster is never torn down to prove anything.
 
 No script changes kubectl's current context. kind writes a new cluster's
 credentials to a temporary file, and only that cluster's entries are merged
@@ -229,12 +240,13 @@ commit to the demo; a new service the demo needs is a component here first.
 
 **The stranger's clean clone (P7-3)** is `.github/workflows/stack.yml`:
 `up`, `verify --smoke` and `e2e` with the `ci` profile on a GitHub-hosted
-runner, weekly, on demand, and (one job, redis) on a pull request that changes
-`cluster/`, `lib/`, `profiles/` or `hl`; a failed weekly run opens an issue. A hosted runner cannot hold the whole
-standalone stack, so each job is Kubeflow Pipelines plus **one** component
-(Trainer, Spark Operator, Redis, MLflow), named by `HL_CI_COMPONENT`. The
-same on any box:
+runner, weekly, on demand, and on a pull request that changes `cluster/`,
+`lib/`, `profiles/` or `hl`; a failed weekly run opens an issue. A hosted
+runner cannot hold a whole cluster, so each job is one host or both
+(`HL_CI_HOST`: `kfp`, `argo` or `both`) plus at most one component
+(`HL_CI_COMPONENT`: Trainer, Spark Operator, Redis, MLflow). The same on any
+box:
 
 ```bash
-HL_CI_COMPONENT=mlflow ./hl -p ci up && HL_CI_COMPONENT=mlflow ./hl -p ci verify --smoke
+HL_CI_HOST=argo HL_CI_COMPONENT=mlflow ./hl -p ci up && HL_CI_HOST=argo HL_CI_COMPONENT=mlflow ./hl -p ci verify --smoke
 ```

@@ -43,15 +43,6 @@ hl_load_profile() {
   source "$HL_ROOT/profiles/common.env"
   # shellcheck source=/dev/null
   source "$HL_ROOT/profiles/$p.env"
-  # TOOLS=platform: the kind, node image and kubectl the Kubeflow distribution
-  # is tested on (versions.env), in place of the standalone profiles' ones.
-  if [[ "${TOOLS:-}" == platform ]]; then
-    KIND_VERSION="$PLATFORM_KIND_VERSION" KIND_SHA256="$PLATFORM_KIND_SHA256"
-    KIND_NODE_IMAGE="$PLATFORM_KIND_NODE_IMAGE"
-    KUBECTL_VERSION="$PLATFORM_KUBECTL_VERSION" KUBECTL_SHA256="$PLATFORM_KUBECTL_SHA256"
-  elif [[ -n "${TOOLS:-}" ]]; then
-    set +a; die "Profile '$p': unknown TOOLS='$TOOLS' (empty, or platform)."
-  fi
   set +a
   HL_PROFILE="$p"
   KCTX="kind-$CLUSTER_NAME"
@@ -139,7 +130,7 @@ hl_requires() {
 
 # --- kubectl -----------------------------------------------------------------
 
-# kind and kubectl are the profile's versions (TOOLS, above), installed side by
+# kind and kubectl are installed under their versions, side by
 # side as kind-<version> and kubectl-<version>, so every call in these
 # scripts goes through these two functions and never through whatever `kind`
 # or `kubectl` is first on PATH. They never fetch: recover runs at boot, when
@@ -407,7 +398,7 @@ hl_tool_adopt() {
 hl_tool() {
   local name="$1" url sha member="" bin stamp tmp
   bin="$HL_BIN_DIR/$name"
-  # kind and kubectl differ per profile (TOOLS), so they live under their
+  # kind and kubectl live under their
   # version; the kind() and kubectl() functions above call them by it.
   case "$name" in kind) bin+="-$KIND_VERSION" ;; kubectl) bin+="-$KUBECTL_VERSION" ;; esac
   stamp="$HL_BIN_DIR/.hl-$name.sha256"

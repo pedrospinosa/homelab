@@ -52,27 +52,10 @@ hl_check "shellcheck $SHELLCHECK_VERSION on every script" shellcheck_all
 
 # --- 2. kubeconform ----------------------------------------------------------
 
-# Each component against the Kubernetes its profiles run: the platform
-# profiles' (TOOLS=platform) for the components they list, the standalone
-# profiles' for the rest.
+# Every committed manifest, against the Kubernetes the clusters run.
 k8s_of() { local v="${1#*:v}"; printf '%s\n' "${v%%@*}"; }
 k8s_version="$(k8s_of "$KIND_NODE_IMAGE")"
-platform_k8s="$(k8s_of "$PLATFORM_KIND_NODE_IMAGE")"
-platform_components=" $(for p in $(hl_profiles); do
-  if grep -q '^TOOLS=platform' "profiles/$p.env"; then sed -n 's/^COMPONENTS="\(.*\)"$/\1/p' "profiles/$p.env"; fi
-done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
 grep -E '^components/[^/]+/manifests/.*\.yaml$' "$tmp/files" > "$tmp/manifests" || true
-: > "$tmp/manifests-standalone"; : > "$tmp/manifests-platform"
-standalone_components=" $(for p in $(hl_profiles); do
-  if ! grep -q '^TOOLS=platform' "profiles/$p.env"; then sed -n 's/^COMPONENTS="\(.*\)"$/\1/p' "profiles/$p.env"; fi
-done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
-# A component on both kinds of profile is validated against both; one on
-# neither (not installed yet) against the standalone version.
-while read -r f; do
-  c="${f#components/}"; c="${c%%/*}"
-  [[ "$platform_components" == *" $c "* ]] && echo "$f" >> "$tmp/manifests-platform"
-  if [[ "$standalone_components" == *" $c "* || "$platform_components" != *" $c "* ]]; then echo "$f" >> "$tmp/manifests-standalone"; fi
-done < "$tmp/manifests"
 kubeconform_set() {  # list version: validate the manifests in list against that Kubernetes
   [[ -s "$1" ]] || { echo "Summary: no manifests" > "$1.out"; return 0; }
   xargs -a "$1" kubeconform -strict -summary -output text \
@@ -81,15 +64,12 @@ kubeconform_set() {  # list version: validate the manifests in list against that
     -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
     -ignore-missing-schemas >"$1.out" 2>&1
 }
-for set in standalone:"$k8s_version" platform:"$platform_k8s"; do
-  list="$tmp/manifests-${set%%:*}"
-  hl_check "kubeconform on $(wc -l < "$list") ${set%%:*} manifests (Kubernetes ${set#*:})" kubeconform_set "$list" "${set#*:}"
-  if (( HL_LAST_OK )); then
-    printf '      %s\n' "$(tail -1 "$list.out")"
-  else
-    grep -vE ' is valid$' "$list.out" | sed 's/^/      /' | head -40
-  fi
-done
+hl_check "kubeconform on $(wc -l < "$tmp/manifests") manifests (Kubernetes $k8s_version)" kubeconform_set "$tmp/manifests" "$k8s_version"
+if (( HL_LAST_OK )); then
+  printf '      %s\n' "$(tail -1 "$tmp/manifests.out")"
+else
+  grep -vE ' is valid$' "$tmp/manifests.out" | sed 's/^/      /' | head -40
+fi
 
 # --- 3. C3: pins live in versions.env only -------------------------------------
 #
@@ -218,22 +198,23 @@ c5() {
 }
 hl_check "C5: kind template for homelab parses to tests/fixtures/kind-homelab.yaml" c5
 
-# Every profile renders, with exactly one mapping per port it publishes (the
-# gateway counts two), and the platform blocks only where TOOLS=platform.
+# Every profile renders, with exactly one mapping per port it publishes, a
+# control plane and one worker, and the kubelet's image collection.
 profiles_render() {
   local p
   for p in $(hl_profiles); do
     HL_PROFILE="$p" "$HL_ROOT/cluster/render-kind.sh" > "$tmp/kind-$p.yaml" || { echo "$p: does not render"; return 1; }
     # shellcheck source=/dev/null
     ( set -a; source profiles/common.env; source "profiles/$p.env"
-      python3 -I - "$tmp/kind-$p.yaml" "${TOOLS:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" "${GATEWAY_HTTP_PORT:-}" "${GATEWAY_HTTPS_PORT:-}" <<'PY'
+      python3 -I - "$tmp/kind-$p.yaml" "$IMAGE_GC_MAX_AGE" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" <<'PY'
 import sys, yaml
-c = yaml.safe_load(open(sys.argv[1])); tools = sys.argv[2]; want = sorted(int(x) for x in sys.argv[3:] if x)
+c = yaml.safe_load(open(sys.argv[1])); age = sys.argv[2]; want = sorted(int(x) for x in sys.argv[3:] if x)
 have = sorted(m["hostPort"] for n in c["nodes"] for m in n.get("extraPortMappings", []))
-plat = ("kubeadmConfigPatches" in c, len(c["nodes"]))
-sys.exit(0 if have == want and plat == ((True, 3) if tools == "platform" else (False, 2)) else 1)
+(kubelet,) = [yaml.safe_load(p) for p in c["kubeadmConfigPatches"]]
+gc = kubelet["kind"] == "KubeletConfiguration" and kubelet["imageMaximumGCAge"] == age and kubelet["imageGCHighThresholdPercent"] < 100
+sys.exit(0 if have == want and len(c["nodes"]) == 2 and gc else 1)
 PY
-    ) || { echo "$p: mappings or platform blocks differ from its profile"; return 1; }
+    ) || { echo "$p: mappings, nodes or the kubelet's image collection differ from its profile"; return 1; }
   done
 }
 hl_check "every profile renders its kind config, one mapping per published port" profiles_render
@@ -245,10 +226,8 @@ no_shared_ports() {
   for p in $(hl_profiles); do
     # shellcheck source=/dev/null
     ( set -a; source profiles/common.env; source "profiles/$p.env"
-      # Unquoted on purpose: a profile without gateway ports leaves them out.
-      # An empty port (a platform profile publishes few) is not a collision.
-      # shellcheck disable=SC2086
-      printf '%s\n' "${API_PORT:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" ${GATEWAY_HTTP_PORT:-} ${GATEWAY_HTTPS_PORT:-} )
+      # An empty port (a profile need not publish every one) is not a collision.
+      printf '%s\n' "${API_PORT:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" )
   done | sed '/^$/d' | sort | uniq -d | grep -q . && return 1
   return 0
 }
