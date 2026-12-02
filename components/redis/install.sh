@@ -14,5 +14,5 @@ m="$HL_ROOT/components/redis/manifests"
 hl_restore_replicas "$m/02-redis.yaml"
 hl_apply -f "$m/01-namespace.yaml" >/dev/null
 hl_apply -f "$m/02-redis.yaml" >/dev/null
-kc -n redis rollout status deploy/redis --timeout=300s >/dev/null
+hl_rolled_out redis "redis" 300 >&2
 ok "redis: ready at redis.redis.svc.cluster.local:6379; its NetworkPolicy admits $KFP_NAMESPACE"
