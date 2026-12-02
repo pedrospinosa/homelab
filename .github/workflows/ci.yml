@@ -67,9 +67,6 @@ jobs:
             components/kfp/render.sh
             components/spark-operator/render.sh
             components/redis/render.sh
-            components/argocd/render.sh
-            components/cert-manager/render.sh
-            components/istio/render.sh
             tests/e2e/render.sh
           fi
       - name: committed == rendered

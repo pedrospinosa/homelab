@@ -1,7 +1,0 @@
-# Rendered by components/dex/render.sh from kubeflow/manifests @ 26.10.0 common/dex/overlays/oauth2-proxy (the namespace). Do not edit.
-apiVersion: v1
-kind: Namespace
-metadata:
-  labels:
-    pod-security.kubernetes.io/enforce: restricted
-  name: auth
