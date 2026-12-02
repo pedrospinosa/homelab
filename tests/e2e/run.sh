@@ -44,7 +44,7 @@ trap '(( keep )) && err "e2e: work directory kept for inspection: $work" || rm -
 # API server speak the same v2beta1 only in lockstep.
 dship() {
   uv run --quiet --project "$project" --with "dagship[kfp,s3]==${DAGSHIP_VERSION}" \
-    --with "kfp==${KFP_VERSION}" --with "kfp-kubernetes==${KFP_VERSION}" \
+    --with "kfp==${KFP_CLIENT_VERSION}" --with "kfp-kubernetes==${KFP_CLIENT_VERSION}" \
     --with "kfp-server-api==${KFP_SERVER_API_VERSION}" --with "kfp-pipeline-spec==${KFP_PIPELINE_SPEC_VERSION}" \
     dship "$@"
 }

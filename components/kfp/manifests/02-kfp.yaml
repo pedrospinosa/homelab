@@ -85,14 +85,6 @@ kind: ServiceAccount
 metadata:
   labels:
     application-crd-id: kubeflow-pipelines
-  name: ml-pipeline-ui-signing-key-init
-  namespace: kubeflow
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    application-crd-id: kubeflow-pipelines
   name: ml-pipeline-viewer-crd-service-account
   namespace: kubeflow
 ---
@@ -621,24 +613,6 @@ kind: Role
 metadata:
   labels:
     application-crd-id: kubeflow-pipelines
-  name: ml-pipeline-ui-signing-key-init
-  namespace: kubeflow
-rules:
-- apiGroups:
-  - ""
-  resourceNames:
-  - ml-pipeline-ui-tensorboard-proxy
-  resources:
-  - secrets
-  verbs:
-  - get
-  - update
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    application-crd-id: kubeflow-pipelines
   name: ml-pipeline-viewer-controller-role
   namespace: kubeflow
 rules:
@@ -922,22 +896,6 @@ kind: RoleBinding
 metadata:
   labels:
     application-crd-id: kubeflow-pipelines
-  name: ml-pipeline-ui-signing-key-init
-  namespace: kubeflow
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ml-pipeline-ui-signing-key-init
-subjects:
-- kind: ServiceAccount
-  name: ml-pipeline-ui-signing-key-init
-  namespace: kubeflow
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    application-crd-id: kubeflow-pipelines
   name: ml-pipeline-viewer-crd-binding
   namespace: kubeflow
 roleRef:
@@ -1109,70 +1067,6 @@ metadata:
 ---
 apiVersion: v1
 data:
-  image: ghcr.io/kubeflow/kfp-frontend:2.18.0
-  job-template: |
-    apiVersion: batch/v1
-    kind: Job
-    metadata:
-      # The generated ConfigMap hash also names the Job, allowing image/template upgrades.
-      name: ml-pipeline-ui-signing-key-init
-    spec:
-      backoffLimit: 3
-      activeDeadlineSeconds: 300
-      template:
-        metadata:
-          labels:
-            sidecar.istio.io/inject: "false"
-        spec:
-          serviceAccountName: ml-pipeline-ui-signing-key-init
-          restartPolicy: Never
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            seccompProfile:
-              type: RuntimeDefault
-          containers:
-            - name: initialize
-              image: ghcr.io/kubeflow/kfp-frontend:dummy
-              imagePullPolicy: IfNotPresent
-              workingDir: /server
-              command: [node, dist/initialize-tensorboard-signing-key.js]
-              env:
-                - name: POD_NAMESPACE
-                  valueFrom:
-                    fieldRef:
-                      fieldPath: metadata.namespace
-                - name: SIGNING_SECRET_NAME
-                  valueFrom:
-                    configMapKeyRef:
-                      name: ml-pipeline-ui-signing-key-init
-                      key: secretName
-                - name: SIGNING_SECRET_KEY
-                  valueFrom:
-                    configMapKeyRef:
-                      name: ml-pipeline-ui-signing-key-init
-                      key: secretKey
-              resources:
-                requests:
-                  cpu: 10m
-                  memory: 64Mi
-                limits:
-                  memory: 128Mi
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop: [ALL]
-  secretKey: signing-secret
-  secretName: ml-pipeline-ui-tensorboard-proxy
-kind: ConfigMap
-metadata:
-  labels:
-    application-crd-id: kubeflow-pipelines
-  name: ml-pipeline-ui-signing-key-init-ckk2d4958b
-  namespace: kubeflow
----
-apiVersion: v1
-data:
   ALLOWED_ARTIFACT_ENDPOINTS: ""
   ARCHIVED_RUNS_RETENTION_TIME: ""
   ARTIFACT_RETENTION_DAYS: "-1"
@@ -1272,15 +1166,6 @@ metadata:
     application-crd-id: kubeflow-pipelines
   name: workflow-controller-configmap
   namespace: kubeflow
----
-apiVersion: v1
-kind: Secret
-metadata:
-  labels:
-    application-crd-id: kubeflow-pipelines
-  name: ml-pipeline-ui-tensorboard-proxy
-  namespace: kubeflow
-type: Opaque
 ---
 apiVersion: v1
 kind: Secret
@@ -3147,64 +3032,6 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       serviceAccountName: argo
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  labels:
-    application-crd-id: kubeflow-pipelines
-  name: ml-pipeline-ui-signing-key-init-ckk2d4958b
-  namespace: kubeflow
-spec:
-  activeDeadlineSeconds: 300
-  backoffLimit: 3
-  template:
-    metadata:
-      labels:
-        application-crd-id: kubeflow-pipelines
-        sidecar.istio.io/inject: "false"
-    spec:
-      containers:
-      - command:
-        - node
-        - dist/initialize-tensorboard-signing-key.js
-        env:
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
-        - name: SIGNING_SECRET_NAME
-          valueFrom:
-            configMapKeyRef:
-              key: secretName
-              name: ml-pipeline-ui-signing-key-init-ckk2d4958b
-        - name: SIGNING_SECRET_KEY
-          valueFrom:
-            configMapKeyRef:
-              key: secretKey
-              name: ml-pipeline-ui-signing-key-init-ckk2d4958b
-        image: ghcr.io/kubeflow/kfp-frontend:2.18.0
-        imagePullPolicy: IfNotPresent
-        name: initialize
-        resources:
-          limits:
-            memory: 128Mi
-          requests:
-            cpu: 10m
-            memory: 64Mi
-        securityContext:
-          allowPrivilegeEscalation: false
-          capabilities:
-            drop:
-            - ALL
-        workingDir: /server
-      restartPolicy: Never
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        seccompProfile:
-          type: RuntimeDefault
-      serviceAccountName: ml-pipeline-ui-signing-key-init
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

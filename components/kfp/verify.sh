@@ -57,6 +57,16 @@ hl_check "NodePort seaweedfs-s3-nodeport is 30333" nodeport_is seaweedfs-s3-node
 hl_check "Service object-store aliases seaweedfs" \
   test "$(kc -n "$ns" get svc object-store -o jsonpath='{.spec.externalName}')" = "seaweedfs.${ns}.svc.cluster.local"
 hl_check "Secret axl-object-store has its five keys" secret_has_keys
+hl_check "Secret ml-pipeline-ui-tensorboard-proxy has the UI's signing key" \
+  test -n "$(kc -n "$ns" get secret ml-pipeline-ui-tensorboard-proxy -o jsonpath='{.data.signing-secret}' 2>/dev/null || true)"
+# A step's retries are its own: no default retryStrategy for every template
+# (kustomize/namespaced, the workflowDefaults patch).
+no_template_defaults() {
+  local d
+  d="$(kc -n "$ns" get configmap workflow-controller-configmap -o jsonpath='{.data.workflowDefaults}')" || return 1
+  [[ -n "$d" && "$d" != *templateDefaults* && "$d" != *retryStrategy* ]]
+}
+hl_check "the workflow controller gives templates no default retryStrategy" no_template_defaults
 
 # What a step pod's executor needs, per KFP's pipeline-runner Role, which
 # workflow-runner is bound to. The API server creates workflows; steps don't.

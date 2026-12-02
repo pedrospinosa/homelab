@@ -65,6 +65,24 @@ SECRET
   ok "kfp: Secret axl-object-store created from mlpipeline-minio-artifact"
 fi
 
+# ml-pipeline-ui-tensorboard-proxy: the UI server's signing key (KFP 2.18),
+# random, made here and never committed (D5; render.sh takes upstream's empty
+# Secret and the Job that would fill it out of the manifests). One without
+# its key would be kept and the UI would never start, so it is made again: a
+# new key only invalidates open TensorBoard links.
+if [[ -n "$(kc -n "$KFP_NAMESPACE" get secret ml-pipeline-ui-tensorboard-proxy -o jsonpath='{.data.signing-secret}' 2>/dev/null || true)" ]]; then
+  ok "kfp: Secret ml-pipeline-ui-tensorboard-proxy present, kept"
+else
+  kc -n "$KFP_NAMESPACE" delete secret ml-pipeline-ui-tensorboard-proxy --ignore-not-found >/dev/null
+  python3 -I -c '
+import base64, json, secrets, sys
+print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+                  "metadata": {"name": "ml-pipeline-ui-tensorboard-proxy", "namespace": sys.argv[1]},
+                  "data": {"signing-secret": base64.b64encode(secrets.token_urlsafe(32).encode()).decode()}}))' "$KFP_NAMESPACE" \
+    | kc create -f - >/dev/null
+  ok "kfp: Secret ml-pipeline-ui-tensorboard-proxy created (random UI signing key)"
+fi
+
 # Each rollout, not just Available: a one-replica RollingUpdate keeps its old
 # pod Available until the new one is Ready, so on an upgrade `wait
 # --for=Available` returns at once, even while the new image cannot be
