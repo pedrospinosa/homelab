@@ -1,28 +1,38 @@
 # components/kfp
 
 Kubeflow Pipelines standalone, version `KFP_VERSION` in `versions.env`
-(2.16.1 when written), in namespace `kubeflow`: API server, UI server,
+(2.18.0 when written), in namespace `kubeflow`: API server, UI server,
 persistence agent, scheduled-workflow controller, MLMD, cache server and
 deployer, the bundled Argo workflow controller, MySQL and seaweedfs. How it is
 set up and why: [docs/kubeflow-pipelines.md](../../docs/kubeflow-pipelines.md).
 
 ## Why this version
 
-dagship's nightly CI runs KFP 2.16.1 on kind, and the backend is released in
-lockstep with the `kfp` SDK that dagship pins. Matching it means a failure
-here is a bug, not an environment difference, with one exception: the
-object store runs seaweedfs 4.51, not KFP's 4.00 (see below), so a
-difference in how S3 behaves can be ours. Bump `KFP_VERSION` when dagship
-does, then `./hl render` and read the diff.
+2.18.0 is upstream's current release, and it bundles the Argo workflow
+controller at `ARGO_WORKFLOWS_VERSION`: that match is what lets
+[`components/argo-workflows`](../argo-workflows/README.md) add `argo-server`
+beside it and use the same controller. dagship's nightly CI stays on KFP
+2.16.1, which dagship pins its `kfp` SDK to, so between the nightly and this
+cluster both are covered. The client `tests/e2e` runs dagship with is that
+SDK (`KFP_CLIENT_VERSION`), one minor behind the server: the pair a person
+with dagship from PyPI meets here.
 
-Here, 2.16.1 replaced 2.16.0 on 2026-11-15 (upstream released it on
-2026-05-05), together with dagship's nightly and SDK
-lock ([dagship#206](https://github.com/dagship-io/dagship/pull/206)), for its
-fix to `metadata-writer`, which on 2.16.0 spins a full core after about three
-days ([kubeflow/pipelines#13300](https://github.com/kubeflow/pipelines/pull/13300)).
-The rendered change was the image tags and two optional API-server settings
-for 2.16.1's new switch to block v1 pipelines, which stays off
-(`BLOCK_V1_PIPELINES: "false"`).
+It was 2.16.1 until 2026-12-02 (and 2.16.0 before 2026-11-15). What changed
+in the rendered manifests at 2.18.0, each handled in `render.sh` or the
+kustomization and each asserted, so a later bump that changes it again fails
+the render:
+
+- **seaweedfs is upstream's.** 2.18 ships the image this component used to
+  overlay on 2.16's 4.00 (`SEAWEEDFS_IMAGE`). The overlay became a check.
+- **No default `retryStrategy`.** 2.18 gives every template `{limit: 2,
+  retryPolicy: OnError}`, and a step that asks for retries inherits
+  `OnError`, so it never retried a non-zero exit. The default is taken out;
+  `verify.sh` asserts it is gone.
+- **The UI's signing key is made by `install.sh`.** 2.18 ships the Secret
+  `ml-pipeline-ui-tensorboard-proxy` empty and a one-off Job that fills it.
+  The Job, what it runs as and the empty Secret leave the manifests, and
+  `install.sh` creates the Secret with a random key (D5); `drift.sh` and
+  `verify.sh` check it.
 
 ## Files
 
@@ -30,7 +40,7 @@ for 2.16.1's new switch to block v1 pipelines, which stays off
 |---|---|
 | `kustomize/cluster-scoped/` | The namespace, CRDs and ClusterRoles, from upstream at `KFP_VERSION`. |
 | `kustomize/namespaced/` | Everything namespaced, from upstream, plus this cluster's overlays: seaweedfs 4.51 (`SEAWEEDFS_IMAGE`), host-facing NodePort services, a larger artifact PVC, a NetworkPolicy fix for kind, the `workflow-runner` ServiceAccount, and the `object-store` alias. |
-| `render.sh` | Fills in `KFP_VERSION` and the seaweedfs images and renders both into `manifests/`. Byte-identical when re-run. Fails if upstream's seaweedfs is not `SEAWEEDFS_REPLACED_IMAGE`. |
+| `render.sh` | Fills in `KFP_VERSION` and the seaweedfs image and renders both into `manifests/`, then takes the UI signing key's Job and empty Secret out. Byte-identical when re-run. Fails if upstream's seaweedfs is not `SEAWEEDFS_IMAGE`, if its workflow defaults changed, or if the signing key is made another way. |
 | `manifests/` | The exact YAML `install.sh` applies. Never edited by hand. |
 | `install.sh` | Server-side apply, cluster-scoped first, then waits for every deployment. Creates the `axl-object-store` Secret if absent. |
 | `verify.sh` | Deployments, both host ports, NodePorts, the alias, the Secret, `workflow-runner`'s grants and what it is refused. `--smoke`: an Argo Workflow as `workflow-runner` round-trips an object through the alias. |
