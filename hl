@@ -146,7 +146,8 @@ case "$verb" in
         fi
         continue
       fi
-      for f in "$HL_ROOT"/components/"$c"/manifests/*.yaml; do
+      mapfile -t files < <(hl_manifests "$c")
+      for f in "${files[@]}"; do
         set +e
         KUBECTL_EXTERNAL_DIFF="$HL_ROOT/lib/diff-normalized" \
           kc diff --server-side --force-conflicts --field-manager="$HL_FIELD_MANAGER" -f "$f" 2>"$diff_err"
@@ -169,7 +170,7 @@ case "$verb" in
       done
       # Replicas a manifest leaves out are not in what apply owns, so
       # kubectl diff cannot see them; `up` restores them (hl_restore_replicas).
-      if ! hl_replicas_drift "$HL_ROOT"/components/"$c"/manifests/*.yaml; then
+      if ! hl_replicas_drift "${files[@]}"; then
         err "$c: replicas drift"; (( rc < 1 )) && rc=1
       fi
       # Objects install.sh creates instead of committing them (Secrets, D5).
@@ -202,6 +203,12 @@ case "$verb" in
     if [[ -n "${S3_PORT:-}" ]]; then
       printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
       curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
+    fi
+    # ARGO_PORT is reserved on the KFP profiles too; only `argo` runs a server.
+    if [[ " $COMPONENTS " == *" argo-workflows "* ]]; then
+      printf 'argo-server http://%s:%s  ' "$(hostname)" "$ARGO_PORT"
+      # Client auth: without a token the API answers 401, which means it is up.
+      [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://localhost:${ARGO_PORT}/api/v1/workflows/${ARGO_RUNS_NAMESPACE}" 2>/dev/null || true)" == 401 ]] && echo up || echo down
     fi
     if [[ -n "${GATEWAY_HTTPS_PORT:-}" ]]; then
       printf 'gateway    https://%s:%s (HTTP %s)\n' "$(hostname)" "$GATEWAY_HTTPS_PORT" "${GATEWAY_HTTP_PORT:-}"

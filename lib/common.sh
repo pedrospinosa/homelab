@@ -84,6 +84,21 @@ hl_components() {
   done < "$HL_ROOT/components/ORDER"
 }
 
+# Does the loaded profile install this component?
+hl_installs() { [[ " $COMPONENTS " == *" $1 "* ]]; }
+
+# A component's committed manifests that the loaded profile applies, in order:
+# every manifests/*.yaml, except that one named *.kfp.yaml is only for a
+# profile that installs kfp (it names KFP_NAMESPACE or its ServiceAccounts).
+# `hl diff` and install.sh both go by this list.
+hl_manifests() {
+  local f
+  for f in "$HL_ROOT/components/$1"/manifests/*.yaml; do
+    [[ "$f" == *.kfp.yaml ]] && ! hl_installs kfp && continue
+    printf '%s\n' "$f"
+  done
+}
+
 # --- kubectl -----------------------------------------------------------------
 
 # kind and kubectl are the profile's versions (TOOLS, above), installed side by

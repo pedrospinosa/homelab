@@ -11,7 +11,6 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$0")/../../lib/common.sh"
 hl_load_profile
-m="$HL_ROOT/components/trainer/manifests"
 
 yes=0 live=0
 for a in "$@"; do
@@ -28,7 +27,8 @@ fi
 
 # TrainJobs first, while the controllers that own their children still run.
 kc delete trainjobs --all -A --wait=true --ignore-not-found >/dev/null 2>&1 || true
-for f in 04-dagship.yaml 03-runtimes.yaml 02-trainer.yaml 01-jobset.yaml; do
-  kc delete --ignore-not-found -f "$m/$f" >/dev/null
+mapfile -t files < <(hl_manifests trainer)
+for (( i = ${#files[@]} - 1; i >= 0; i-- )); do
+  kc delete --ignore-not-found -f "${files[i]}" >/dev/null
 done
 ok "trainer removed from $CLUSTER_NAME"

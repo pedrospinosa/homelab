@@ -34,3 +34,5 @@ trainer
 spark-operator
 redis
 mlflow
+# Standalone Argo Workflows with argo-server (the `argo` profile).
+argo-workflows

@@ -16,8 +16,17 @@ Runtimes (`ClusterTrainingRuntime`): the eight stock ones (`torch-distributed`,
 `deepspeed-distributed`, three `torchtune-*`) and `dagship-torch`. Only
 `torch-distributed` and `dagship-torch` have been run here.
 
-TrainJobs run in namespace `kubeflow`, beside KFP, so they get the store
-Secret and the `pipeline-runner` ServiceAccount.
+Where TrainJobs run, and who dispatches them, follow the profile:
+
+| Profile | Namespace | Dispatch Step's ServiceAccount | Its RBAC | Store |
+|---|---|---|---|---|
+| with `kfp` (`homelab`, `test`, `ci`) | `kubeflow`, beside KFP | `pipeline-runner` | `manifests/05-dagship-rbac.kfp.yaml` | `seaweedfs.kubeflow:8333`, bucket `mlpipeline` |
+| `argo` (no KFP) | `dagship` (`ARGO_RUNS_NAMESPACE`) | `workflow-runner` | `components/argo-workflows/extra/runs.yaml.tmpl`, the same rules | `seaweedfs.argo.svc.cluster.local:8333`, bucket `dagship` |
+
+Either way a TrainJob's pods run as the namespace's `default` ServiceAccount
+and read the store with its `mlpipeline-minio-artifact` Secret. A file named
+`*.kfp.yaml` is applied, and diffed, only on a profile that installs `kfp`
+(`hl_manifests` in `lib/common.sh`).
 
 ## Files
 
@@ -26,9 +35,10 @@ Secret and the `pipeline-runner` ServiceAccount.
 | `render.sh`, `split-manager.py` | Regenerate `manifests/` from the pins. Needs a dagship checkout with tags (`DAGSHIP_SRC`). |
 | `manifests/01-jobset.yaml`, `02-trainer.yaml` | Trainer's `overlays/manager`, split so JobSet goes first. |
 | `manifests/03-runtimes.yaml` | Trainer's `overlays/runtimes`. |
-| `manifests/04-dagship.yaml` | dagship's `deploy/kubeflow-trainer/`: the `dagship-trainjob-dispatcher` Role and RoleBinding for `pipeline-runner` in `kubeflow`, and `dagship-torch`. |
-| `install.sh` | Applies them in that order, waiting for each controller. Server-side apply is required: the CRDs are too large for client-side. |
-| `verify.sh` | Controllers, runtimes, and `pipeline-runner`'s grants both ways: 10 that must be allowed, 6 that must be refused. `--smoke` runs (b) and (c) below, `--smoke=heavy` adds (a). |
+| `manifests/04-dagship.yaml` | dagship's `deploy/kubeflow-trainer/dagship-torch.yaml`: the `dagship-torch` runtime. |
+| `manifests/05-dagship-rbac.kfp.yaml` | dagship's `deploy/kubeflow-trainer/rbac.yaml`: the `dagship-trainjob-dispatcher` Role and RoleBinding for `pipeline-runner` in `kubeflow`. Only with `kfp`. |
+| `install.sh` | Applies them in that order (`05` only with `kfp`), waiting for each controller. Server-side apply is required: the CRDs are too large for client-side. |
+| `verify.sh` | Controllers, runtimes, and the dispatching ServiceAccount's grants both ways: 10 that must be allowed, 6 that must be refused. `--smoke` runs (b) and (c) below, `--smoke=heavy` adds (a). |
 | `uninstall.sh` | Removes it all. Deleting the CRDs deletes every TrainJob, so it asks first. |
 | `smoke/*.yaml.tmpl` | The smoke tests, rendered with the pinned images by `verify.sh`. |
 | `smoke/probes/` | Failure probes. They fail on purpose, to show how each failure is reported; run by hand, see below. |
@@ -39,7 +49,8 @@ Secret and the `pipeline-runner` ServiceAccount.
   check an `all_reduce`. The image is 3 GB, so only with `--smoke=heavy`.
 - **(b)** A TrainJob pod, on the dagship runner image, writes, reads back and
   deletes an object in the store.
-- **(c)** The Dispatch Step's whole lifecycle, run as `pipeline-runner` from an
+- **(c)** The Dispatch Step's whole lifecycle, run as the dispatching
+  ServiceAccount (`pipeline-runner`, or `workflow-runner` on `argo`) from an
   ordinary pod: read the runtime, create a TrainJob, wait on its condition,
   read the JobSet, pods and logs, delete it, and check nothing is left.
 

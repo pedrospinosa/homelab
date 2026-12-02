@@ -1,0 +1,21 @@
+# verify.sh --smoke submits this through argo-server's REST API, as
+# workflow-submitter, then terminates it (PUT .../terminate) and deletes it
+# (DELETE .../{name}) through the API: one step that would sleep ten minutes.
+# A template: verify.sh fills in ${ARGO_RUNS_NAMESPACE}, ${ARGO_SMOKE_IMAGE}
+# and ${RUN}.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: hl-smoke-argo-stop-${RUN}
+  namespace: ${ARGO_RUNS_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  serviceAccountName: workflow-runner
+  entrypoint: main
+  templates:
+  - name: main
+    container:
+      image: ${ARGO_SMOKE_IMAGE}
+      command: [sh, -c]
+      args: ['echo "HL-SMOKE: sleeping until terminated" && sleep 600']

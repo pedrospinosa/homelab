@@ -194,7 +194,9 @@ executor, `secrets`/`configmaps` for the KFP launcher) and a copy would
 drift. Having its own account means axl's permissions can later diverge from
 KFP's default without editing upstream objects. A namespaced `argo-server`
 can be added on top of all this without recreating anything; port 2746 is
-already reserved for it.
+already reserved for it. dagship's Argo adapter, which needs `argo-server`, is
+tested on a cluster of its own instead: the `argo` profile
+(`components/argo-workflows`).
 
 ### The object store: a stable name and a secret
 
@@ -345,7 +347,7 @@ kubectl -n kubeflow get pods -l workflows.argoproj.io/workflow=<workflow> \
 
 | | Why not now | Adding later |
 |---|---|---|
-| Standalone Argo Workflows | axl targets KFP's bundled controller | namespaced `argo-server` in `kubeflow`; port 2746 reserved |
+| Standalone Argo Workflows | axl targets KFP's bundled controller | namespaced `argo-server` in `kubeflow`; port 2746 reserved. For dagship's Argo adapter it runs on a cluster of its own instead: the `argo` profile, `components/argo-workflows` |
 | KServe | consumes models after a run; never touches compiled output | its own namespaces plus an ingress; ports 80/443 reserved |
 | Model Registry | not needed by the compiler | additive; would front through the same ingress |
 | Prometheus | nothing to measure yet | additive |

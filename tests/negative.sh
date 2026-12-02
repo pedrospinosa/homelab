@@ -20,6 +20,9 @@ hl_load_profile
 [[ "$LONG_LIVED" == 0 ]] || die "negative.sh breaks things on purpose; '$HL_PROFILE' is long-lived. Use a disposable profile."
 hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up first."
 ns="$KFP_NAMESPACE"
+# Who dispatches TrainJobs, and where (components/trainer/verify.sh): KFP's
+# pipeline-runner, or on a profile without kfp Argo's workflow-runner.
+if hl_installs kfp; then tns="$ns" tsa=pipeline-runner; else tns="$ARGO_RUNS_NAMESPACE" tsa=workflow-runner; fi
 
 # The first listed person's Profile (components/dashboard/profiles.py).
 dash_first() { hl_users | head -n 1 | python3 -I "$HL_ROOT/components/dashboard/profiles.py" | jq -r '.items[0].metadata.name'; }
@@ -30,7 +33,7 @@ CASES=(
   "kfp-nodeport|kfp|NodePort seaweedfs-s3-nodeport is 30333|kc -n $ns delete svc seaweedfs-s3-nodeport"
   "kfp-secret|kfp|Secret axl-object-store has its five keys|kc -n $ns delete secret axl-object-store"
   "kfp-rolebinding|kfp|workflow-runner can patch workflows|kc -n $ns delete rolebinding workflow-runner-pipeline-runner"
-  "trainer-rolebinding|trainer|pipeline-runner can create trainjobs|kc -n $ns delete rolebinding dagship-trainjob-dispatcher"
+  "trainer-rolebinding|trainer|$tsa can create trainjobs|kc -n $tns delete rolebinding dagship-trainjob-dispatcher"
   "trainer-runtime|trainer|runtime dagship-torch exists|kc delete clustertrainingruntime dagship-torch"
   "trainer-controller|trainer|Trainer controller Available|kc -n kubeflow-system scale deploy kubeflow-trainer-controller-manager --replicas=0"
   "spark-rolebinding|spark-operator|pipeline-runner can create sparkapplications|kc -n $ns delete rolebinding spark-application-submitter"
@@ -42,6 +45,12 @@ CASES=(
   "mlflow-down|mlflow|Deployment mlflow Available|kc -n mlflow scale deploy mlflow --replicas=0"
   "mlflow-secret|mlflow|Secret mlflow-s3 holds KFP's S3 credentials|kc -n mlflow delete secret mlflow-s3"
   "mlflow-nodeport|mlflow|NodePort mlflow-nodeport is 30888|kc -n mlflow delete svc mlflow-nodeport"
+  # Standalone Argo Workflows (the `argo` profile).
+  "argo-server-down|argo-workflows|Deployment argo-server Available|kc -n argo scale deploy argo-server --replicas=0"
+  "argo-server-nodeport|argo-workflows|NodePort argo-server-nodeport is 32746|kc -n argo delete svc argo-server-nodeport"
+  "argo-runner-rbac|argo-workflows|workflow-runner can create workflowtaskresults|kc -n $ARGO_RUNS_NAMESPACE delete rolebinding workflow-runner"
+  "argo-submitter-rbac|argo-workflows|workflow-submitter can create workflows|kc -n $ARGO_RUNS_NAMESPACE delete rolebinding workflow-submitter"
+  "argo-runs-secret|argo-workflows|Secret mlpipeline-minio-artifact in argo and|kc -n $ARGO_RUNS_NAMESPACE delete secret mlpipeline-minio-artifact"
   # The dashboard's Profiles (P4-4), which install.sh makes and Argo CD does
   # not heal: one re-owned by hand, and one's namespace relaxed below Pod
   # Security baseline (the Profile controller never puts that label back).

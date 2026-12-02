@@ -67,17 +67,17 @@ not: the rendered output is committed.
 
 Every verb that touches a cluster takes a profile, and none has a default.
 
-| | `homelab` | `test` | `platform` (P4) | `platform-test` (P4) |
-|---|---|---|---|---|
-| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-kf`, multi-user, long-lived | `homelab-kf-test`, disposable |
-| `down` | refused without `--yes-destroy-live` | `--yes` | refused without `--yes-destroy-live` | `--yes` |
-| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | through the gateway | through the gateway |
-| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | not published | not published |
-| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | through the gateway | through the gateway |
-| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:26443` | `127.0.0.1:36443` |
-| Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | 8880, 8443 | 18880, 18443 |
-| Kubernetes, kind | 1.33.1, v0.29.0 (dagship's nightly) | the same | 1.36.1, v0.32.0 (what Kubeflow tests its distribution on) | the same |
-| Registry | `localhost:5001`, shared | the same | the same | the same |
+| | `homelab` | `test` | `platform` (P4) | `platform-test` (P4) | `argo` |
+|---|---|---|---|---|---|
+| Cluster | `homelab`, the live one | `homelab-test`, disposable | `homelab-kf`, multi-user, long-lived | `homelab-kf-test`, disposable | `homelab-argo`, standalone Argo Workflows, disposable |
+| `down` | refused without `--yes-destroy-live` | `--yes` | refused without `--yes-destroy-live` | `--yes` | `--yes` |
+| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | through the gateway | through the gateway | none; argo-server `http://homelab:52746` |
+| S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | not published | not published | `:58333` (bucket `dagship`) |
+| MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | through the gateway | through the gateway | none |
+| Kubernetes API | `127.0.0.1:6443` | `127.0.0.1:16443` | `127.0.0.1:26443` | `127.0.0.1:36443` | `127.0.0.1:56443` |
+| Gateway (HTTP, HTTPS) | 80 and 443 bound, nothing behind them | not bound | 8880, 8443 | 18880, 18443 | not bound |
+| Kubernetes, kind | 1.33.1, v0.29.0 (dagship's nightly) | the same | 1.36.1, v0.32.0 (what Kubeflow tests its distribution on) | the same | 1.36.1, v0.32.0 (Argo v4.1 tests 1.34 and 1.36) |
+| Registry | `localhost:5001`, shared | the same | the same | the same | the same |
 
 After a reboot, `homelab-kind.service` (installed from the host repository)
 runs `./hl -p homelab recover`; see [docs/kind.md](docs/kind.md#after-a-reboot).
@@ -164,6 +164,13 @@ over to; P6), in install order:
 | [`redis-multi-user`](components/redis-multi-user/README.md) | each Profile's | Feast's online store: a Redis per namespace, reached from that namespace only |
 | [`knative-serving`](components/knative-serving/README.md) | `knative-serving` | Scales a served model to zero and back, behind the gateway |
 | [`kserve`](components/kserve/README.md) | `kserve` | InferenceServices: a Profile's models served at `<name>.<namespace>.<SERVING_DOMAIN>` |
+
+On the `argo` profile (`homelab-argo`), for dagship's Argo adapter:
+
+| Component | Namespace | What it does there |
+|---|---|---|
+| [`argo-workflows`](components/argo-workflows/README.md) | `argo`, `dagship` | Standalone Argo Workflows with `argo-server` (client auth, `http://homelab:52746`), its own seaweedfs, and the runs namespace `dagship` |
+| [`trainer`](components/trainer/README.md) | `kubeflow-system`, `dagship` | Kubeflow Trainer and JobSet, the standalone profiles' component; TrainJobs run in `dagship`, dispatched as `workflow-runner` |
 
 ### What it costs at idle
 
