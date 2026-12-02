@@ -209,12 +209,27 @@ put_registry_back
 
 # --- 3. kubelets --------------------------------------------------------------
 
-for node in "${nodes[@]}"; do
-  for _ in $(seq 1 60); do
-    docker exec "$node" systemctl is-active --quiet kubelet 2>/dev/null && break
+# A kubelet that is active at one instant right after its node starts may be
+# on its way down again: systemd restarts it until the node has settled. On
+# the hosted runner (2026-12-02) the first look found it active and the next,
+# half a second later, did not, and recover died "after 120s" within a second
+# of starting the node. So it has to be found active three times running,
+# 2s apart, inside the 120s.
+kubelet_steady() {
+  local node="$1" deadline=$(( $(mono) + 120 )) streak=0
+  while (( $(mono) < deadline )); do
+    if docker exec "$node" systemctl is-active --quiet kubelet 2>/dev/null; then
+      streak=$(( streak + 1 ))
+      (( streak < 3 )) || return 0
+    else
+      streak=0
+    fi
     sleep 2
   done
-  docker exec "$node" systemctl is-active --quiet kubelet || die "recover: kubelet on $node is not active after 120s"
+  return 1
+}
+for node in "${nodes[@]}"; do
+  kubelet_steady "$node" || die "recover: kubelet on $node did not stay active within 120s"
 done
 ok "recover: every kubelet active"
 
