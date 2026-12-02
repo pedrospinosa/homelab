@@ -22,7 +22,7 @@ here="$HL_ROOT/components/kfp"
 src="https://github.com/kubeflow/pipelines/manifests/kustomize @ ${KFP_VERSION}"
 
 # envsubst turns an unset name into nothing, which would render `image:` empty.
-for v in KFP_VERSION SEAWEEDFS_IMAGE SEAWEEDFS_REPLACED_IMAGE; do
+for v in KFP_VERSION SEAWEEDFS_IMAGE; do
   [[ -n "${!v:-}" ]] || die "kfp render: $v is not set in versions.env"
 done
 
@@ -31,7 +31,7 @@ trap 'rm -rf "$tmp"' EXIT
 cp -r "$here/kustomize/." "$tmp/"
 for t in "$tmp"/*/kustomization.yaml.tmpl; do
   # shellcheck disable=SC2016   # the literal variable names envsubst replaces
-  envsubst '${KFP_VERSION} ${SEAWEEDFS_IMAGE} ${SEAWEEDFS_REPLACED_IMAGE}' < "$t" > "${t%.tmpl}"
+  envsubst '${KFP_VERSION} ${SEAWEEDFS_IMAGE}' < "$t" > "${t%.tmpl}"
   rm "$t"
 done
 

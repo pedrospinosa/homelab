@@ -27,9 +27,10 @@ resources:
 - object-store.yaml
 
 patches:
-# seaweedfs at SEAWEEDFS_IMAGE, the image KFP 2.18 ships, with 2.18's requests: 2.16's
-# bundled one makes S3A (Spark) see directories as files. See versions.env
-# and docs/kubeflow-pipelines.md.
+# seaweedfs is upstream's: SEAWEEDFS_IMAGE with 2.18's requests. KFP 2.16
+# shipped 4.00, which made S3A (Spark) see directories as files, and this
+# overlaid it; now it only checks, so a KFP bump that moves the image fails
+# the render instead of passing unseen. See versions.env.
 - target:
     kind: Deployment
     name: seaweedfs
@@ -39,15 +40,43 @@ patches:
       value: seaweedfs
     - op: test
       path: /spec/template/spec/containers/0/image
-      value: ${SEAWEEDFS_REPLACED_IMAGE}
-    - op: replace
-      path: /spec/template/spec/containers/0/image
       value: ${SEAWEEDFS_IMAGE}
-    - op: replace
+    - op: test
       path: /spec/template/spec/containers/0/resources/requests
       value:
         cpu: 64m
         memory: 256Mi
+# A step's retries retry its failures. KFP 2.18 gives every template a default
+# retryStrategy, {limit: 2, retryPolicy: OnError}, and its own retry template
+# sets no retryPolicy, so a step that asks for retries inherited OnError and
+# never retried a non-zero exit (seen on the multi-user cluster, 2026-11-27,
+# with dagship's `retries`). The default goes, as on KFP 2.16: a step retries
+# what it asked for, and a step that asked for none runs once. The test is
+# upstream's value whole, so a change to it fails the render.
+- target:
+    kind: ConfigMap
+    name: workflow-controller-configmap
+  patch: |-
+    - op: test
+      path: /data/workflowDefaults
+      value: |
+        spec:
+          ttlStrategy:
+            secondsAfterCompletion: 3600
+            secondsAfterSuccess: 3600
+            secondsAfterFailure: 3600
+          templateDefaults:
+            retryStrategy:
+              limit: '2'
+              retryPolicy: OnError
+    - op: replace
+      path: /data/workflowDefaults
+      value: |
+        spec:
+          ttlStrategy:
+            secondsAfterCompletion: 3600
+            secondsAfterSuccess: 3600
+            secondsAfterFailure: 3600
 # Nominal size for the artifact store. Advisory only: kind's local-path
 # provisioner does not enforce it, and everything lands in Docker's data root
 # on the host. Large so the claim never becomes the thing that fills up first
