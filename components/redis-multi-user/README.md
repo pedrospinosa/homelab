@@ -15,6 +15,50 @@ online_store:
   connection_string: feast-redis:6379
 ```
 
+## A whole feature store in a namespace
+
+Feast's other two parts need nothing installed: the registry and the offline
+store go in the namespace's own store prefix, `private/<namespace>/`, with the
+store user Kubeflow Pipelines already gives it (its Secret
+`mlpipeline-minio-artifact`). A `feature_store.yaml` that works:
+
+```yaml
+project: fraud
+provider: local
+registry: s3://mlpipeline/private/<namespace>/feast/registry.db
+online_store:
+  type: redis
+  connection_string: feast-redis:6379
+offline_store:
+  type: file
+entity_key_serialization_version: 3
+```
+
+Each `FileSource` names its parquet under the same prefix and passes
+`s3_endpoint_override="http://seaweedfs.kubeflow:8333"`. The client pod needs
+`feast[redis,aws]` and `s3fs` (without it, `materialize` and
+`get_historical_features` fail with "Install s3fs to access S3"), and these
+environment variables:
+
+| Variable | Value |
+|---|---|
+| `AWS_ACCESS_KEY_ID` | `mlpipeline-minio-artifact`, key `accesskey` |
+| `AWS_SECRET_ACCESS_KEY` | `mlpipeline-minio-artifact`, key `secretkey` |
+| `AWS_ENDPOINT_URL`, `FEAST_S3_ENDPOINT_URL` | `http://seaweedfs.kubeflow:8333` |
+| `AWS_DEFAULT_REGION` | `us-east-1` |
+
+Proven on `platform-test` with Feast 0.68.0 (spec section 12, 2026-12-01).
+In a throwaway Profile, a pod outside the mesh did each of these:
+- wrote a parquet source;
+- ran `apply`, then read the feature view back from the S3 registry;
+- materialized into `feast-redis`;
+- read the online values;
+- ran a point-in-time `get_historical_features`.
+
+The Feast repository itself is the demo's (spec section 2). This
+component does not test Feast; the probe is not kept, as it installs Feast
+unpinned at run time.
+
 ## Why one per namespace
 
 The standalone Redis has no password, and a NetworkPolicy admitting the KFP
