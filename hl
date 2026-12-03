@@ -80,8 +80,8 @@ case "$verb" in
     exec "$HL_ROOT/cluster/doctor.sh" "$@"
     ;;
 
-  # The two tools live in ~/.local/bin under their versions, so neither is a
-  # command of its own on a clean machine: these are how a person calls them.
+  # The pinned two, whatever PATH holds, and kubectl with the profile's
+  # context: a person's own `kubectl` follows the current context instead.
   kubectl)
     hl_load_profile
     hl_need kubectl

@@ -525,10 +525,12 @@ is Wi-Fi.
 Every profile runs the same kind and Kubernetes: `KIND_VERSION` with its
 default node image, and kubectl at the same minor (`versions.env`), which
 Kubeflow Pipelines 2.18 and Argo Workflows 4.1 are tested on. The binaries
-sit in `~/.local/bin` under their versions, and every script reaches them
-through `kind()` and `kubectl()` in `lib/common.sh`. There were two sets
-while the standalone profiles followed dagship's nightly and the multi-user
-ones the Kubeflow distribution; both reasons are gone.
+are `~/.local/bin/kind` and `~/.local/bin/kubectl`, and every script reaches
+them through `kind()` and `kubectl()` in `lib/common.sh`, which call that
+path and check nothing else on PATH. There were two sets, side by side as
+`kind-<version>` and `kubectl-<version>`, while the standalone profiles
+followed dagship's nightly and the multi-user ones the Kubeflow
+distribution; both reasons are gone, and so are the versioned names.
 
 ## Images a node no longer runs
 
