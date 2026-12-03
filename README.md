@@ -49,8 +49,8 @@ git clone https://github.com/dagship-io/homelab.git && cd homelab
 ./hl -p homelab e2e             # dagship's iris example on the cluster, compared with a local run
 ```
 
-A first `up` pulls several gigabytes of images over the network, builds three
-(the dagship runner, Spark and MLflow), and takes half an hour or more on a
+A first `up` pulls several gigabytes of images over the network, builds two
+(Spark and MLflow), and takes half an hour or more on a
 slow link; later ones are quick. Every verb is safe to run again after an
 interruption: if `up` stops halfway, run it again.
 
@@ -77,6 +77,7 @@ not: the rendered output is committed.
 | Token | none | `kubectl --context kind-homelab -n kubeflow create token workflow-submitter --duration=8h`, kept by `dship ctl context set ... --token-file` |
 | Namespace | `kubeflow` | `kubeflow` |
 | A step runs as | `pipeline-runner` | `workflow-runner` |
+| A step's image | the workflow's own, pushed to `localhost:5001` (below) | the same |
 
 Both hosts share one store, so a Run Config is the same for either:
 
@@ -89,6 +90,18 @@ artifact_store:
   endpoint: http://homelab:8333            # from this machine
   in_cluster_endpoint: http://seaweedfs.kubeflow:8333
   credentials_secret: mlpipeline-minio-artifact
+```
+
+The homelab builds no dagship image: a workflow brings its own, with dagship
+in its lock like any other dependency, on any public Python that has `uv`.
+`WORKFLOW_BASE_IMAGE` in `versions.env` is the one `e2e` uses:
+
+```bash
+# pyproject.toml: dependencies = ["dagship[s3]==0.3.2", ...], with its uv.lock
+dship build-image flow.py:Flow --tag localhost:5001/my-flow:1 --push \
+  --from ghcr.io/astral-sh/uv:0.12.17-python3.11-trixie-slim
+dship compile flow.py:Flow --target kfp --config run-config.yaml \
+  --image-mode baked --image-tag localhost:5001/my-flow:1 --out flow.yaml
 ```
 
 MLflow is `http://homelab:8888` from the host and
@@ -235,7 +248,7 @@ applied to the cluster by hand: a step uses only what this table lists.
 | A workflow needs | It gets, from here |
 |---|---|
 | A cluster to submit to | KFP at `http://homelab:8080` (`dship submit --endpoint`) |
-| An image to run in | `localhost:5001/dagship-runner:<DAGSHIP_VERSION>`, or one baked from it |
+| An image to run in | Its own: `dship build-image --from` a public Python with `uv` (`WORKFLOW_BASE_IMAGE`), pushed to the registry at `localhost:5001`. dagship comes from the workflow's lock |
 | S3 | `http://seaweedfs.kubeflow:8333` from pods (a Run Config's `in_cluster_endpoint`), bucket `mlpipeline`. Credentials: the Secret `mlpipeline-minio-artifact` in `kubeflow` (keys `accesskey`, `secretkey`), which is what a Run Config's `credentials_secret` and a Spark job's env name; `axl-object-store` holds the same credentials in the `AWS_*` shape, for a plain S3 client's `envFrom` |
 | Spark | SparkApplications in `kubeflow`, created as `pipeline-runner`, run as `spark-driver`, on the image `images/spark/build.sh --print-image` names, with the `sparkConf` in [images/spark](images/spark/README.md) |
 | Distributed training | `@step(distributed=...)`, on the `dagship-torch` runtime |
