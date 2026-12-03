@@ -8,10 +8,10 @@
 Applied by `./hl -p homelab up`, or by hand:
 
 ```bash
-kubectl --context kind-homelab apply --server-side -f components/kfp/manifests/01-cluster-scoped.yaml
-kubectl wait --for=condition=established --timeout=120s crd/applications.app.k8s.io
-kubectl --context kind-homelab apply --server-side -f components/kfp/manifests/02-kfp.yaml
-kubectl -n kubeflow wait deploy --all --for=condition=Available --timeout=900s
+./hl -p homelab kubectl apply --server-side -f components/kfp/manifests/01-cluster-scoped.yaml
+./hl -p homelab kubectl wait --for=condition=established --timeout=120s crd/applications.app.k8s.io
+./hl -p homelab kubectl apply --server-side -f components/kfp/manifests/02-kfp.yaml
+./hl -p homelab kubectl -n kubeflow wait deploy --all --for=condition=Available --timeout=900s
 ```
 
 Two applies because the second contains an `Application` custom resource

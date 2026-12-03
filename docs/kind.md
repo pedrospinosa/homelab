@@ -183,7 +183,7 @@ Host homelab
     LocalForward 6443 127.0.0.1:6443
 ```
 
-Then `kind get kubeconfig --name homelab` on the box, copied to the laptop,
+Then `./hl kind get kubeconfig --name homelab` on the box, copied to the laptop,
 works as-is while an `ssh homelab` session is open — the server URL is
 already `https://127.0.0.1:6443` and the certificate already covers
 `127.0.0.1`. Exposing the API on the LAN instead would be a create-time
@@ -296,7 +296,7 @@ Host homelab
 Then copy the kubeconfig across, with an `ssh homelab` session open:
 
 ```bash
-ssh homelab 'kind get kubeconfig --name homelab' > ~/.kube/config-homelab
+ssh homelab '~/dev/dagship-io/homelab/hl kind get kubeconfig --name homelab' > ~/.kube/config-homelab
 KUBECONFIG=~/.kube/config-homelab kubectl get nodes
 ```
 
@@ -306,7 +306,7 @@ referenced by path. Merge it into `~/.kube/config` if you prefer a context to
 a separate file. Re-copy after any `down.sh && up.sh`, since the client
 certificate is regenerated with the cluster.
 
-`kind get kubeconfig` needs Docker access, so run it as a user in the
+`hl kind get kubeconfig` needs Docker access, so run it as a user in the
 `docker` group.
 
 ### Pushing images
@@ -386,7 +386,9 @@ itself: when `t2-wifi-repair` cannot recover the link, the watchdog reboots
 
 **What now happens:** `homelab-kind.service`, installed by
 [`scripts/07-kind-autostart.sh`](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/scripts/07-kind-autostart.sh)
-in the host repository, runs after Docker at every boot, as the normal user:
+in the host repository, runs after Docker at every boot, as the normal user,
+from the checkout `/etc/default/homelab-kind` names (`HOMELAB_CHECKOUT`,
+`~/dev/dagship-io/homelab` on the homelab box; that script writes the file):
 
 ```bash
 ./hl -p homelab recover          # the same, by hand, at any time

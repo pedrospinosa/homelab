@@ -43,7 +43,7 @@ ports are that profile's `ARGO_PORT` and `S3_PORT`.
 | argo-server | `http://localhost:52746`: plain HTTP, no certificate to trust |
 | runs namespace | `kubeflow` |
 | a step's ServiceAccount | `workflow-runner` |
-| a token to submit with | `kubectl --context kind-homelab-argo -n kubeflow create token workflow-submitter --duration=24h` |
+| a token to submit with | `./hl -p argo kubectl -n kubeflow create token workflow-submitter --duration=24h` |
 | S3, from the host | `http://localhost:58333`, bucket `mlpipeline` |
 | S3, from a pod | `http://seaweedfs.kubeflow:8333` |
 | S3 credentials | Secret `mlpipeline-minio-artifact` in `kubeflow`, keys `accesskey` and `secretkey`; `axl-object-store` holds the same in env-var shape |

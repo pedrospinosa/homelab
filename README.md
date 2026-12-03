@@ -41,6 +41,21 @@ pinned and checksummed, into `~/.local/bin`. Nothing else is needed: every
 password and key is made by the install, on the cluster, and none is kept
 outside it.
 
+`kind` and `kubectl` are kept there under their versions (`kind-<version>`,
+`kubectl-<version>`), so that no script runs whatever `kubectl` is first on
+PATH; a clean machine therefore has no command called `kubectl`. Call them
+through `hl`, which also picks the profile's cluster:
+
+```bash
+./hl -p homelab kubectl get pods -A     # the pinned kubectl, --context kind-homelab
+./hl kind get clusters                  # the pinned kind
+```
+
+Clone anywhere, with one exception: a box that runs `homelab-kind.service`
+(the homelab box; After a reboot, below) starts the cluster from the checkout
+named in `/etc/default/homelab-kind`, which there is
+`~/dev/dagship-io/homelab`. Clone to that path on such a box.
+
 ```bash
 git clone https://github.com/dagship-io/homelab.git && cd homelab
 ./hl -p homelab doctor          # is this host ready? says what is missing, changes nothing
@@ -53,6 +68,20 @@ A first `up` pulls several gigabytes of images over the network, builds two
 (Spark and MLflow), and takes half an hour or more on a
 slow link; later ones are quick. Every verb is safe to run again after an
 interruption: if `up` stops halfway, run it again.
+
+Measured on 2026-12-03 on the homelab box (16 CPUs, 62 GiB, Wi-Fi), from
+nothing: no cluster, no registry, no image or build cache, no tool, and this
+README as the only guide. Each verb passed on its first run:
+
+| Verb | Time |
+|---|---|
+| `doctor` | under a second |
+| `up` | 23 min |
+| `verify --smoke` | 7 min |
+| `e2e` | 4 min |
+
+It took 26 GB of disk: 17 GB in the two nodes' volumes, 6.5 GB of images and
+6 GB of build cache in the host's Docker.
 
 `homelab` is the long-lived profile, and `./hl -p homelab down` refuses
 without `--yes-destroy-live`. To try things, use a disposable profile instead:
@@ -74,7 +103,7 @@ not: the rendered output is committed.
 |---|---|---|
 | `dship submit --target` | `kfp` | `argo` |
 | `--endpoint` | `http://homelab:8080` | `http://homelab:2746` (`argo-server`, plain HTTP) |
-| Token | none | `kubectl --context kind-homelab -n kubeflow create token workflow-submitter --duration=8h`, kept by `dship ctl context set ... --token-file` |
+| Token | none | `./hl -p homelab kubectl -n kubeflow create token workflow-submitter --duration=8h`, kept by `dship ctl context set ... --token-file` |
 | Namespace | `kubeflow` | `kubeflow` |
 | A step runs as | `pipeline-runner` | `workflow-runner` |
 | A step's image | the workflow's own, pushed to `localhost:5001` (below) | the same |
@@ -136,7 +165,9 @@ Pipelines and nothing more is `COMPONENTS="kfp"`. A component says what it
 needs beside it, and `./hl up` refuses a profile that leaves that out.
 
 After a reboot, `homelab-kind.service` (installed from the host repository)
-runs `./hl -p homelab recover`; see [docs/kind.md](docs/kind.md#after-a-reboot).
+runs `./hl -p homelab recover` from the checkout `/etc/default/homelab-kind`
+names (`HOMELAB_CHECKOUT`; changing it needs root); see
+[docs/kind.md](docs/kind.md#after-a-reboot).
 
 Everything destructive happens on the disposable profiles. The server's
 cluster is never torn down to prove anything.
@@ -160,6 +191,8 @@ into your kubeconfig.
 ./hl registry-gc [--apply] [--keep REPO]    unused registry tags; --apply deletes them
 ./hl prune [--apply] [--older-than DAYS]    what clusters left in Docker and the registry; --apply removes it
 ./hl [-p <profile>] doctor                  is this host, and that profile, ready for up?
+./hl -p <profile> kubectl ARGS...           the pinned kubectl, on that profile's cluster
+./hl kind ARGS...                           the pinned kind
 ```
 
 The Makefile forwards to `./hl` (`make up P=test`); `make` itself is not on
