@@ -79,7 +79,7 @@ files all get one mtime, so re-downloading a jar does not make a new
 ## Python dependencies are not hashed
 
 The two wheels are checked against `versions.env`; what pip resolves for
-them (boto3, pyarrow, MLflow's dependencies) is not, as in `dagship-runner`.
+them (boto3, pyarrow, MLflow's dependencies) is not.
 Neither project publishes a lock to pin them with. Section 12 of the spec
 records this exception to C2.
 

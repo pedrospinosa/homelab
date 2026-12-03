@@ -2,8 +2,7 @@
 
 `localhost:5001/mlflow:<MLflow>-boto3-<boto3>` (today
 `3.17.2-boto3-1.43.127`; `build.sh --print-image` prints it): the image
-`components/mlflow` runs (spec P3-4). It is `PYTHON_BASE_IMAGE` (the Python
-`dagship-runner` is built on) plus:
+`components/mlflow` runs (spec P3-4). It is `PYTHON_BASE_IMAGE` plus:
 
 - **mlflow** and **mlflow-skinny** at `MLFLOW_SKINNY_VERSION`, the same
   MLflow as the client in `images/spark`. `mlflow` requires mlflow-skinny at
@@ -34,5 +33,5 @@ start (`imagePullPolicy: Always`).
 ## Python dependencies are not hashed
 
 The three wheels are checked against `versions.env`; what pip resolves for
-them is not, as in `dagship-runner` and `spark`. MLflow publishes no lock to
+them is not, as in `spark`. MLflow publishes no lock to
 pin them with. Section 12 of the spec records this exception to C2.

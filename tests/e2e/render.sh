@@ -7,7 +7,8 @@
 #                     DAGSHIP_SDIST_SHA256; only a header line is added
 #   pyproject.toml    from pyproject.toml.tmpl
 #   uv.lock           `uv lock`: kept as it is while it still satisfies
-#                     pyproject.toml, so a re-run changes nothing
+#                     pyproject.toml, so a re-run changes nothing. The dagship
+#                     wheel it pins must be the one DAGSHIP_WHEEL_SHA256 names
 #
 # Never touches a cluster. Needs network.
 
@@ -34,11 +35,18 @@ tar -xzf "$tmp/$sdist" -C "$tmp" "dagship-${DAGSHIP_VERSION}/examples/iris_examp
   cat "$tmp/dagship-${DAGSHIP_VERSION}/examples/iris_example.py"; } > "$here/iris_example.py"
 ok "e2e: rendered iris/iris_example.py"
 
-# The baked image runs the runner's Python, so the lock resolves for it.
-RUNNER_PYTHON_MINOR="$(sed -E 's/^python:([0-9]+\.[0-9]+).*/\1/' <<<"$PYTHON_BASE_IMAGE")"
-export RUNNER_PYTHON_MINOR
-# shellcheck disable=SC2016   # the literal variable name envsubst replaces
-envsubst '${RUNNER_PYTHON_MINOR}' < "$here/pyproject.toml.tmpl" \
+# The baked image runs the Python of WORKFLOW_BASE_IMAGE, so the lock resolves
+# for it; and that image's uv is the pinned one.
+[[ "$WORKFLOW_BASE_IMAGE" =~ :([0-9.]+)-python([0-9]+\.[0-9]+)- ]] \
+  || die "e2e: WORKFLOW_BASE_IMAGE is not <repository>:<uv>-python<minor>-<variant>: $WORKFLOW_BASE_IMAGE"
+[[ "${BASH_REMATCH[1]}" == "$UV_VERSION" ]] \
+  || die "e2e: WORKFLOW_BASE_IMAGE carries uv ${BASH_REMATCH[1]}, and UV_VERSION is $UV_VERSION"
+WORKFLOW_PYTHON_MINOR="${BASH_REMATCH[2]}"
+export WORKFLOW_PYTHON_MINOR DAGSHIP_VERSION
+# shellcheck disable=SC2016   # the literal variable names envsubst replaces
+envsubst '${WORKFLOW_PYTHON_MINOR} ${DAGSHIP_VERSION}' < "$here/pyproject.toml.tmpl" \
   | sed '1,2s/^# Template: .*/# Rendered by tests\/e2e\/render.sh from pyproject.toml.tmpl. Do not edit./' > "$here/pyproject.toml"
 uv lock --quiet --project "$here"
-ok "e2e: rendered iris/pyproject.toml and iris/uv.lock (Python $RUNNER_PYTHON_MINOR)"
+grep -q "sha256:${DAGSHIP_WHEEL_SHA256}\"" "$here/uv.lock" \
+  || die "e2e: uv.lock does not pin the dagship wheel DAGSHIP_WHEEL_SHA256 names"
+ok "e2e: rendered iris/pyproject.toml and iris/uv.lock (Python $WORKFLOW_PYTHON_MINOR, dagship $DAGSHIP_VERSION)"

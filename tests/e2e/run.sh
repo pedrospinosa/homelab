@@ -5,15 +5,17 @@
 #
 #   ./hl -p test e2e
 #
-#   1. bake tests/e2e/iris/ into an image on top of the runner image, push it
+#   1. bake tests/e2e/iris/ into an image and push it: a public Python with
+#      uv (WORKFLOW_BASE_IMAGE) plus the project's lock, dagship included
 #   2. compile it for KFP with a Run Config generated from the profile
 #   3. submit to the profile's KFP endpoint and wait for it to finish
 #   4. fetch its outputs through the artifact store
 #   5. run it locally, with the same lock
 #   6. compare every output: same SHA-256 on both sides, and the same accuracy
 #
-# dship is the pinned release (DAGSHIP_VERSION), run through uv with the
-# project's lock, so no global install is needed. Output goes to a temporary
+# dship is the pinned release (DAGSHIP_VERSION), the one the project locks,
+# run through uv, so no global install is needed and the client, the local
+# run and the steps on the cluster are one dagship. Output goes to a temporary
 # directory kept on failure and removed on success.
 
 set -euo pipefail
@@ -30,7 +32,6 @@ hl_cluster_exists || die "No cluster '$CLUSTER_NAME'. Run ./hl -p $HL_PROFILE up
 project="$HL_ROOT/tests/e2e/iris"
 wf="$project/iris_example.py:IrisKNN"
 endpoint="http://localhost:${KFP_UI_PORT}"
-runner="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
 image="localhost:${REGISTRY_PORT}/iris-e2e:${DAGSHIP_VERSION}"
 timeout_s="${HL_E2E_TIMEOUT:-900}"
 start=$SECONDS
@@ -43,7 +44,7 @@ trap '(( keep )) && err "e2e: work directory kept for inspection: $work" || rm -
 # ranges resolve to today (2.18 when this was written): the client and the
 # API server speak the same v2beta1 only in lockstep.
 dship() {
-  uv run --quiet --project "$project" --with "dagship[kfp,s3]==${DAGSHIP_VERSION}" \
+  uv run --quiet --project "$project" --with "dagship[kfp]==${DAGSHIP_VERSION}" \
     --with "kfp==${KFP_CLIENT_VERSION}" --with "kfp-kubernetes==${KFP_CLIENT_VERSION}" \
     --with "kfp-server-api==${KFP_SERVER_API_VERSION}" --with "kfp-pipeline-spec==${KFP_PIPELINE_SPEC_VERSION}" \
     dship "$@"
@@ -51,8 +52,8 @@ dship() {
 
 # --- 1. image -----------------------------------------------------------------
 
-info "e2e: baking $image on $runner"
-dship build-image "$wf" --tag "$image" --from "$runner" --push > "$work/build.log" 2>&1 \
+info "e2e: baking $image on ${WORKFLOW_BASE_IMAGE%@*}"
+dship build-image "$wf" --tag "$image" --from "$WORKFLOW_BASE_IMAGE" --push > "$work/build.log" 2>&1 \
   || { tail -20 "$work/build.log" >&2; die "e2e: build-image failed"; }
 ok "e2e: image pushed"
 
