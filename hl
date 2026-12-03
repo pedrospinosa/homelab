@@ -22,6 +22,8 @@
 #   prune         list what the clusters left in the host's Docker and the
 #                 registry; --apply removes it (cluster/prune.sh for the flags)
 #   doctor        is this host ready for `up`? With -p, that profile too
+#   kubectl ...   the pinned kubectl, on the profile's cluster (its context)
+#   kind ...      the pinned kind (no profile needed)
 #
 # Every verb is safe to run again after an interruption (C11). The profile is
 # never defaulted: `-p` or HL_PROFILE, or the verb refuses.
@@ -30,7 +32,7 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
 
-usage() { sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -76,6 +78,20 @@ case "$verb" in
 
   doctor)
     exec "$HL_ROOT/cluster/doctor.sh" "$@"
+    ;;
+
+  # The two tools live in ~/.local/bin under their versions, so neither is a
+  # command of its own on a clean machine: these are how a person calls them.
+  kubectl)
+    hl_load_profile
+    hl_need kubectl
+    kc "$@"
+    ;;
+
+  kind)
+    hl_load_versions
+    hl_need kind
+    kind "$@"
     ;;
 
   up)

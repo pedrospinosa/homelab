@@ -44,7 +44,7 @@ the host, so from the box or the LAN a model is reached through a
 port-forward:
 
 ```bash
-kubectl --context kind-<cluster> -n kubeflow port-forward svc/<name>-predictor 8081:80
+./hl -p <profile> kubectl -n kubeflow port-forward svc/<name>-predictor 8081:80
 ```
 
 ## Why this version
