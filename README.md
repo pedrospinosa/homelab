@@ -46,12 +46,13 @@ Those four names in `~/.local/bin` are the scripts' own: `up` replaces a
 refuses to run with one. The scripts call the two by that path, so a `kubectl`
 earlier on PATH is never the one they run. With `~/.local/bin` on your PATH,
 `kubectl` and `kind` are also yours to type; `hl` passes the profile's context,
-where a bare `kubectl` follows the current one:
+where a bare `kubectl` follows the current one, which no script sets:
 
 ```bash
-./hl -p homelab kubectl get pods -A     # --context kind-homelab, whatever the current context
+./hl -p homelab kubectl get pods -A       # --context kind-homelab, whatever the current context
 ./hl kind get clusters
-kubectl get pods -A                     # the same binary, on the current context
+kubectl config use-context kind-homelab   # once, by you
+kubectl get pods -A                       # the same binary, on the current context
 ```
 
 Clone anywhere, with one exception: a box that runs `homelab-kind.service`
