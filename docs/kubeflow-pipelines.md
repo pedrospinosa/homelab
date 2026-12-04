@@ -192,21 +192,15 @@ tested on a cluster of its own instead: the `argo` profile
 
 ### The object store: a stable name and a secret
 
-How step pods get object-store credentials is an unresolved design question
-upstream in axl. Whatever lands needs two things, both set up now:
-
-- **`object-store.kubeflow.svc.cluster.local`**, an `ExternalName` Service
-  aliasing `seaweedfs.kubeflow.svc.cluster.local`. KFP has already renamed
-  its store once (MinIO to seaweedfs) while keeping the secret name; this
-  alias means only `object-store.yaml` has to change if it happens again.
-  Port 8333.
-- **Secret `axl-object-store`**, readable by `workflow-runner` (the
-  `pipeline-runner` Role grants `secrets get`), holding the same credentials
-  as `mlpipeline-minio-artifact` — fixed upstream as `minio` / `minio123` —
-  in the env-var shape S3 clients pick up unchanged via `envFrom`:
-  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL`,
-  `AWS_REGION`, `S3_BUCKET`. If upstream ever changes its default
-  credentials, this secret has to follow; it is a copy, not a reference.
+Step pods reach the store with upstream's own Secret,
+`mlpipeline-minio-artifact` (keys `accesskey` and `secretkey`, fixed upstream
+as `minio` / `minio123`), which `workflow-runner` may read (the
+`pipeline-runner` Role grants `secrets get`), through `secretKeyRef`. The
+address is **`object-store.kubeflow.svc.cluster.local`**, an `ExternalName`
+Service aliasing `seaweedfs.kubeflow.svc.cluster.local`. KFP has already
+renamed its store once (MinIO to seaweedfs) while keeping the secret name;
+this alias means only `object-store.yaml` has to change if it happens again.
+Port 8333.
 
 From outside the cluster the same store is `http://homelab:8333`, with the
 same credentials and path-style addressing.
@@ -244,7 +238,7 @@ path — see "The KFP API reports node IDs, not pod names" below.
 kubectl -n kubeflow get pods                               # 14 deployments, everything Running
 curl -s http://homelab:8080/apis/v2beta1/healthz            # the UI server, proxying the API
 curl -s http://homelab:8333/status                          # seaweedfs
-kubectl -n kubeflow get sa workflow-runner secret axl-object-store svc object-store
+kubectl -n kubeflow get sa workflow-runner secret mlpipeline-minio-artifact svc object-store
 ```
 
 `./hl -p homelab up` runs the two `curl` checks itself and complains if either is

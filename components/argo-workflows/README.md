@@ -46,7 +46,7 @@ ports are that profile's `ARGO_PORT` and `S3_PORT`.
 | a token to submit with | `./hl -p argo kubectl -n kubeflow create token workflow-submitter --duration=24h` |
 | S3, from the host | `http://localhost:58333`, bucket `mlpipeline` |
 | S3, from a pod | `http://seaweedfs.kubeflow:8333` |
-| S3 credentials | Secret `mlpipeline-minio-artifact` in `kubeflow`, keys `accesskey` and `secretkey`; `axl-object-store` holds the same in env-var shape |
+| S3 credentials | Secret `mlpipeline-minio-artifact` in `kubeflow`, keys `accesskey` and `secretkey` |
 
 ## Choices, and why
 
@@ -81,9 +81,8 @@ ports are that profile's `ARGO_PORT` and `S3_PORT`.
   only terminate and delete are tested. It has no `update` and no
   `deletecollection`: Workflows are deleted one at a time, by name.
 - **The store's key.** Without Kubeflow Pipelines, `install.sh` makes
-  `mlpipeline-minio-artifact` with a random key (D5) and `axl-object-store`
-  from it. Beside Kubeflow Pipelines both are `components/kfp`'s, and the key
-  is upstream's published default.
+  `mlpipeline-minio-artifact` with a random key (D5). Beside Kubeflow
+  Pipelines it is upstream's, with upstream's published default key.
 - **Workflows are deleted an hour after they end** (Kubeflow Pipelines'
   `workflowDefaults`, the same in both modes), and their logs are archived
   to the store (`archiveLogs: true`). A client that asks for a run older

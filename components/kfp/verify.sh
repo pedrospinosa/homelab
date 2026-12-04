@@ -6,9 +6,9 @@
 #   verify.sh            read-only
 #   verify.sh --smoke    also runs an Argo Workflow as workflow-runner that
 #                        writes, reads and deletes an object through the
-#                        object-store alias with axl-object-store's
-#                        credentials. Labelled homelab.dagship.io/smoke=true
-#                        and deleted on exit.
+#                        object-store alias with the keys of
+#                        mlpipeline-minio-artifact, as a step does. Labelled
+#                        homelab.dagship.io/smoke=true and deleted on exit.
 #
 # Includes refusals (C7): workflow-runner's grants are namespaced, so what it
 # must not do outside `kubeflow` is asserted too.
@@ -42,11 +42,6 @@ runs_pinned_version() {
 }
 http_ok() { curl -fsS --max-time 5 -o /dev/null "$1"; }
 nodeport_is() { [[ "$(kc -n "$ns" get svc "$1" -o jsonpath='{.spec.ports[0].nodePort}')" == "$2" ]]; }
-secret_has_keys() {
-  local keys
-  keys="$(kc -n "$ns" get secret axl-object-store -o jsonpath='{.data}' | jq -r 'keys | sort | join(" ")')"
-  [[ "$keys" == "AWS_ACCESS_KEY_ID AWS_ENDPOINT_URL AWS_REGION AWS_SECRET_ACCESS_KEY S3_BUCKET" ]]
-}
 
 hl_check "every deployment in $ns Available" all_available
 hl_check "KFP UI server healthz on host port $KFP_UI_PORT" http_ok "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz"
@@ -56,7 +51,6 @@ hl_check "NodePort ml-pipeline-ui-nodeport is 30080" nodeport_is ml-pipeline-ui-
 hl_check "NodePort seaweedfs-s3-nodeport is 30333" nodeport_is seaweedfs-s3-nodeport 30333
 hl_check "Service object-store aliases seaweedfs" \
   test "$(kc -n "$ns" get svc object-store -o jsonpath='{.spec.externalName}')" = "seaweedfs.${ns}.svc.cluster.local"
-hl_check "Secret axl-object-store has its five keys" secret_has_keys
 hl_check "Secret ml-pipeline-ui-tensorboard-proxy has the UI's signing key" \
   test -n "$(kc -n "$ns" get secret ml-pipeline-ui-tensorboard-proxy -o jsonpath='{.data.signing-secret}' 2>/dev/null || true)"
 # A step's retries are its own: no default retryStrategy for every template
@@ -103,16 +97,18 @@ spec:
   - name: roundtrip
     container:
       image: $SMOKE_KUBECTL_IMAGE
-      envFrom:
-      - secretRef:
-          name: axl-object-store
+      env:
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom: {secretKeyRef: {name: mlpipeline-minio-artifact, key: accesskey}}
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom: {secretKeyRef: {name: mlpipeline-minio-artifact, key: secretkey}}
       command: [sh, -c]
       args:
       - |
         set -eu
         aws configure set default.s3.addressing_style path
-        s3() { aws --endpoint-url "\$AWS_ENDPOINT_URL" --region "\$AWS_REGION" s3 "\$@"; }
-        key="s3://\$S3_BUCKET/hl-smoke/$name"
+        s3() { aws --endpoint-url "http://object-store.$ns.svc.cluster.local:8333" --region us-east-1 s3 "\$@"; }
+        key="s3://mlpipeline/hl-smoke/$name"
         printf ok | s3 cp - "\$key"
         [ "\$(s3 cp "\$key" -)" = ok ]
         s3 rm "\$key"

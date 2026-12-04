@@ -30,7 +30,7 @@ else tsa=workflow-runner tbind=dagship-trainjob-dispatcher-workflow-runner; fi
 CASES=(
   "kfp-ui|kfp|every deployment in $ns Available|kc -n $ns scale deploy ml-pipeline-ui --replicas=0"
   "kfp-nodeport|kfp|NodePort seaweedfs-s3-nodeport is 30333|kc -n $ns delete svc seaweedfs-s3-nodeport"
-  "kfp-secret|kfp|Secret axl-object-store has its five keys|kc -n $ns delete secret axl-object-store"
+  "kfp-secret|kfp|Secret ml-pipeline-ui-tensorboard-proxy has the UI's signing key|kc -n $ns delete secret ml-pipeline-ui-tensorboard-proxy"
   "kfp-rolebinding|kfp|workflow-runner can patch workflows|kc -n $ns delete rolebinding workflow-runner-pipeline-runner"
   "trainer-rolebinding|trainer|$tsa can create trainjobs|kc -n $ns delete rolebinding $tbind"
   "trainer-runtime|trainer|runtime dagship-torch exists|kc delete clustertrainingruntime dagship-torch"
@@ -63,7 +63,6 @@ if ! hl_installs kfp; then
   CASES+=(
     "argo-controller-down|argo-workflows|Deployment workflow-controller Available|kc -n $ns scale deploy workflow-controller --replicas=0"
     "argo-runner-rbac|argo-workflows|workflow-runner can create workflowtaskresults|kc -n $ns delete rolebinding workflow-runner"
-    "argo-store-secret|argo-workflows|Secrets mlpipeline-minio-artifact and axl-object-store|kc -n $ns delete secret axl-object-store"
   )
 fi
 
