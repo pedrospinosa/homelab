@@ -41,14 +41,18 @@ pinned and checksummed, into `~/.local/bin`. Nothing else is needed: every
 password and key is made by the install, on the cluster, and none is kept
 outside it.
 
-`kind` and `kubectl` are kept there under their versions (`kind-<version>`,
-`kubectl-<version>`), so that no script runs whatever `kubectl` is first on
-PATH; a clean machine therefore has no command called `kubectl`. Call them
-through `hl`, which also picks the profile's cluster:
+Those four names in `~/.local/bin` are the scripts' own: `up` replaces a
+`kind` or `kubectl` there whose checksum is not the pin, and every other verb
+refuses to run with one. The scripts call the two by that path, so a `kubectl`
+earlier on PATH is never the one they run. With `~/.local/bin` on your PATH,
+`kubectl` and `kind` are also yours to type; `hl` passes the profile's context,
+where a bare `kubectl` follows the current one, which no script sets:
 
 ```bash
-./hl -p homelab kubectl get pods -A     # the pinned kubectl, --context kind-homelab
-./hl kind get clusters                  # the pinned kind
+./hl -p homelab kubectl get pods -A       # --context kind-homelab, whatever the current context
+./hl kind get clusters
+kubectl config use-context kind-homelab   # once, by you
+kubectl get pods -A                       # the same binary, on the current context
 ```
 
 Clone anywhere, with one exception: a box that runs `homelab-kind.service`

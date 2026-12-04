@@ -174,33 +174,36 @@ hl_answers() {
 
 # --- kubectl -----------------------------------------------------------------
 
-# kind and kubectl are installed under their versions, side by
-# side as kind-<version> and kubectl-<version>, so every call in these
-# scripts goes through these two functions and never through whatever `kind`
-# or `kubectl` is first on PATH. They never fetch: recover runs at boot, when
-# the network may be down, and a download there would hang or fail where the
-# journal does not show it. A missing binary is an error that names the fix;
-# `up`, `down`, `render` and `registry-gc` fetch with hl_tool, and hl_need
-# checks up front (it can adopt a matching plain binary, offline).
-hl_tool_bin() { case "$1" in kind) printf '%s\n' "$HL_BIN_DIR/kind-$KIND_VERSION" ;; kubectl) printf '%s\n' "$HL_BIN_DIR/kubectl-$KUBECTL_VERSION" ;; esac; }
+# kind and kubectl are the two in HL_BIN_DIR, whatever else PATH holds: every
+# call in these scripts goes through these two functions, so a `kubectl` that
+# comes earlier on PATH is never the one that runs. They never fetch: recover
+# runs at boot, when the network may be down, and a download there would hang
+# or fail where the journal does not show it. A missing binary is an error
+# that names the fix; `up`, `down`, `render` and `registry-gc` fetch with
+# hl_tool, and hl_need checks up front.
 kind() {
-  local b; b="$(hl_tool_bin kind)"
+  local b="$HL_BIN_DIR/kind"
   [[ -x "$b" ]] || { err "kind $KIND_VERSION is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"; return 127; }
   "$b" "$@"
 }
 kubectl() {
-  local b; b="$(hl_tool_bin kubectl)"
+  local b="$HL_BIN_DIR/kubectl"
   [[ -x "$b" ]] || { err "kubectl $KUBECTL_VERSION is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"; return 127; }
   "$b" "$@"
 }
-# hl_need kind kubectl: each is installed, or is adopted from a plain binary
-# in HL_BIN_DIR whose checksum is the pin, without the network; otherwise die
-# in the calling shell, so no check downstream mistakes it for "no cluster".
+# hl_need kind kubectl: each is in HL_BIN_DIR and its checksum is the pin, so
+# a binary left by an older pin, or put there by hand, is refused rather than
+# run. No network. Otherwise die in the calling shell, so no check downstream
+# mistakes it for "no cluster".
 hl_need() {
-  local t
+  local t v
   for t in "$@"; do
-    [[ -x "$(hl_tool_bin "$t")" ]] || hl_tool_adopt "$t" \
-      || die "$(basename "$(hl_tool_bin "$t")") is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"
+    hl_tool_pinned "$t" && continue
+    case "$t" in kind) v="$KIND_VERSION" ;; kubectl) v="$KUBECTL_VERSION" ;; esac
+    if [[ -x "$HL_BIN_DIR/$t" ]]; then
+      die "$HL_BIN_DIR/$t is not $t $v: run ./hl -p ${HL_PROFILE:-<profile>} up, which replaces it"
+    fi
+    die "$t $v is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"
   done
 }
 
@@ -421,30 +424,21 @@ hl_require() {
 # --- tools (D12, C2) ---------------------------------------------------------
 #
 # A tool is left alone only when its checksum matches the pin: the binary's
-# own for kind and kubectl (each under its version: kind-<version>), a stamp of
-# the verified archive for the others.
+# own for kind and kubectl, a stamp of the verified archive for the others.
 # So a re-run neither downloads again nor executes anything to ask its
-# version, and a mismatch is never installed.
+# version, and a mismatch is never installed. One that does not match is
+# replaced: the names in HL_BIN_DIR are these scripts' own.
 
-# The pinned checksum of kind or kubectl for the loaded profile.
-hl_tool_sha() { case "$1" in kind) printf '%s\n' "$KIND_SHA256" ;; kubectl) printf '%s\n' "$KUBECTL_SHA256" ;; esac; }
-
-# hl_tool_adopt kind|kubectl: install the versioned binary from the plain one
-# already in HL_BIN_DIR (the name before versions were kept apart) when its
-# checksum is the pin. No network; 1 when there is nothing to adopt.
-hl_tool_adopt() {
-  local name="$1" bin plain sha
-  bin="$(hl_tool_bin "$name")" plain="$HL_BIN_DIR/$name" sha="$(hl_tool_sha "$name")"
-  [[ -n "$bin" && -x "$plain" && "$(sha256sum < "$plain" | cut -d' ' -f1)" == "$sha" ]] || return 1
-  install -m 755 "$plain" "$bin.tmp.$$" && mv -f "$bin.tmp.$$" "$bin"
+# hl_tool_pinned kind|kubectl: the binary in HL_BIN_DIR is the pinned one.
+hl_tool_pinned() {
+  local bin="$HL_BIN_DIR/$1" sha
+  case "$1" in kind) sha="$KIND_SHA256" ;; kubectl) sha="$KUBECTL_SHA256" ;; *) return 1 ;; esac
+  [[ -x "$bin" && "$(sha256sum < "$bin" | cut -d' ' -f1)" == "$sha" ]]
 }
 
 hl_tool() {
   local name="$1" url sha member="" bin stamp tmp
   bin="$HL_BIN_DIR/$name"
-  # kind and kubectl live under their
-  # version; the kind() and kubectl() functions above call them by it.
-  case "$name" in kind) bin+="-$KIND_VERSION" ;; kubectl) bin+="-$KUBECTL_VERSION" ;; esac
   stamp="$HL_BIN_DIR/.hl-$name.sha256"
   case "$name" in
     kind)        url="https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
@@ -463,10 +457,7 @@ hl_tool() {
     if [[ -z "$member" && "$(sha256sum < "$bin" | cut -d' ' -f1)" == "$sha" ]]; then return 0; fi
     if [[ -n "$member" && "$(cat "$stamp" 2>/dev/null)" == "$sha" ]]; then return 0; fi
   fi
-  if [[ "$name" == kind || "$name" == kubectl ]] && hl_tool_adopt "$name"; then
-    ok "$name: adopted the matching $HL_BIN_DIR/$name"
-    return 0
-  fi
+  if [[ -e "$bin" ]]; then info "$bin is not the pinned $name: replacing it"; fi
   info "fetching $name into $HL_BIN_DIR"
   mkdir -p "$HL_BIN_DIR"
   tmp="$(mktemp -d)"

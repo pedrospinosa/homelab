@@ -42,7 +42,7 @@ kubectl_for() {
   local p
   for p in $(hl_profiles); do
     [[ "$(hl_profile_cluster "$p")" == "$1" ]] || continue
-    printf '%s\n' "$HL_BIN_DIR/kubectl-$KUBECTL_VERSION"
+    printf '%s\n' "$HL_BIN_DIR/kubectl"
     return 0
   done
 }
