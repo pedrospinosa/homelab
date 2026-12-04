@@ -1,5 +1,0 @@
-# Rendered by components/argocd/render.sh from argoproj/argo-cd manifests/install.yaml @ v3.6.1. Do not edit.
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: argocd

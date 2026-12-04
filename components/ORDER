@@ -1,36 +1,18 @@
 # Install order (spec C6). A profile names which of these it installs;
 # `hl up` installs those in this order and `hl down` is the only thing
 # that removes them all.
-# The platform profiles (P4). argocd first: on a GitOps profile it is the
-# one component applied by script, and it applies the rest (C13).
-argocd
-cert-manager
-istio
-# Right after istio: until it lands the gateway authenticates nothing.
-oauth2-proxy
-# Before anything that routes `/` (the dashboard): /dex/ skips authentication.
-dex
-# What a Profile binds its owner and contributors to.
-kubeflow-roles
-# The dashboard routes `/`, and makes a Profile per listed person.
-dashboard
-# Pipelines in multi-user mode: every Profile namespace gets its own store user.
-kfp-multi-user
-# Trainer and JobSet: TrainJobs in every Profile namespace.
-trainer-multi-user
-# The Spark Operator, behind its guard: SparkApplications in every Profile namespace.
-spark-operator-multi-user
-# MLflow with Kubeflow's integration: each Profile's namespace a workspace.
-mlflow-multi-user
-# Feast's online store: a Redis in each Profile's namespace, made by
-# kfp-multi-user's metacontroller.
-redis-multi-user
-# Model serving (P5): Knative Serving, then KServe on it.
-knative-serving
-kserve
-# The standalone profiles.
+# A host first: Kubeflow Pipelines, then Argo Workflows with argo-server.
 kfp
+argo-workflows
+# What a host's runs use.
 trainer
 spark-operator
 redis
 mlflow
+# Model serving: cert-manager for KServe's webhook certificates, then KServe,
+# which reads models from the store where MLflow keeps them.
+cert-manager
+kserve
+# Not in the cluster: a timer on the host that runs `hl prune --apply`.
+# Optional, and last.
+gc

@@ -1,0 +1,57 @@
+# Rendered by components/kserve/render.sh from extra/deployers.yaml.tmpl. Do not edit.
+# In the namespace runs happen in (KFP_NAMESPACE): who may deploy a model,
+# and the ServiceAccount a model is read as. Rendered by render.sh.
+#
+# A step that deploys a model runs as pipeline-runner (Kubeflow Pipelines)
+# or workflow-runner (Argo Workflows), whichever hosts are installed; one
+# binding names both, as the Spark Operator's grant does. Both get what
+# creating, reading, patching and deleting an InferenceService takes, and
+# nothing else of KServe's: no `update` (a replace of the whole object), no
+# ServingRuntimes, which name any image, no InferenceGraphs or TrainedModels.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: inferenceservice-deployer
+  namespace: kubeflow
+rules:
+- apiGroups:
+  - serving.kserve.io
+  resources:
+  - inferenceservices
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: inferenceservice-deployer
+  namespace: kubeflow
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: inferenceservice-deployer
+subjects:
+- kind: ServiceAccount
+  name: pipeline-runner
+  namespace: kubeflow
+- kind: ServiceAccount
+  name: workflow-runner
+  namespace: kubeflow
+---
+# What an InferenceService names as serviceAccountName to read its model
+# from the store: it carries the Secret install.sh makes (kserve-models-s3,
+# a read-only store key), which KServe's storage initializer is given. It
+# has no permissions in the cluster, and a model's pod gets no token of it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kserve-models
+  namespace: kubeflow
+secrets:
+- name: kserve-models-s3
+automountServiceAccountToken: false

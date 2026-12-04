@@ -1,19 +1,23 @@
 # (b) A TrainJob pod reaches the artifact store. The torch runtime with the image overridden
-# by the dagship runner, which is what a Dispatch Step would run. Writes, reads back and deletes
-# one object under the smoke prefix.
+# by one that has an S3 client (SMOKE_KUBECTL_IMAGE carries the AWS CLI): this proves the pod,
+# the Secret and the store, not a runner image. Writes, reads back and deletes one object under
+# the smoke prefix. It runs as its namespace's `default` ServiceAccount, as every TrainJob pod
+# does, reading the store with the namespace's mlpipeline-minio-artifact. Every `$` but the
+# three verify.sh fills in (${SMOKE_KUBECTL_IMAGE}, ${STORE_ENDPOINT}, ${STORE_BUCKET}) and
+# ${TRAINJOB_NAMESPACE} is the pod's shell's.
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
 metadata:
   labels:
     homelab.dagship.io/smoke: "true"
   name: dagship-smoke-b
-  namespace: kubeflow
+  namespace: ${TRAINJOB_NAMESPACE}
 spec:
   runtimeRef:
     name: torch-distributed
   activeDeadlineSeconds: 300
   trainer:
-    image: ${RUNNER_IMAGE}
+    image: ${SMOKE_KUBECTL_IMAGE}
     numNodes: 1
     numProcPerNode: 1
     env:
@@ -23,32 +27,20 @@ spec:
       - name: AWS_SECRET_ACCESS_KEY
         valueFrom:
           secretKeyRef: {name: mlpipeline-minio-artifact, key: secretkey}
-    command: ["python", "-c"]
+    command: ["sh", "-c"]
     args:
       - |
-        import os
-        import boto3
-        from botocore.client import Config
-        from botocore.exceptions import ClientError
-
-        s3 = boto3.client(
-            "s3",
-            endpoint_url="http://seaweedfs.kubeflow:8333",
-            region_name="us-east-1",
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
-        )
-        bucket, key = "mlpipeline", f"_dagship/trainer-smoke/{os.environ['HOSTNAME']}.txt"
-        body = f"hello from {os.environ['HOSTNAME']}".encode()
-
-        s3.put_object(Bucket=bucket, Key=key, Body=body)
-        got = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-        assert got == body, got
-        print(f"wrote and read back s3://{bucket}/{key} ({len(got)} bytes)", flush=True)
-
-        s3.delete_object(Bucket=bucket, Key=key)
-        try:
-            s3.head_object(Bucket=bucket, Key=key)
-            raise SystemExit("object still present after delete")
-        except ClientError as e:
-            assert e.response["Error"]["Code"] == "404", e.response
-        print("deleted, HEAD now 404", flush=True)
+        set -eu
+        aws configure set default.s3.addressing_style path
+        s3api() { aws --endpoint-url "${STORE_ENDPOINT}" --region us-east-1 s3api "$@"; }
+        key="_dagship/trainer-smoke/$HOSTNAME.txt"
+        printf 'hello from %s' "$HOSTNAME" > /tmp/body
+        s3api put-object --bucket "${STORE_BUCKET}" --key "$key" --body /tmp/body >/dev/null
+        s3api get-object --bucket "${STORE_BUCKET}" --key "$key" /tmp/got >/dev/null
+        cmp /tmp/body /tmp/got
+        echo "wrote and read back s3://${STORE_BUCKET}/$key ($(wc -c < /tmp/got) bytes)"
+        s3api delete-object --bucket "${STORE_BUCKET}" --key "$key"
+        if s3api head-object --bucket "${STORE_BUCKET}" --key "$key" >/dev/null 2>&1; then
+          echo "object still present after delete"; exit 1
+        fi
+        echo "deleted, HEAD now 404"

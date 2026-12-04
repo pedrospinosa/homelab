@@ -22,3 +22,7 @@ if [[ "$have" != "$want" ]]; then
   printf '      Secret %s/axl-object-store: keys %s, want %s\n' "$KFP_NAMESPACE" "$have" "$want"
   exit 1
 fi
+if [[ -z "$(kc -n "$KFP_NAMESPACE" get secret ml-pipeline-ui-tensorboard-proxy -o jsonpath='{.data.signing-secret}' 2>/dev/null || true)" ]]; then
+  printf '      Secret %s/ml-pipeline-ui-tensorboard-proxy: missing or without its key (install.sh creates it)\n' "$KFP_NAMESPACE"
+  exit 1
+fi

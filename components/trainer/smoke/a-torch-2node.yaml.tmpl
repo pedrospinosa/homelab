@@ -6,7 +6,7 @@ metadata:
   labels:
     homelab.dagship.io/smoke: "true"
   name: dagship-smoke-a
-  namespace: kubeflow
+  namespace: ${TRAINJOB_NAMESPACE}
 spec:
   runtimeRef:
     name: torch-distributed

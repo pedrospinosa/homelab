@@ -6,8 +6,11 @@
 #   manifests/02-trainer.yaml   overlays/manager, the Trainer half
 #   manifests/03-runtimes.yaml  overlays/runtimes: the stock ClusterTrainingRuntimes
 #   manifests/04-dagship.yaml   dagship's deploy/kubeflow-trainer/ at v$DAGSHIP_VERSION:
-#                               the dispatcher RBAC, in namespace kubeflow, and
 #                               the dagship-torch runtime
+#   manifests/05-dagship-rbac.kfp.yaml
+#                               the same directory's dispatcher RBAC, in
+#                               KFP_NAMESPACE for pipeline-runner: applied only
+#                               on a profile that installs kfp (hl_manifests)
 #
 # dagship stays the source of truth for its two files (spec section 4). They
 # are read from the git tag in a dagship checkout ($DAGSHIP_SRC), never from
@@ -63,7 +66,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
 - rbac.yaml
-- dagship-torch.yaml
 patches:
 - target:
     kind: (Role|RoleBinding)
@@ -72,10 +74,33 @@ patches:
       path: /metadata/namespace
       value: ${KFP_NAMESPACE}
 KUST
-{ hl_rendered_header components/trainer/render.sh "dagship-io/dagship deploy/kubeflow-trainer/ @ $tag"
-  kubectl kustomize "$tmp/dagship"; } > "$tmp/04-dagship.yaml"
+# dagship's file binds pipeline-runner, the ServiceAccount a Kubeflow Pipelines
+# step runs as. A step of an Argo Workflow runs as workflow-runner
+# (components/argo-workflows), so a second binding gives it the same Role:
+# with either host, or both, whoever dispatches a TrainJob may.
+{ hl_rendered_header components/trainer/render.sh "dagship-io/dagship deploy/kubeflow-trainer/rbac.yaml @ $tag, and the same Role for workflow-runner"
+  kubectl kustomize "$tmp/dagship"
+  cat <<RBAC
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dagship-trainjob-dispatcher-workflow-runner
+  namespace: ${KFP_NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dagship-trainjob-dispatcher
+subjects:
+- kind: ServiceAccount
+  name: workflow-runner
+RBAC
+} > "$tmp/05-dagship-rbac.yaml"
+{ hl_rendered_header components/trainer/render.sh "dagship-io/dagship deploy/kubeflow-trainer/dagship-torch.yaml @ $tag"
+  cat "$tmp/dagship/dagship-torch.yaml"; } > "$tmp/04-dagship.yaml"
 
-for f in 01-jobset.yaml 02-trainer.yaml 03-runtimes.yaml 04-dagship.yaml; do
+rm -f "$here/manifests/05-dagship-rbac.kfp.yaml"
+for f in 01-jobset.yaml 02-trainer.yaml 03-runtimes.yaml 04-dagship.yaml 05-dagship-rbac.yaml; do
   mv "$tmp/$f" "$here/manifests/$f"
   ok "rendered manifests/$f ($(grep -c '^kind:' "$here/manifests/$f") objects)"
 done

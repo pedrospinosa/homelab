@@ -1,11 +1,14 @@
 # The stranger's clean clone (spec P7-3): `up`, `verify --smoke` and `e2e`
 # on a GitHub-hosted runner, from nothing but this repository and the
-# internet, with the `ci` profile. A hosted runner is too small for the
-# whole standalone stack, so each job is Kubeflow Pipelines plus one
-# component (HL_CI_COMPONENT, profiles/ci.env), and `e2e` runs dagship's
-# iris workflow on it. The platform profiles (Istio, Dex, the multi-user
-# stack) are not tried here: they need a login and far more than a runner.
-# Weekly and on demand; each job takes about 30 to 45 minutes.
+# internet, with the `ci` profile. A hosted runner is too small for a whole
+# cluster, so each job is one host (Kubeflow Pipelines, Argo Workflows) or
+# both, plus at most one component (HL_CI_HOST and HL_CI_COMPONENT,
+# profiles/ci.env), and `e2e` runs dagship's iris workflow on it.
+# Weekly and on demand, every combination; and on a pull request that changes
+# how a cluster is made (cluster/, lib/, profiles/, hl, this file), the three
+# install paths once each: a broken first `up` shows on the pull request that
+# broke it, not a week later. A failed weekly run opens an issue, or comments
+# on the one still open.
 
 name: stack
 
@@ -13,29 +16,111 @@ on:
   schedule:
     - cron: "41 4 * * 3"    # Wednesdays, 04:41 UTC
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "cluster/**"
+      - "lib/**"
+      - "profiles/**"
+      - "hl"
+      - ".github/workflows/stack.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: stack-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   stack:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    name: stack (${{ matrix.host }}${{ matrix.component && format(', {0}', matrix.component) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        component: [trainer, spark-operator, redis, mlflow]
+        # The three ways this repository installs: Kubeflow Pipelines alone,
+        # Argo Workflows alone, and both. A pull request runs each once; the
+        # weekly run adds every component beside each single host.
+        include: ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"host":"kfp","component":"redis"},{"host":"argo","component":"redis"},{"host":"both","component":""}]'
+          || '[{"host":"kfp","component":"trainer"},{"host":"kfp","component":"spark-operator"},{"host":"kfp","component":"redis"},{"host":"kfp","component":"mlflow"},{"host":"argo","component":"trainer"},{"host":"argo","component":"spark-operator"},{"host":"argo","component":"redis"},{"host":"argo","component":"mlflow"},{"host":"kfp","component":"kserve"},{"host":"argo","component":"kserve"},{"host":"both","component":""}]') }}
     env:
+      HL_CI_HOST: ${{ matrix.host }}
       HL_CI_COMPONENT: ${{ matrix.component }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get install -y --no-install-recommends python3-yaml jq gettext-base
+      # uv, for `e2e` (README, "From a clean clone"), at the pin the images use.
+      - run: |
+          source versions.env
+          pipx install "uv==${UV_VERSION}"
+      # A hosted runner starts with about 14 GB free of 72, and the images of
+      # Kubeflow Pipelines and one component need more: on 2026-12-02 the disk
+      # was at 99% and each run failed somewhere else (a smoke Workflow that
+      # never started, a Deployment that never rolled out), wherever the pull
+      # that found no room happened to be. The toolchains removed are ones
+      # nothing here uses.
+      - name: make room
+        run: |
+          df -h / | tail -n 1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+          df -h / | tail -n 1
       - name: up
         run: ./hl -p ci up
       - name: verify --smoke
         run: ./hl -p ci verify --smoke
+      # dagship's iris workflow, through Kubeflow Pipelines. Through Argo it
+      # needs a dagship with the Argo adapter, which the pinned release
+      # (DAGSHIP_VERSION) does not have yet.
       - name: e2e
+        if: matrix.host != 'argo'
         run: ./hl -p ci e2e
+      # A failure here cannot be looked at afterwards: the cluster goes with
+      # the runner. So say what it looked like, before `down`.
+      - name: what the cluster looked like
+        if: failure()
+        run: |
+          k="kubectl --context kind-homelab-ci"
+          nproc; free -m; df -h /; docker system df
+          $k get nodes -o wide || true
+          $k get pods -A -o wide || true
+          $k get events -A --sort-by=.lastTimestamp | tail -n 80 || true
+          $k get pods -A --no-headers | awk '$4 != "Running" && $4 != "Completed" { print $1, $2 }' | while read -r ns pod; do
+            echo "::group::$ns/$pod"
+            $k -n "$ns" describe pod "$pod" | tail -n 45 || true
+            $k -n "$ns" logs "$pod" --all-containers --tail=40 || true
+            echo "::endgroup::"
+          done
+      - name: what it took
+        if: success()
+        run: df -h / | tail -n 1; docker system df
       - name: down
         if: always()
         run: ./hl -p ci down --yes
+
+  report:
+    needs: stack
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="stack: the weekly rebuild from a clean clone failed"
+          n="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')"
+          if [[ -n "$n" ]]; then
+            gh issue comment "$n" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The scheduled \`stack\` run failed: $RUN_URL
+
+          A clean machine can no longer run \`./hl -p ci up\`, \`verify --smoke\` or \`e2e\` from this repository alone."
+          fi
+

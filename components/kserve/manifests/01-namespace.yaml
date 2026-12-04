@@ -1,10 +1,7 @@
-# Rendered by components/kserve/render.sh from kubeflow/manifests @ 26.10.0 applications/kserve/kserve + kserve-ui (the namespace, kept by Argo CD). Do not edit.
+# Rendered by components/kserve/render.sh from the kserve namespace @ v0.21.0. Do not edit.
 apiVersion: v1
 kind: Namespace
 metadata:
-  labels:
-    control-plane: kserve
-    pod-security.kubernetes.io/enforce: restricted
   name: kserve
-  annotations:
-    argocd.argoproj.io/sync-options: Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: restricted

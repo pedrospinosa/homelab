@@ -22,7 +22,10 @@ hl_load_profile
 smoke=0
 case "${1:-}" in --smoke*) smoke=1 ;; "") ;; *) die "Unknown argument: $1" ;; esac
 ns="$KFP_NAMESPACE"
-SA="system:serviceaccount:${ns}:pipeline-runner"
+# The host's ServiceAccount a step runs as: Kubeflow Pipelines' pipeline-runner,
+# or on a profile without kfp Argo's workflow-runner (the grant names both).
+if hl_installs kfp; then runner=pipeline-runner; else runner=workflow-runner; fi
+SA="system:serviceaccount:${ns}:${runner}"
 here="$HL_ROOT/components/spark-operator"
 
 available() { [[ "$(kc -n spark-operator get deploy "$1" -o jsonpath='{.status.availableReplicas}')" -ge 1 ]]; }
@@ -36,15 +39,15 @@ hl_check "webhook Available" available spark-operator-webhook
 hl_check "ServiceAccount spark-driver in $ns" kc -n "$ns" get sa spark-driver
 
 for v in create get list watch patch delete; do
-  hl_check "pipeline-runner can $v sparkapplications in $ns" hl_can "$SA" "$v" sparkapplications.sparkoperator.k8s.io -n "$ns"
+  hl_check "$runner can $v sparkapplications in $ns" hl_can "$SA" "$v" sparkapplications.sparkoperator.k8s.io -n "$ns"
 done
-hl_check "pipeline-runner can read pod logs in $ns" hl_can "$SA" get pods --subresource=log -n "$ns"
+hl_check "$runner can read pod logs in $ns" hl_can "$SA" get pods --subresource=log -n "$ns"
 # Least privilege (C7): none of these may be granted.
-hl_check "pipeline-runner refused: update sparkapplications (replace)" hl_refused hl_can "$SA" update sparkapplications.sparkoperator.k8s.io -n "$ns"
-hl_check "pipeline-runner refused: write sparkapplications/status (a faked COMPLETED)" hl_refused hl_can "$SA" patch sparkapplications.sparkoperator.k8s.io --subresource=status -n "$ns"
-hl_check "pipeline-runner refused: create scheduledsparkapplications" hl_refused hl_can "$SA" create scheduledsparkapplications.sparkoperator.k8s.io -n "$ns"
-hl_check "pipeline-runner refused: create sparkconnects" hl_refused hl_can "$SA" create sparkconnects.sparkoperator.k8s.io -n "$ns"
-hl_check "pipeline-runner refused: read secrets in spark-operator (webhook certs)" hl_refused hl_can "$SA" get secrets -n spark-operator
+hl_check "$runner refused: update sparkapplications (replace)" hl_refused hl_can "$SA" update sparkapplications.sparkoperator.k8s.io -n "$ns"
+hl_check "$runner refused: write sparkapplications/status (a faked COMPLETED)" hl_refused hl_can "$SA" patch sparkapplications.sparkoperator.k8s.io --subresource=status -n "$ns"
+hl_check "$runner refused: create scheduledsparkapplications" hl_refused hl_can "$SA" create scheduledsparkapplications.sparkoperator.k8s.io -n "$ns"
+hl_check "$runner refused: create sparkconnects" hl_refused hl_can "$SA" create sparkconnects.sparkoperator.k8s.io -n "$ns"
+hl_check "$runner refused: read secrets in spark-operator (webhook certs)" hl_refused hl_can "$SA" get secrets -n spark-operator
 
 if (( smoke )); then
   name=hl-smoke-spark-pi
@@ -74,12 +77,12 @@ if (( smoke )); then
   }
   delete_as_step() { kc "${as[@]}" -n "$ns" delete sparkapplication "$name" --wait=true --timeout=120s; }
 
-  hl_check "smoke: pipeline-runner submits spark-pi" submit
+  hl_check "smoke: $runner submits spark-pi" submit
   if (( HL_LAST_OK )); then
-    hl_check "smoke: spark-pi reaches COMPLETED (watched as pipeline-runner)" completed
+    hl_check "smoke: spark-pi reaches COMPLETED (watched as $runner)" completed
     (( HL_LAST_OK )) || printf '      state: %s\n' "$(kc -n "$ns" get sparkapplication "$name" -o jsonpath='{.status.applicationState}' 2>/dev/null)"
-    hl_check "smoke: pipeline-runner reads the driver's log (Pi is roughly ...)" driver_log_has_pi
-    hl_check "smoke: pipeline-runner deletes it" delete_as_step
+    hl_check "smoke: $runner reads the driver's log (Pi is roughly ...)" driver_log_has_pi
+    hl_check "smoke: $runner deletes it" delete_as_step
   fi
 fi
 

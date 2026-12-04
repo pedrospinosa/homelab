@@ -19,6 +19,11 @@
 #   status        nodes, deployments that are not ready, endpoints
 #   recover       cluster/recover.sh: bring a stopped cluster back (P2)
 #   registry-gc   list unused registry tags; --apply deletes, --keep REPO spares one
+#   prune         list what the clusters left in the host's Docker and the
+#                 registry; --apply removes it (cluster/prune.sh for the flags)
+#   doctor        is this host ready for `up`? With -p, that profile too
+#   kubectl ...   the pinned kubectl, on the profile's cluster (its context)
+#   kind ...      the pinned kind (no profile needed)
 #
 # Every verb is safe to run again after an interruption (C11). The profile is
 # never defaulted: `-p` or HL_PROFILE, or the verb refuses.
@@ -27,7 +32,7 @@ set -euo pipefail
 # shellcheck source=lib/common.sh
 source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
 
-usage() { sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -67,24 +72,45 @@ case "$verb" in
     exec "$HL_ROOT/cluster/registry-gc.sh" "$@"
     ;;
 
+  prune)
+    exec "$HL_ROOT/cluster/prune.sh" "$@"
+    ;;
+
+  doctor)
+    exec "$HL_ROOT/cluster/doctor.sh" "$@"
+    ;;
+
+  # The pinned two, whatever PATH holds, and kubectl with the profile's
+  # context: a person's own `kubectl` follows the current context instead.
+  kubectl)
+    hl_load_profile
+    hl_need kubectl
+    kc "$@"
+    ;;
+
+  kind)
+    hl_load_versions
+    hl_need kind
+    kind "$@"
+    ;;
+
   up)
     for a in "$@"; do
       case "$a" in --force-conflicts) export HL_FORCE_CONFLICTS=1 ;; *) die "up: unknown flag $a" ;; esac
     done
     hl_load_profile
+    hl_requires || exit 2
     "$HL_ROOT/cluster/up.sh"
     for img in $IMAGES; do "$HL_ROOT/images/$img/build.sh"; done
     run_components install.sh
-    if hl_gitops && [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]]; then
-      ok "$CLUSTER_NAME: Argo CD and the Applications are applied, NOT synced (P4-15): read each diff in Argo CD, sync them in components/ORDER's order, then ./hl -p $HL_PROFILE verify"
-    else
-      ok "$CLUSTER_NAME is up. Next: ./hl -p $HL_PROFILE verify"
-    fi
+    ok "$CLUSTER_NAME is up. Next: ./hl -p $HL_PROFILE verify"
     ;;
 
   down)
     hl_load_profile
-    exec "$HL_ROOT/cluster/down.sh" "$@"
+    "$HL_ROOT/cluster/down.sh" "$@"
+    # The one component that is on the host and not in the cluster.
+    if hl_installs gc; then "$HL_ROOT/components/gc/uninstall.sh"; fi
     ;;
 
   verify)
@@ -121,32 +147,8 @@ case "$verb" in
     diff_err="$(mktemp)"
     trap 'rm -f "$diff_err"' EXIT
     while read -r c; do
-      # On a GitOps profile Argo CD applies every component but itself, and
-      # its sync status is the diff (C13): drift unless it is synced, at the
-      # commit its branch is on GitHub, and healthy.
-      if hl_gitops && [[ "$c" != argocd ]]; then
-        # The Application itself first: a change made in Argo CD's UI (another
-        # branch, auto-sync turned on) is drift too.
-        if why="$(hl_app_spec_ok "$c")"; then :
-        else err "$c: its Application is not this profile's: ${why//$'\n'/; }"; (( rc < 1 )) && rc=1; fi
-        set +e; hl_app_synced "$c"; r=$?; set -e
-        st="$(hl_app_status "$c" 2>/dev/null || true)"
-        case "$r" in
-          0) ok "$c: Argo CD synced, healthy (${st##* })" ;;
-          1) err "$c: Argo CD: ${st:-no Application}"; (( rc < 1 )) && rc=1 ;;
-          *) err "$c: cannot ask GitHub or the cluster"; rc=2 ;;
-        esac
-        if [[ -x "$HL_ROOT/components/$c/drift.sh" ]]; then
-          set +e; "$HL_ROOT/components/$c/drift.sh"; r=$?; set -e
-          case "$r" in
-            0) ok "$c: created objects present" ;;
-            1) err "$c: created objects drift"; (( rc < 1 )) && rc=1 ;;
-            *) err "$c: drift.sh failed (exit $r)"; rc=2 ;;
-          esac
-        fi
-        continue
-      fi
-      for f in "$HL_ROOT"/components/"$c"/manifests/*.yaml; do
+      mapfile -t files < <(hl_manifests "$c")
+      for f in "${files[@]}"; do
         set +e
         KUBECTL_EXTERNAL_DIFF="$HL_ROOT/lib/diff-normalized" \
           kc diff --server-side --force-conflicts --field-manager="$HL_FIELD_MANAGER" -f "$f" 2>"$diff_err"
@@ -169,7 +171,7 @@ case "$verb" in
       done
       # Replicas a manifest leaves out are not in what apply owns, so
       # kubectl diff cannot see them; `up` restores them (hl_restore_replicas).
-      if ! hl_replicas_drift "$HL_ROOT"/components/"$c"/manifests/*.yaml; then
+      if ! hl_replicas_drift "${files[@]}"; then
         err "$c: replicas drift"; (( rc < 1 )) && rc=1
       fi
       # Objects install.sh creates instead of committing them (Secrets, D5).
@@ -194,7 +196,7 @@ case "$verb" in
     info "deployments not fully available"
     kc get deploy -A --no-headers | awk '{ split($3, r, "/"); if (r[1] != r[2]) print }'
     echo
-    # A platform profile publishes neither; it is reached through the gateway.
+    # Only what the profile publishes.
     if [[ -n "${KFP_UI_PORT:-}" ]]; then
       printf 'KFP UI     http://%s:%s  ' "$(hostname)" "$KFP_UI_PORT"
       curl -fsS --max-time 5 -o /dev/null "http://localhost:${KFP_UI_PORT}/apis/v2beta1/healthz" && echo up || echo down
@@ -203,8 +205,11 @@ case "$verb" in
       printf 'S3         http://%s:%s  ' "$(hostname)" "$S3_PORT"
       curl -fsS --max-time 5 -o /dev/null "http://localhost:${S3_PORT}/status" && echo up || echo down
     fi
-    if [[ -n "${GATEWAY_HTTPS_PORT:-}" ]]; then
-      printf 'gateway    https://%s:%s (HTTP %s)\n' "$(hostname)" "$GATEWAY_HTTPS_PORT" "${GATEWAY_HTTP_PORT:-}"
+    # ARGO_PORT is reserved on every profile; only one with argo-workflows runs a server.
+    if [[ " $COMPONENTS " == *" argo-workflows "* ]]; then
+      printf 'argo-server http://%s:%s  ' "$(hostname)" "$ARGO_PORT"
+      # Client auth: without a token the API answers 401, which means it is up.
+      [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://localhost:${ARGO_PORT}/api/v1/workflows/${KFP_NAMESPACE}" 2>/dev/null || true)" == 401 ]] && echo up || echo down
     fi
     printf 'registry   localhost:%s\n' "$REGISTRY_PORT"
     printf 'context    %s\n' "$KCTX"

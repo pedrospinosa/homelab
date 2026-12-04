@@ -1,0 +1,12 @@
+# Written by components/gc/install.sh. A template: ${GC_ON_CALENDAR} from
+# profiles/common.env.
+[Unit]
+Description=homelab: when hl prune --apply runs
+
+[Timer]
+OnCalendar=${GC_ON_CALENDAR}
+# A run missed while the box was off happens at the next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,58 +1,57 @@
 # components/cert-manager
 
-cert-manager as the Kubeflow Community Distribution ships it at
-`KUBEFLOW_DIST_VERSION` (26.03.1 when written: cert-manager v1.20.2), in
-namespace `cert-manager`, on the platform profiles (spec P4-2). It is the
-first component Argo CD applies (P4, "order inside the phase"), and the one
-that issues the certificates the rest of the stack uses: Kubeflow's own
-webhooks now, the gateway's wildcard certificate from Let's Encrypt later
-(P4-5).
+cert-manager, `CERT_MANAGER_VERSION` in `versions.env` (v1.21.3 when
+written), in namespace `cert-manager`: the controller, cainjector and the
+webhook, and its six CRDs. It is here for one thing, the certificate
+KServe's webhooks serve ([`components/kserve`](../kserve/README.md)), so it
+comes before `kserve` in `components/ORDER`. Nothing else in the homelab
+uses it: no ClusterIssuer is made, no ACME account, no ingress certificate.
 
 ## Why this version
 
-The distribution's, unchanged: P4 renders every multi-user component from one
-pinned distribution tag (D17), so the pieces are the ones upstream tests
-together.
+v1.21.3 was the latest stable release when this was pinned (2026-10-23;
+1.22 was at its first alpha). It removes a compromised root from its images
+and closes a way to copy a private key through a Certificate's status.
+1.21.2 ran on this Kubernetes minor (1.36) in the retired multi-user stack.
 
-## What is in it
+It is rendered from cert-manager's own release manifest, `cert-manager.yaml`,
+checked by SHA-256, and not from the Kubeflow distribution, which the
+multi-user stack took it from: that distribution is gone from this
+repository, and its copy brought a Kubeflow ClusterIssuer and NetworkPolicies
+that nothing here needs.
 
-| File | From | What |
-|---|---|---|
-| `manifests/01-cert-manager.yaml` | `common/cert-manager/base` | cert-manager itself: namespace (Pod Security `restricted`), CRDs, controller, cainjector, webhook |
-| `manifests/02-kubeflow.yaml` | `common/cert-manager/overlays/kubeflow` | the `kubeflow-self-signing-issuer` ClusterIssuer and two NetworkPolicies |
+## Choices, and why
 
-`render.sh` builds both with the pinned kustomize (`KUSTOMIZE_VERSION`, the
-one the distribution's own test script installs) from a checkout of
-`kubeflow/manifests` at the tag, refused unless its commit is
-`KUBEFLOW_DIST_COMMIT`. One patch, ours: the ClusterIssuer carries an Argo CD
-sync wave after the rest, so it is applied once the webhook, which must admit
-it, is healthy.
+| Choice | Why |
+|---|---|
+| The namespace enforces Pod Security `restricted` | Upstream's namespace carries no label. Its three pods already meet `restricted`, and `render.sh` checks they still do, so the label costs nothing and a later release that needs more fails the render, not the install. |
+| No ClusterIssuer | KServe ships its own namespaced self-signed `Issuer`. A cluster-wide issuer would be something any namespace's Certificate could use, for nobody. |
+| `install.sh` waits until the webhook admits an Issuer | The Deployments are Available some seconds before cainjector writes the webhook's `caBundle`. KServe's install, which comes next, applies an Issuer at once and would be refused in between. The wait is a server-side dry run: it goes through the webhook and creates nothing. |
+| Nothing in git that a controller rewrites (C12) | The two webhook configurations are committed without a `caBundle`; cainjector writes it in the cluster, and `hl diff` does not see it, since server-side apply never owned the field. `render.sh` refuses a release that ships one, or a CRD with a conversion webhook. |
 
-## Install, verify, uninstall
+## Files
 
-- On a GitOps profile `install.sh` applies the Application and waits for
-  Argo CD (C13); there is no Secret to create. Elsewhere it applies the two
-  files itself, waiting for the webhook in between.
-- `verify.sh`: the six CRDs, the three Deployments rolled out, the
-  ClusterIssuer Ready, the namespace's restricted Pod Security, and on a
-  GitOps profile that Argo CD synced this commit and finds it healthy.
-  `--smoke` issues a Certificate from the ClusterIssuer and checks its Secret
-  holds one, in a throwaway namespace.
-- `uninstall.sh` deletes the Application (or the manifests): every
-  Certificate and Issuer on the cluster goes with the CRDs, so it asks first.
+| Path | What |
+|---|---|
+| `render.sh` | Fetches the release manifest (refused unless its SHA-256 is the pin), checks what it expects of it, labels the namespace. Byte-identical when re-run. |
+| `manifests/01-cert-manager.yaml` | The exact YAML applied: 47 objects. Two Roles and their bindings are in `kube-system`, where it keeps its leader-election leases. |
+| `install.sh` | Applies it, waits for the CRDs, the three rollouts, and the webhook. No Secret to make: cert-manager makes its own (`cert-manager-webhook-ca`). |
+| `verify.sh` | Read-only: the six CRDs, the three Deployments rolled out at the pinned version, the namespace's Pod Security, the `caBundle` cainjector wrote in both webhooks, and eight refusals (C7): a pod's default ServiceAccount, `pipeline-runner` and `workflow-runner` can make no Issuer, ClusterIssuer or Certificate and read no Secret of cert-manager's. `--smoke` adds a self-signed Issuer and a Certificate that becomes Ready, in a throwaway namespace. |
+| `uninstall.sh` | Removes it. Every Certificate and Issuer on the cluster goes with the CRDs, so it asks first, and it refuses while KServe is installed. |
 
-A break in what Argo CD applies here is undone by its self-heal within
-seconds (T8), so the negative cases for this layer are Argo CD's own
-(`tests/negative.sh`).
+There is no `drift.sh`: `install.sh` creates nothing outside `manifests/`.
 
 ## What has gone wrong before
 
-- **The upgrade to 26.10.0 (P4-10), cert-manager 1.21.2:** its
-  `cert-manager-tokenrequest` Role and RoleBinding left the release; with
-  pruning off they stayed on `platform-test` until deleted by hand, which
-  `up` reports.
-
-- **Its GitOps uninstall left the six CRDs** (found with Istio's, P4-2).
-  Upstream marks them `helm.sh/resource-policy: keep`, which Argo CD
-  honours, so deleting the Application kept them; `hl_app_uninstall` now
-  deletes what Argo CD keeps.
+- **The first `install.sh` here waited ten minutes and then went on as if
+  nothing had happened** (2026-12-02, on `test`). It handed the whole
+  manifest to `hl_crds_established`, which asks every object in it whether
+  it is Established, and only a CRD ever is. The six CRDs are named now.
+- **In the multi-user stack, an upgrade left objects behind** (1.21.2
+  dropped the `cert-manager-tokenrequest` Role and RoleBinding; nothing
+  pruned them). `hl up` applies and never prunes, so a bump that removes an
+  object needs that object deleted by hand: compare the old and new
+  `manifests/01-cert-manager.yaml`.
+- **Upstream marks its CRDs `helm.sh/resource-policy: keep`.** Only Helm and
+  Argo CD read that; `uninstall.sh` uses `kubectl delete` and does remove
+  them.

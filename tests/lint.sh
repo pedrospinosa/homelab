@@ -52,27 +52,10 @@ hl_check "shellcheck $SHELLCHECK_VERSION on every script" shellcheck_all
 
 # --- 2. kubeconform ----------------------------------------------------------
 
-# Each component against the Kubernetes its profiles run: the platform
-# profiles' (TOOLS=platform) for the components they list, the standalone
-# profiles' for the rest.
+# Every committed manifest, against the Kubernetes the clusters run.
 k8s_of() { local v="${1#*:v}"; printf '%s\n' "${v%%@*}"; }
 k8s_version="$(k8s_of "$KIND_NODE_IMAGE")"
-platform_k8s="$(k8s_of "$PLATFORM_KIND_NODE_IMAGE")"
-platform_components=" $(for p in $(hl_profiles); do
-  if grep -q '^TOOLS=platform' "profiles/$p.env"; then sed -n 's/^COMPONENTS="\(.*\)"$/\1/p' "profiles/$p.env"; fi
-done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
 grep -E '^components/[^/]+/manifests/.*\.yaml$' "$tmp/files" > "$tmp/manifests" || true
-: > "$tmp/manifests-standalone"; : > "$tmp/manifests-platform"
-standalone_components=" $(for p in $(hl_profiles); do
-  if ! grep -q '^TOOLS=platform' "profiles/$p.env"; then sed -n 's/^COMPONENTS="\(.*\)"$/\1/p' "profiles/$p.env"; fi
-done | tr ' ' '\n' | sort -u | tr '\n' ' ')"
-# A component on both kinds of profile is validated against both; one on
-# neither (not installed yet) against the standalone version.
-while read -r f; do
-  c="${f#components/}"; c="${c%%/*}"
-  [[ "$platform_components" == *" $c "* ]] && echo "$f" >> "$tmp/manifests-platform"
-  if [[ "$standalone_components" == *" $c "* || "$platform_components" != *" $c "* ]]; then echo "$f" >> "$tmp/manifests-standalone"; fi
-done < "$tmp/manifests"
 kubeconform_set() {  # list version: validate the manifests in list against that Kubernetes
   [[ -s "$1" ]] || { echo "Summary: no manifests" > "$1.out"; return 0; }
   xargs -a "$1" kubeconform -strict -summary -output text \
@@ -81,15 +64,12 @@ kubeconform_set() {  # list version: validate the manifests in list against that
     -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
     -ignore-missing-schemas >"$1.out" 2>&1
 }
-for set in standalone:"$k8s_version" platform:"$platform_k8s"; do
-  list="$tmp/manifests-${set%%:*}"
-  hl_check "kubeconform on $(wc -l < "$list") ${set%%:*} manifests (Kubernetes ${set#*:})" kubeconform_set "$list" "${set#*:}"
-  if (( HL_LAST_OK )); then
-    printf '      %s\n' "$(tail -1 "$list.out")"
-  else
-    grep -vE ' is valid$' "$list.out" | sed 's/^/      /' | head -40
-  fi
-done
+hl_check "kubeconform on $(wc -l < "$tmp/manifests") manifests (Kubernetes $k8s_version)" kubeconform_set "$tmp/manifests" "$k8s_version"
+if (( HL_LAST_OK )); then
+  printf '      %s\n' "$(tail -1 "$tmp/manifests.out")"
+else
+  grep -vE ' is valid$' "$tmp/manifests.out" | sed 's/^/      /' | head -40
+fi
 
 # --- 3. C3: pins live in versions.env only -------------------------------------
 #
@@ -151,19 +131,16 @@ hl_check "C3: no pin outside versions.env ($(wc -l < "$tmp/needles") pinned stri
 
 python3 -I - "$tmp/files" > "$tmp/secrets.out" <<'PY'
 import sys, yaml
-# C8: upstream KFP ships these with public default credentials. Trainer and
-# JobSet ship their webhook-certificate Secrets empty, for the controllers to
-# fill in, as do Knative Serving's webhooks, and Argo CD its server and
-# notifications Secrets, which it fills itself; they must stay empty.
+# C8: upstream KFP ships these with public default credentials. Trainer,
+# JobSet and KServe ship their webhook-certificate Secrets empty, for the
+# controllers to fill in; they must stay empty.
 CREDENTIAL_ALLOWLIST = {"mlpipeline-minio-artifact", "mysql-secret"}
-TRAINER = ("components/trainer/manifests/", "components/trainer-multi-user/manifests/")
+TRAINER = ("components/trainer/manifests/",)
+# KServe ships one too, which nothing fills: its webhooks serve the
+# certificate cert-manager issues.
 EMPTY_ALLOWLIST = {"jobset-webhook-server-cert": TRAINER,
                    "kubeflow-trainer-webhook-cert": TRAINER,
-                   "webhook-certs": "components/knative-serving/manifests/",
-                   "net-istio-webhook-certs": "components/knative-serving/manifests/",
-                   "kserve-webhook-server-secret": "components/kserve/manifests/",
-                   "argocd-secret": "components/argocd/manifests/",
-                   "argocd-notifications-secret": "components/argocd/manifests/"}
+                   "kserve-webhook-server-secret": ("components/kserve/manifests/",)}
 bad = []
 for path in open(sys.argv[1]).read().split():
     if not path.endswith((".yaml", ".yml", ".tmpl")):
@@ -224,67 +201,26 @@ c5() {
 }
 hl_check "C5: kind template for homelab parses to tests/fixtures/kind-homelab.yaml" c5
 
-# Every profile renders, with exactly one mapping per port it publishes (the
-# gateway counts two), and the platform blocks only where TOOLS=platform.
+# Every profile renders, with exactly one mapping per port it publishes, a
+# control plane and one worker, and the kubelet's image collection.
 profiles_render() {
   local p
   for p in $(hl_profiles); do
     HL_PROFILE="$p" "$HL_ROOT/cluster/render-kind.sh" > "$tmp/kind-$p.yaml" || { echo "$p: does not render"; return 1; }
     # shellcheck source=/dev/null
     ( set -a; source profiles/common.env; source "profiles/$p.env"
-      python3 -I - "$tmp/kind-$p.yaml" "${TOOLS:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" "${GATEWAY_HTTP_PORT:-}" "${GATEWAY_HTTPS_PORT:-}" <<'PY'
+      python3 -I - "$tmp/kind-$p.yaml" "$IMAGE_GC_MAX_AGE" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" <<'PY'
 import sys, yaml
-c = yaml.safe_load(open(sys.argv[1])); tools = sys.argv[2]; want = sorted(int(x) for x in sys.argv[3:] if x)
+c = yaml.safe_load(open(sys.argv[1])); age = sys.argv[2]; want = sorted(int(x) for x in sys.argv[3:] if x)
 have = sorted(m["hostPort"] for n in c["nodes"] for m in n.get("extraPortMappings", []))
-plat = ("kubeadmConfigPatches" in c, len(c["nodes"]))
-sys.exit(0 if have == want and plat == ((True, 3) if tools == "platform" else (False, 2)) else 1)
+(kubelet,) = [yaml.safe_load(p) for p in c["kubeadmConfigPatches"]]
+gc = kubelet["kind"] == "KubeletConfiguration" and kubelet["imageMaximumGCAge"] == age and kubelet["imageGCHighThresholdPercent"] < 100
+sys.exit(0 if have == want and len(c["nodes"]) == 2 and gc else 1)
 PY
-    ) || { echo "$p: mappings or platform blocks differ from its profile"; return 1; }
+    ) || { echo "$p: mappings, nodes or the kubelet's image collection differ from its profile"; return 1; }
   done
 }
 hl_check "every profile renders its kind config, one mapping per published port" profiles_render
-
-# The gateway's node ports live in two places, the platform profiles (kind's
-# containerPort, fixed at creation) and the Istio Service's nodePorts
-# (components/istio/render.sh): they must agree, or the host's gateway ports
-# lead nowhere and the fix is a new cluster.
-gateway_nodeports() {
-  local p want
-  want="$(python3 -I -c '
-import sys, yaml
-for d in yaml.safe_load_all(open(sys.argv[1])):
-    if d and d["kind"] == "Service" and d["metadata"]["name"] == "istio-ingressgateway":
-        ports = {p["name"]: p.get("nodePort") for p in d["spec"]["ports"]}
-        print(ports["http2"], ports["https"])' components/istio/manifests/03-istio.yaml)"
-  [[ -n "$want" ]] || { echo "no istio-ingressgateway Service in components/istio/manifests/03-istio.yaml"; return 1; }
-  for p in $(hl_profiles); do
-    # shellcheck source=/dev/null
-    ( set -a; source profiles/common.env; source "profiles/$p.env"
-      [[ "${TOOLS:-}" != platform || "$GATEWAY_NODE_HTTP_PORT $GATEWAY_NODE_HTTPS_PORT" == "$want" ]] ) \
-      || { echo "$p: GATEWAY_NODE_*_PORT differ from the gateway's nodePorts ($want)"; return 1; }
-  done
-}
-hl_check "the platform profiles' gateway node ports are the Istio gateway's nodePorts" gateway_nodeports
-
-# Dex's issuer is each platform profile's PLATFORM_URL/dex (components/dex),
-# and the gateway's dex-jwt RequestAuthentication, rendered by
-# components/oauth2-proxy/render.sh, has one rule per issuer: they must
-# agree, or every Dex token on that cluster is refused.
-dex_issuers() {
-  local have want p
-  have="$(python3 -I -c '
-import sys, yaml
-for d in yaml.safe_load_all(open(sys.argv[1])):
-    if d and d["kind"] == "RequestAuthentication" and d["metadata"]["name"] == "dex-jwt":
-        print("\n".join(sorted(r["issuer"] for r in d["spec"]["jwtRules"])))' components/oauth2-proxy/manifests/04-gateway-auth.yaml)"
-  want="$(for p in $(hl_profiles); do
-    # shellcheck source=/dev/null
-    ( set -a; source profiles/common.env; source "profiles/$p.env"
-      [[ "${TOOLS:-}" == platform ]] && printf '%s/dex\n' "${PLATFORM_URL:?$p sets no PLATFORM_URL}" ) || true
-  done | LC_ALL=C sort -u)"
-  [[ -n "$want" && "$have" == "$want" ]] || { echo "dex-jwt issuers: ${have//$'\n'/ }; profiles: ${want//$'\n'/ }"; return 1; }
-}
-hl_check "the gateway's Dex issuers are the platform profiles' PLATFORM_URL/dex" dex_issuers
 
 # --- 6. profiles don't collide -----------------------------------------------
 
@@ -293,10 +229,8 @@ no_shared_ports() {
   for p in $(hl_profiles); do
     # shellcheck source=/dev/null
     ( set -a; source profiles/common.env; source "profiles/$p.env"
-      # Unquoted on purpose: a profile without gateway ports leaves them out.
-      # An empty port (a platform profile publishes few) is not a collision.
-      # shellcheck disable=SC2086
-      printf '%s\n' "${API_PORT:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" ${GATEWAY_HTTP_PORT:-} ${GATEWAY_HTTPS_PORT:-} )
+      # An empty port (a profile need not publish every one) is not a collision.
+      printf '%s\n' "${API_PORT:-}" "${KFP_UI_PORT:-}" "${S3_PORT:-}" "${PORT_30888:-}" "${ARGO_PORT:-}" )
   done | sed '/^$/d' | sort | uniq -d | grep -q . && return 1
   return 0
 }

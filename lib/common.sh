@@ -43,15 +43,6 @@ hl_load_profile() {
   source "$HL_ROOT/profiles/common.env"
   # shellcheck source=/dev/null
   source "$HL_ROOT/profiles/$p.env"
-  # TOOLS=platform: the kind, node image and kubectl the Kubeflow distribution
-  # is tested on (versions.env), in place of the standalone profiles' ones.
-  if [[ "${TOOLS:-}" == platform ]]; then
-    KIND_VERSION="$PLATFORM_KIND_VERSION" KIND_SHA256="$PLATFORM_KIND_SHA256"
-    KIND_NODE_IMAGE="$PLATFORM_KIND_NODE_IMAGE"
-    KUBECTL_VERSION="$PLATFORM_KUBECTL_VERSION" KUBECTL_SHA256="$PLATFORM_KUBECTL_SHA256"
-  elif [[ -n "${TOOLS:-}" ]]; then
-    set +a; die "Profile '$p': unknown TOOLS='$TOOLS' (empty, or platform)."
-  fi
   set +a
   HL_PROFILE="$p"
   KCTX="kind-$CLUSTER_NAME"
@@ -84,35 +75,135 @@ hl_components() {
   done < "$HL_ROOT/components/ORDER"
 }
 
+# Does the loaded profile install this component?
+hl_installs() { [[ " $COMPONENTS " == *" $1 "* ]]; }
+
+# A component's committed manifests that the loaded profile applies, in order:
+# every manifests/*.yaml, except that one named *.<component>.yaml is only for
+# a profile that installs that component (it names what that component
+# brings), and one named *.no-<component>.yaml only for a profile that does
+# not (it brings what that component would have). `hl diff` and install.sh
+# both go by this list.
+hl_manifests() {
+  local f tag
+  for f in "$HL_ROOT/components/$1"/manifests/*.yaml; do
+    # A component with nothing to apply to a cluster (gc) has no manifests.
+    [[ -e "$f" ]] || continue
+    tag="${f##*/}"; tag="${tag%.yaml}"
+    if [[ "$tag" == *.* ]]; then
+      tag="${tag##*.}"
+      if [[ "$tag" == no-* ]]; then
+        hl_installs "${tag#no-}" && continue
+      else
+        hl_installs "$tag" || continue
+      fi
+    fi
+    printf '%s\n' "$f"
+  done
+}
+
+# What a component needs beside it: components/<name>/requires, one need a
+# line, a component's name or alternatives separated by `|` (`kfp |
+# argo-workflows`: a host, either one). hl_requires says, for the loaded
+# profile, every need that no installed component meets, and fails if there is
+# one; `hl up` asks before it touches anything, so a profile that leaves out
+# what a component needs is refused with the reason, not found out halfway
+# through an install.
+hl_requires() {
+  local c line alt met rc=0
+  while read -r c; do
+    [[ -r "$HL_ROOT/components/$c/requires" ]] || continue
+    while read -r line; do
+      line="${line%%#*}"
+      [[ -n "${line//[[:space:]]/}" ]] || continue
+      met=0
+      for alt in ${line//|/ }; do
+        if hl_installs "$alt"; then met=1; fi
+      done
+      if (( ! met )); then
+        alt="$(sed -e 's/[[:space:]]*|[[:space:]]*/ or /g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"$line")"
+        err "profile '$HL_PROFILE' installs $c, which needs $alt beside it (components/$c/requires). Add it to COMPONENTS, or take $c out."
+        rc=1
+      fi
+    done < "$HL_ROOT/components/$c/requires"
+  done < <(hl_components)
+  return "$rc"
+}
+
+# hl_rolled_out NAMESPACE DEPLOYMENT SECONDS: wait until the Deployment has as
+# many pods as it asks for, every one updated to its current spec (which its
+# controller has seen) and available. The test `kubectl rollout status` makes,
+# but without its early exit: rollout status gives up once the Deployment's
+# progressDeadlineSeconds (600 s upstream) pass without progress, which a
+# first install over a slow network reaches while images are still being
+# pulled (seen on the box, 2026-12-02: Kubeflow Pipelines' metadata server
+# took over ten minutes while a second cluster was pulling too, and was fine).
+# Prints why when it gives up.
+hl_rolled_out() {
+  local ns="$1" d="$2" deadline=$(( $(date +%s) + $3 )) s
+  while :; do
+    # A count the status leaves out is zero: a Deployment scaled to zero has
+    # none, and is rolled out.
+    s="$(kc -n "$ns" get deploy "$d" -o json 2>/dev/null \
+      | jq -r '[.metadata.generation, .status.observedGeneration // 0, .spec.replicas // 1, .status.replicas // 0, .status.updatedReplicas // 0, .status.availableReplicas // 0] | map(tostring) | join(" ")' 2>/dev/null || true)"
+    # shellcheck disable=SC2086   # the six numbers, one word each
+    set -- $s
+    if (( $# == 6 )) && [[ "$1" == "$2" && "$3" == "$4" && "$3" == "$5" && "$3" == "$6" ]]; then return 0; fi
+    if (( $(date +%s) >= deadline )); then
+      echo "deployment $d in $ns: generation/observed/replicas/current/updated/available are ${s:-unknown}"
+      return 1
+    fi
+    sleep 5
+  done
+}
+
+# hl_answers URL SECONDS [STATUS]: wait until the host gets STATUS (200 by
+# default) from URL. A Service's node port answers from the host a few
+# seconds after the Service is made, so `up`, which may have just made it,
+# waits for it before it says the component is ready (seen on the box,
+# 2026-12-02: MLflow's recreated NodePort refused the host for some seconds).
+hl_answers() {
+  local url="$1" deadline=$(( $(date +%s) + $2 )) want="${3:-200}" got
+  while :; do
+    got="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null || true)"
+    [[ "$got" == "$want" ]] && return 0
+    (( $(date +%s) < deadline )) || { echo "$url answered ${got:-nothing}, not $want"; return 1; }
+    sleep 3
+  done
+}
+
 # --- kubectl -----------------------------------------------------------------
 
-# kind and kubectl are the profile's versions (TOOLS, above), installed side by
-# side as kind-<version> and kubectl-<version>, so every call in these
-# scripts goes through these two functions and never through whatever `kind`
-# or `kubectl` is first on PATH. They never fetch: recover runs at boot, when
-# the network may be down, and a download there would hang or fail where the
-# journal does not show it. A missing binary is an error that names the fix;
-# `up`, `down`, `render` and `registry-gc` fetch with hl_tool, and hl_need
-# checks up front (it can adopt a matching plain binary, offline).
-hl_tool_bin() { case "$1" in kind) printf '%s\n' "$HL_BIN_DIR/kind-$KIND_VERSION" ;; kubectl) printf '%s\n' "$HL_BIN_DIR/kubectl-$KUBECTL_VERSION" ;; esac; }
+# kind and kubectl are the two in HL_BIN_DIR, whatever else PATH holds: every
+# call in these scripts goes through these two functions, so a `kubectl` that
+# comes earlier on PATH is never the one that runs. They never fetch: recover
+# runs at boot, when the network may be down, and a download there would hang
+# or fail where the journal does not show it. A missing binary is an error
+# that names the fix; `up`, `down`, `render` and `registry-gc` fetch with
+# hl_tool, and hl_need checks up front.
 kind() {
-  local b; b="$(hl_tool_bin kind)"
+  local b="$HL_BIN_DIR/kind"
   [[ -x "$b" ]] || { err "kind $KIND_VERSION is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"; return 127; }
   "$b" "$@"
 }
 kubectl() {
-  local b; b="$(hl_tool_bin kubectl)"
+  local b="$HL_BIN_DIR/kubectl"
   [[ -x "$b" ]] || { err "kubectl $KUBECTL_VERSION is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"; return 127; }
   "$b" "$@"
 }
-# hl_need kind kubectl: each is installed, or is adopted from a plain binary
-# in HL_BIN_DIR whose checksum is the pin, without the network; otherwise die
-# in the calling shell, so no check downstream mistakes it for "no cluster".
+# hl_need kind kubectl: each is in HL_BIN_DIR and its checksum is the pin, so
+# a binary left by an older pin, or put there by hand, is refused rather than
+# run. No network. Otherwise die in the calling shell, so no check downstream
+# mistakes it for "no cluster".
 hl_need() {
-  local t
+  local t v
   for t in "$@"; do
-    [[ -x "$(hl_tool_bin "$t")" ]] || hl_tool_adopt "$t" \
-      || die "$(basename "$(hl_tool_bin "$t")") is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"
+    hl_tool_pinned "$t" && continue
+    case "$t" in kind) v="$KIND_VERSION" ;; kubectl) v="$KUBECTL_VERSION" ;; esac
+    if [[ -x "$HL_BIN_DIR/$t" ]]; then
+      die "$HL_BIN_DIR/$t is not $t $v: run ./hl -p ${HL_PROFILE:-<profile>} up, which replaces it"
+    fi
+    die "$t $v is not installed: run ./hl -p ${HL_PROFILE:-<profile>} up"
   done
 }
 
@@ -168,6 +259,35 @@ hl_merge_kubeconfig() {
 # Docker reads the file from a stopped container too.
 
 HL_NODE_IP_FILE="/kind/homelab-node-ip"
+
+# The Docker network every kind cluster shares, made before kind makes it.
+# kind creates `kind` with an IPv6 subnet it derives from the name and
+# whatever IPv4 subnet Docker picks. Some Docker releases (the hosted runner's
+# on 2026-11-25; not 29.8, which this was written on) give a static address
+# only on a network whose IPv4 subnet was declared when it was created
+# ("user specified IP address is supported only when connecting to networks
+# with user configured subnets"), and pinning a node is a static address: on
+# such a Docker the first `up` of a machine died right after creating its
+# cluster (the hosted runner, 2026-11-25). So the network is made here the
+# way kind makes it (cluster/provider/docker/network.go: bridge, masquerade,
+# the default bridge's MTU, kind's IPv6 subnet for this name, and IPv4 alone
+# where the host has no IPv6), with the IPv4 subnet Docker would have picked
+# declared. kind uses a network of that name as it finds it. One that already
+# exists is left alone: recover.sh says so if it cannot pin on it.
+hl_kind_network() {
+  docker network inspect kind >/dev/null 2>&1 && return 0
+  local probe="hl-subnet-probe-$$" subnet mtu
+  docker network create "$probe" >/dev/null || die "could not ask Docker for a free subnet (docker network create)"
+  subnet="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' "$probe" | grep -v : | head -n 1)"
+  docker network rm "$probe" >/dev/null
+  [[ -n "$subnet" ]] || die "Docker gave the probe network no IPv4 subnet"
+  mtu="$(docker network inspect bridge -f '{{index .Options "com.docker.network.driver.mtu"}}' 2>/dev/null || true)"
+  local opts=(-d bridge -o com.docker.network.bridge.enable_ip_masquerade=true -o "com.docker.network.driver.mtu=${mtu:-1500}" --subnet "$subnet")
+  docker network create "${opts[@]}" --ipv6 --subnet fc00:f853:ccd:e793::/64 kind >/dev/null 2>&1 \
+    || docker network create "${opts[@]}" kind >/dev/null \
+    || die "could not create the Docker network 'kind' on $subnet"
+  ok "Docker network 'kind' created on $subnet (declared, so a node's address can be pinned)"
+}
 
 # Nodes of the profile's cluster, control plane first.
 hl_nodes() {
@@ -304,38 +424,27 @@ hl_require() {
 # --- tools (D12, C2) ---------------------------------------------------------
 #
 # A tool is left alone only when its checksum matches the pin: the binary's
-# own for kind and kubectl (each under its version: kind-<version>), a stamp of
-# the verified archive for the others.
+# own for kind and kubectl, a stamp of the verified archive for the others.
 # So a re-run neither downloads again nor executes anything to ask its
-# version, and a mismatch is never installed.
+# version, and a mismatch is never installed. One that does not match is
+# replaced: the names in HL_BIN_DIR are these scripts' own.
 
-# The pinned checksum of kind or kubectl for the loaded profile.
-hl_tool_sha() { case "$1" in kind) printf '%s\n' "$KIND_SHA256" ;; kubectl) printf '%s\n' "$KUBECTL_SHA256" ;; esac; }
-
-# hl_tool_adopt kind|kubectl: install the versioned binary from the plain one
-# already in HL_BIN_DIR (the name before versions were kept apart) when its
-# checksum is the pin. No network; 1 when there is nothing to adopt.
-hl_tool_adopt() {
-  local name="$1" bin plain sha
-  bin="$(hl_tool_bin "$name")" plain="$HL_BIN_DIR/$name" sha="$(hl_tool_sha "$name")"
-  [[ -n "$bin" && -x "$plain" && "$(sha256sum < "$plain" | cut -d' ' -f1)" == "$sha" ]] || return 1
-  install -m 755 "$plain" "$bin.tmp.$$" && mv -f "$bin.tmp.$$" "$bin"
+# hl_tool_pinned kind|kubectl: the binary in HL_BIN_DIR is the pinned one.
+hl_tool_pinned() {
+  local bin="$HL_BIN_DIR/$1" sha
+  case "$1" in kind) sha="$KIND_SHA256" ;; kubectl) sha="$KUBECTL_SHA256" ;; *) return 1 ;; esac
+  [[ -x "$bin" && "$(sha256sum < "$bin" | cut -d' ' -f1)" == "$sha" ]]
 }
 
 hl_tool() {
   local name="$1" url sha member="" bin stamp tmp
   bin="$HL_BIN_DIR/$name"
-  # kind and kubectl differ per profile (TOOLS), so they live under their
-  # version; the kind() and kubectl() functions above call them by it.
-  case "$name" in kind) bin+="-$KIND_VERSION" ;; kubectl) bin+="-$KUBECTL_VERSION" ;; esac
   stamp="$HL_BIN_DIR/.hl-$name.sha256"
   case "$name" in
     kind)        url="https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
                  sha="$KIND_SHA256" ;;
     kubectl)     url="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
                  sha="$KUBECTL_SHA256" ;;
-    kustomize)   url="https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
-                 sha="$KUSTOMIZE_SHA256"; member="kustomize" ;;
     helm)        url="https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
                  sha="$HELM_SHA256"; member="linux-amd64/helm" ;;
     kubeconform) url="https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
@@ -348,10 +457,7 @@ hl_tool() {
     if [[ -z "$member" && "$(sha256sum < "$bin" | cut -d' ' -f1)" == "$sha" ]]; then return 0; fi
     if [[ -n "$member" && "$(cat "$stamp" 2>/dev/null)" == "$sha" ]]; then return 0; fi
   fi
-  if [[ "$name" == kind || "$name" == kubectl ]] && hl_tool_adopt "$name"; then
-    ok "$name: adopted the matching $HL_BIN_DIR/$name"
-    return 0
-  fi
+  if [[ -e "$bin" ]]; then info "$bin is not the pinned $name: replacing it"; fi
   info "fetching $name into $HL_BIN_DIR"
   mkdir -p "$HL_BIN_DIR"
   tmp="$(mktemp -d)"
@@ -448,317 +554,3 @@ hl_can() { local sa="$1"; shift; [[ "$(kc auth can-i "$@" --as="$sa" 2>/dev/null
 # The refusal itself: `no`, not a failed request. `hl_refused hl_can` would
 # also pass on an API error.
 hl_cannot() { local sa="$1"; shift; [[ "$(kc auth can-i "$@" --as="$sa" 2>/dev/null)" == no ]]; }
-
-# --- the Kubeflow distribution (P4) --------------------------------------------
-#
-# hl_kubeflow_dist: print a checkout of kubeflow/manifests at
-# KUBEFLOW_DIST_VERSION, cloned once into the cache and refused unless HEAD is
-# KUBEFLOW_DIST_COMMIT. Render scripts build its kustomizations from there.
-hl_kubeflow_dist() {
-  local d="$HL_CACHE_DIR/kubeflow-manifests-$KUBEFLOW_DIST_VERSION" head
-  if [[ ! -d "$d/.git" ]]; then
-    mkdir -p "$HL_CACHE_DIR"
-    rm -rf "$d.tmp.$$"
-    git -c advice.detachedHead=false clone -q --depth 1 --branch "$KUBEFLOW_DIST_VERSION" https://github.com/kubeflow/manifests.git "$d.tmp.$$" >&2 \
-      || { rm -rf "$d.tmp.$$"; die "could not clone kubeflow/manifests at $KUBEFLOW_DIST_VERSION"; }
-    mv "$d.tmp.$$" "$d"
-  fi
-  head="$(git -C "$d" rev-parse HEAD)"
-  [[ "$head" == "$KUBEFLOW_DIST_COMMIT" ]] \
-    || die "kubeflow/manifests at $KUBEFLOW_DIST_VERSION is $head, not KUBEFLOW_DIST_COMMIT ($KUBEFLOW_DIST_COMMIT): the tag moved, or the cache is stale ($d)"
-  [[ -z "$(git -C "$d" status --porcelain)" ]] \
-    || die "the kubeflow/manifests checkout at $d has local changes; delete it and render again"
-  printf '%s\n' "$d"
-}
-
-# --- GitOps (P4-12 to P4-15, C13) ------------------------------------------------
-#
-# On a profile with GITOPS=1, Argo CD applies each component (but itself):
-# its install.sh creates the component's Secrets, then hl_app_install
-# applies a generated Application and, on an auto-sync profile, waits until
-# Argo CD has synced this commit and finds it healthy. The Applications are
-# generated here, from components/ORDER and the profile, never committed, so
-# the install order still has one source (C6). A component whose Secrets live
-# in its own namespace applies that namespace's file itself first
-# (hl_apply -f manifests/01-namespace.yaml): Argo CD would create it only
-# later, and owning it alongside Argo CD is harmless (same fields).
-
-hl_gitops() { [[ "${GITOPS:-0}" == 1 ]]; }
-
-# The git branch Argo CD follows: the profile's GITOPS_REVISION, or, when that
-# is empty, the branch this checkout is on (platform-test follows the branch
-# under test, P4-15). HL_GITOPS_REVISION overrides both.
-hl_gitops_revision() {
-  local r="${HL_GITOPS_REVISION:-${GITOPS_REVISION:-}}"
-  if [[ -z "$r" ]]; then
-    r="$(git -C "$HL_ROOT" symbolic-ref --quiet --short HEAD)" \
-      || die "gitops: this checkout is on no branch; Argo CD follows a branch"
-  fi
-  printf '%s\n' "$r"
-}
-
-# GITOPS_REPO_URL in the HTTPS form this box reads with its own git login.
-hl_gitops_https() { local u="${GITOPS_REPO_URL#git@github.com:}"; printf 'https://github.com/%s\n' "${u#https://github.com/}"; }
-
-# hl_gitops_remote BRANCH: the commit BRANCH is at on GitHub, in the
-# repository Argo CD reads (GITOPS_REPO_URL, not `origin`, which may be a
-# fork); empty when there is no such branch. Returns 2 when GitHub cannot be
-# asked. Never prompts for a password, never waits more than 30 s.
-hl_gitops_remote() {
-  local out
-  out="$(GIT_TERMINAL_PROMPT=0 timeout 30 git -C "$HL_ROOT" ls-remote "$(hl_gitops_https)" "refs/heads/$1" 2>/dev/null)" || return 2
-  printf '%s\n' "${out%%$'\t'*}"
-}
-
-# The commit Argo CD will apply, which must be this checkout's: Argo CD reads
-# GitHub, not this disk, so an unpushed or diverged branch would apply
-# something other than what was tested here.
-hl_gitops_commit() {
-  local rev="$1" local_c remote_c rc=0
-  local_c="$(git -C "$HL_ROOT" rev-parse HEAD)"
-  remote_c="$(hl_gitops_remote "$rev")" || rc=$?
-  (( rc == 0 )) || die "gitops: cannot ask GitHub where $rev is ($(hl_gitops_https)); check the network and this box's git login"
-  [[ -n "$remote_c" ]] || die "gitops: branch $rev is not on GitHub; push it, Argo CD reads from there"
-  [[ "$remote_c" == "$local_c" ]] \
-    || die "gitops: $rev is ${remote_c:0:12} on GitHub, this checkout is ${local_c:0:12}; push (or pull) first"
-  [[ -z "$(git -C "$HL_ROOT" status --porcelain -- components/)" ]] \
-    || die "gitops: uncommitted changes under components/; Argo CD would not see them"
-  printf '%s\n' "$remote_c"
-}
-
-# The Application for component C at branch REV.
-hl_app_yaml() {
-  local c="$1" rev="$2" wave
-  wave="$(grep -v -E '^\s*(#|$)' "$HL_ROOT/components/ORDER" | grep -n -x "$c" | cut -d: -f1)"
-  [[ -n "$wave" ]] || die "gitops: $c is not in components/ORDER"
-  cat <<APP
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: $c
-  namespace: argocd
-  labels:
-    app.kubernetes.io/part-of: homelab
-  annotations:
-    # Its place in components/ORDER. Argo CD reads waves only on resources
-    # inside an Application, so this orders nothing by itself today: on an
-    # auto-sync profile hl up installs in ORDER and waits for each; on a
-    # manual one the syncs go in ORDER. It is ready for a parent Application.
-    argocd.argoproj.io/sync-wave: "$wave"
-  # Deleting the Application deletes what it applied: that is uninstall (C13).
-  finalizers:
-  - resources-finalizer.argocd.argoproj.io/foreground
-spec:
-  project: default
-  source:
-    repoURL: "$GITOPS_REPO_URL"
-    targetRevision: "$rev"
-    path: "components/$c/manifests"
-  destination:
-    server: https://kubernetes.default.svc
-  syncPolicy:
-APP
-  if [[ "${GITOPS_AUTOSYNC:-0}" == 1 ]]; then
-    # Pruning off at first (P4-13): an object dropped from git stays until
-    # someone removes it on purpose.
-    printf '    automated:\n      prune: false\n      selfHeal: true\n'
-  fi
-  # A failed sync is retried with backoff: the ClusterIssuer, say, can be
-  # refused while its webhook's certificate is still being injected.
-  printf '    retry:\n      limit: 5\n      backoff:\n        duration: 10s\n        factor: 2\n        maxDuration: 3m\n'
-  printf '    syncOptions:\n    - ServerSideApply=true\n'
-}
-
-# hl_app_json C: the Application as JSON. Returns 1 when there is none, 2 when
-# the cluster cannot be asked.
-hl_app_json() {
-  local out ef rc=0
-  ef="$(mktemp)"
-  out="$(kc -n argocd get applications.argoproj.io "$1" -o json 2>"$ef")" || rc=$?
-  if (( rc == 0 )); then rm -f "$ef"; printf '%s\n' "$out"; return 0; fi
-  if grep -q NotFound "$ef"; then rm -f "$ef"; return 1; fi
-  rm -f "$ef"; return 2
-}
-
-# "sync health revision" of C's Application; empty when there is none.
-hl_app_status() {
-  local j rc=0
-  j="$(hl_app_json "$1")" || rc=$?
-  (( rc == 1 )) && return 0
-  (( rc == 0 )) || return 2
-  jq -r '"\(.status.sync.status // "") \(.status.health.status // "") \(.status.sync.revision // "")"' <<<"$j"
-}
-
-# hl_app_spec_ok C: C's Application is the one this profile would generate:
-# same repository, branch and path, auto-sync and pruning as the profile says.
-# A change made in Argo CD's UI (auto-sync turned on for platform, another
-# branch) is drift, not a new truth. Prints what differs.
-hl_app_spec_ok() {
-  local j want_auto
-  j="$(hl_app_json "$1")" || { echo "no Application $1"; return 1; }
-  want_auto=false; [[ "${GITOPS_AUTOSYNC:-0}" == 1 ]] && want_auto=true
-  jq -r --arg repo "$GITOPS_REPO_URL" --arg rev "$(hl_gitops_revision)" --arg path "components/$1/manifests" --argjson auto "$want_auto" '
-    [ (if .spec.source.repoURL != $repo then "repoURL \(.spec.source.repoURL)" else empty end),
-      (if .spec.source.targetRevision != $rev then "targetRevision \(.spec.source.targetRevision), want \($rev)" else empty end),
-      (if .spec.source.path != $path then "path \(.spec.source.path)" else empty end),
-      (if (.spec.syncPolicy.automated != null) != $auto then "automated sync \(.spec.syncPolicy.automated != null), want \($auto)" else empty end),
-      (if (.spec.syncPolicy.automated.prune // false) then "pruning on" else empty end) ] | .[]' <<<"$j" | grep . && return 1
-  return 0
-}
-
-# hl_app_synced C: C's Application is synced at the commit its own branch
-# (.spec.source.targetRevision) is at on GitHub now, and healthy. For
-# verify.sh and hl diff: read-only. 0 yes, 1 no, 2 GitHub or the cluster
-# cannot be asked.
-hl_app_synced() {
-  local j rev commit rc=0
-  j="$(hl_app_json "$1")" || rc=$?
-  (( rc == 0 )) || return "$(( rc == 1 ? 1 : 2 ))"
-  rev="$(jq -r '.spec.source.targetRevision' <<<"$j")"
-  commit="$(hl_gitops_remote "$rev")" || return 2
-  [[ -n "$commit" && "$(jq -r '"\(.status.sync.status) \(.status.health.status) \(.status.sync.revision)"' <<<"$j")" == "Synced Healthy $commit" ]]
-}
-
-# hl_app_install C: apply C's Application; on an auto-sync profile, wait until
-# Argo CD has synced this checkout's commit and C is healthy, and stop early,
-# saying why, when that cannot happen. On a manual profile, report and leave
-# the sync to a person (P4-15).
-hl_app_install() {
-  local c="$1" rev commit st j rc=0 i orphans o phase op_rev before now
-  rev="$(hl_gitops_revision)"
-  commit="$(hl_gitops_commit "$rev")"
-  j="$(hl_app_json "$c")" || rc=$?
-  (( rc != 2 )) || die "gitops: cannot read Application $c"
-  if (( rc == 0 )) && [[ "$(jq -r '.metadata.deletionTimestamp // ""' <<<"$j")" != "" ]]; then
-    die "gitops: Application $c is being deleted (is Argo CD's controller running?); wait for it to go, then run up again"
-  fi
-  hl_app_yaml "$c" "$rev" | hl_apply -f - >/dev/null
-  kc -n argocd annotate applications.argoproj.io "$c" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
-  if [[ "${GITOPS_AUTOSYNC:-0}" != 1 ]]; then
-    st="$(hl_app_status "$c")"
-    info "$c: Application applied at $rev, NOT synced (${st:-not compared yet}): $GITOPS_SYNC_HINT"
-    return 0
-  fi
-  # A sync of this commit that already failed is not retried by Argo CD on its
-  # own; start a fresh one.
-  j="$(hl_app_json "$c")"
-  before="$(jq -r '.status.operationState.startedAt // ""' <<<"$j")"
-  phase="$(jq -r '.status.operationState.phase // ""' <<<"$j")"
-  op_rev="$(jq -r '.status.operationState.syncResult.revision // .status.operationState.operation.sync.revision // ""' <<<"$j")"
-  if [[ "$op_rev" == "$commit" && ( "$phase" == Failed || "$phase" == Error ) ]]; then
-    info "$c: the last sync of ${commit:0:12} failed; starting another"
-    kc -n argocd patch applications.argoproj.io "$c" --type merge \
-      -p "{\"operation\":{\"initiatedBy\":{\"username\":\"hl\"},\"sync\":{\"revision\":\"$commit\",\"syncOptions\":[\"ServerSideApply=true\"]}}}" >/dev/null
-  fi
-  for (( i = 0; i < 180; i++ )); do
-    j="$(hl_app_json "$c")" || { sleep 5; continue; }
-    st="$(jq -r '"\(.status.sync.status // "") \(.status.health.status // "") \(.status.sync.revision // "")"' <<<"$j")"
-    [[ "$st" == "Synced Healthy $commit" ]] && { ok "$c: synced by Argo CD at ${commit:0:12}, healthy"; return 0; }
-    # A sync of this commit that ran out of retries.
-    phase="$(jq -r '.status.operationState.phase // ""' <<<"$j")"
-    now="$(jq -r '.status.operationState.startedAt // ""' <<<"$j")"
-    op_rev="$(jq -r '.status.operationState.syncResult.revision // .status.operationState.operation.sync.revision // ""' <<<"$j")"
-    if [[ "$now" != "$before" && "$op_rev" == "$commit" && ( "$phase" == Failed || "$phase" == Error ) ]]; then
-      err "$c: Argo CD's sync of ${commit:0:12} failed after its retries: $(jq -r '.status.operationState.message // ""' <<<"$j")"
-      jq -r '.status.operationState.syncResult.resources[]? | select(.status != "Synced") | "      \(.kind)/\(.name): \(.message)"' <<<"$j" >&2
-      return 1
-    fi
-    # Pruning is off (P4-13): what git no longer has stays, and keeps the
-    # Application OutOfSync. Once that is all that is left at this commit,
-    # waiting cannot help; say what to remove, on purpose.
-    if [[ "$st" == "OutOfSync "*" $commit" ]]; then
-      orphans="$(jq -r '
-        [.status.resources[]? | select(.status == "OutOfSync")] as $o
-        | if ($o | length) > 0 and ($o | all(.requiresPruning == true))
-          then $o[] | "\(.kind)/\(.namespace // "")/\(.name)" else empty end' <<<"$j")"
-      if [[ -n "$orphans" ]]; then
-        err "$c: synced at ${commit:0:12}, but these are no longer in git and pruning is off; delete them on purpose:"
-        while IFS= read -r o; do printf '      %s\n' "$o" >&2; done <<<"$orphans"
-        return 1
-      fi
-    fi
-    sleep 5
-  done
-  err "$c: Argo CD did not sync ${commit:0:12} healthy in 15 min (now: ${st:-no status})"
-  jq -r '.status.conditions[]? | "      \(.type): \(.message)"' <<<"$j" >&2 || true
-  return 1
-}
-
-# hl_users: the emails on the list of who may log in (HL_USERS, P4-3), one
-# per line, as written (a Profile names its owner exactly as Dex reports the
-# email, so case is kept), in the file's order; blank lines and # comments
-# skipped. Fails, naming the line, on anything that is not one email, on a
-# duplicate (in any case), or on an empty list; never prints the list on
-# error.
-hl_users() {
-  [[ -r "$HL_USERS" ]] || { err "no list of who may log in at $HL_USERS (P4-3; see profiles/users.example)"; return 1; }
-  python3 -I - "$HL_USERS" <<'PY'
-import re, sys
-seen, out = set(), []
-for n, line in enumerate(open(sys.argv[1]), 1):
-    e = line.split("#", 1)[0].strip()
-    if not e:
-        continue
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
-        sys.exit(f"{sys.argv[1]}:{n}: not one email address")
-    if e.lower() in seen:
-        sys.exit(f"{sys.argv[1]}:{n}: listed twice")
-    seen.add(e.lower()); out.append(e)
-if not out:
-    sys.exit(f"{sys.argv[1]}: nobody is listed")
-print("\n".join(out))
-PY
-}
-
-# hl_apps_after C: the components after C in this profile's install order
-# that have an Application, one per line. Exit 2 when one cannot be read, so
-# an error never reads as "none". For an uninstall that later components
-# depend on.
-hl_apps_after() {
-  local c after=0 rc
-  for c in $(hl_components); do
-    if (( after )); then
-      rc=0; hl_app_json "$c" >/dev/null || rc=$?
-      (( rc == 0 )) && printf '%s\n' "$c"
-      (( rc <= 1 )) || { err "gitops: cannot read Application $c"; return 2; }
-    fi
-    [[ "$c" == "$1" ]] && after=1
-  done
-  return 0
-}
-
-# hl_app_uninstall C: delete C's Application, which deletes what it applied
-# (its finalizer), and wait until it is gone (C13). Refused while Argo CD's
-# controller is not running: the finalizer would never run. Argo CD keeps
-# what is marked to survive its Application (`helm.sh/resource-policy: keep`,
-# which upstream charts put on their CRDs, and `Delete=false`), so that
-# deleting an Application by hand cannot take every custom resource or a
-# shared namespace with it; uninstall removes those itself, from the
-# component's own manifests, so it still removes all that install added.
-hl_app_uninstall() {
-  local rc=0 kept
-  hl_require python3-yaml
-  hl_app_json "$1" >/dev/null || rc=$?
-  if (( rc == 0 )); then
-    [[ "$(kc -n argocd get statefulset argocd-application-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" -ge 1 ]] \
-      || die "gitops: Argo CD's application controller is not running; deleting $1 now would leave it stuck"
-    kc -n argocd delete applications.argoproj.io "$1" --wait=true --timeout=600s >/dev/null
-  elif (( rc != 1 )); then
-    die "gitops: cannot read Application $1"
-  fi
-  kept="$(mktemp)"
-  python3 -I - "$HL_ROOT/components/$1/manifests" > "$kept" <<'PY'
-import glob, sys, yaml
-docs = []
-for f in sorted(glob.glob(f"{sys.argv[1]}/*.yaml")):
-    for d in yaml.safe_load_all(open(f)):
-        a = (d or {}).get("metadata", {}).get("annotations") or {}
-        if a.get("helm.sh/resource-policy") == "keep" or "Delete=false" in a.get("argocd.argoproj.io/sync-options", ""):
-            docs.append(d)
-print(yaml.safe_dump_all(docs, sort_keys=False), end="")
-PY
-  if [[ -s "$kept" ]]; then
-    kc delete --ignore-not-found --timeout=300s -f "$kept" >/dev/null || { rm -f "$kept"; die "gitops: could not delete what Argo CD kept of $1"; }
-  fi
-  rm -f "$kept"
-}

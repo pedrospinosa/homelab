@@ -57,6 +57,16 @@ hl_check "NodePort seaweedfs-s3-nodeport is 30333" nodeport_is seaweedfs-s3-node
 hl_check "Service object-store aliases seaweedfs" \
   test "$(kc -n "$ns" get svc object-store -o jsonpath='{.spec.externalName}')" = "seaweedfs.${ns}.svc.cluster.local"
 hl_check "Secret axl-object-store has its five keys" secret_has_keys
+hl_check "Secret ml-pipeline-ui-tensorboard-proxy has the UI's signing key" \
+  test -n "$(kc -n "$ns" get secret ml-pipeline-ui-tensorboard-proxy -o jsonpath='{.data.signing-secret}' 2>/dev/null || true)"
+# A step's retries are its own: no default retryStrategy for every template
+# (kustomize/namespaced, the workflowDefaults patch).
+no_template_defaults() {
+  local d
+  d="$(kc -n "$ns" get configmap workflow-controller-configmap -o jsonpath='{.data.workflowDefaults}')" || return 1
+  [[ -n "$d" && "$d" != *templateDefaults* && "$d" != *retryStrategy* ]]
+}
+hl_check "the workflow controller gives templates no default retryStrategy" no_template_defaults
 
 # What a step pod's executor needs, per KFP's pipeline-runner Role, which
 # workflow-runner is bound to. The API server creates workflows; steps don't.
@@ -73,7 +83,10 @@ if (( smoke )); then
   name="hl-smoke-kfp-$(date +%s)"
   cleanup() { kc -n "$ns" delete workflow "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
   trap cleanup EXIT
-  image="localhost:${REGISTRY_PORT}/dagship-runner:${DAGSHIP_VERSION}"
+  # Any image with an S3 client will do: this proves the ServiceAccount, the
+  # Secret and the store, not a runner. SMOKE_KUBECTL_IMAGE carries the AWS
+  # CLI. Every \$ below is the pod's shell's; $name and $SMOKE_KUBECTL_IMAGE
+  # are filled in here.
   kc -n "$ns" create -f - >/dev/null <<WF
 apiVersion: argoproj.io/v1alpha1
 kind: Workflow
@@ -89,23 +102,33 @@ spec:
   templates:
   - name: roundtrip
     container:
-      image: $image
+      image: $SMOKE_KUBECTL_IMAGE
       envFrom:
       - secretRef:
           name: axl-object-store
-      command: [python, -c]
+      command: [sh, -c]
       args:
       - |
-        import os, boto3
-        s3 = boto3.client("s3")
-        key = "hl-smoke/$name"
-        s3.put_object(Bucket=os.environ["S3_BUCKET"], Key=key, Body=b"ok")
-        assert s3.get_object(Bucket=os.environ["S3_BUCKET"], Key=key)["Body"].read() == b"ok"
-        s3.delete_object(Bucket=os.environ["S3_BUCKET"], Key=key)
-        print("roundtrip ok")
+        set -eu
+        aws configure set default.s3.addressing_style path
+        s3() { aws --endpoint-url "\$AWS_ENDPOINT_URL" --region "\$AWS_REGION" s3 "\$@"; }
+        key="s3://\$S3_BUCKET/hl-smoke/$name"
+        printf ok | s3 cp - "\$key"
+        [ "\$(s3 cp "\$key" -)" = ok ]
+        s3 rm "\$key"
+        echo "roundtrip ok"
 WF
   hl_check "smoke: Argo Workflow as workflow-runner round-trips an object" \
     kc -n "$ns" wait "workflow/$name" --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s
+  # The wait only says it timed out: say what the Workflow and its pod did.
+  if (( ! HL_LAST_OK )); then
+    {
+      echo "workflow: $(kc -n "$ns" get workflow "$name" -o jsonpath='{.status.phase} {.status.message}' 2>&1)"
+      kc -n "$ns" get pods -l "workflows.argoproj.io/workflow=$name" -o wide 2>&1
+      kc -n "$ns" get events --sort-by=.lastTimestamp 2>&1 | grep -F "$name" | tail -n 15
+      kc -n "$ns" logs -l "workflows.argoproj.io/workflow=$name" --all-containers --tail=30 2>&1
+    } | sed 's/^/      /' || true
+  fi
 fi
 
 hl_verify_done

@@ -1,0 +1,8 @@
+# Written by components/gc/install.sh. A template: ${HL_ROOT} is this
+# checkout, ${GC_OLDER_THAN_DAYS} from profiles/common.env.
+[Unit]
+Description=homelab: remove what the clusters left on this host (hl prune --apply)
+
+[Service]
+Type=oneshot
+ExecStart=${HL_ROOT}/hl prune --apply --older-than ${GC_OLDER_THAN_DAYS}

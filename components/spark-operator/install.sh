@@ -20,9 +20,9 @@ hl_crds_established crd/sparkapplications.sparkoperator.k8s.io crd/scheduledspar
   crd/sparkconnects.sparkoperator.k8s.io || die "spark-operator: its CRDs were not established in 2 min"
 
 hl_apply -f "$m/03-operator.yaml" >/dev/null
-kc -n spark-operator rollout status deploy/spark-operator-controller --timeout=300s >/dev/null
-kc -n spark-operator rollout status deploy/spark-operator-webhook --timeout=300s >/dev/null
+hl_rolled_out spark-operator "spark-operator-controller" 300 >&2
+hl_rolled_out spark-operator "spark-operator-webhook" 300 >&2
 ok "spark-operator: controller and webhook ready"
 
 hl_apply -f "$m/04-submitter.yaml" >/dev/null
-ok "spark-operator: pipeline-runner may submit SparkApplications in $KFP_NAMESPACE"
+ok "spark-operator: pipeline-runner and workflow-runner may submit SparkApplications in $KFP_NAMESPACE"

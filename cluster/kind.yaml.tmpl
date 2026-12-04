@@ -4,12 +4,8 @@
 # name, the node image and the host ports, and nothing else. Rendered with the
 # `homelab` profile it parses to exactly the file the live cluster was
 # created from (C5, checked by tests/lint.sh against
-# tests/fixtures/kind-homelab.yaml). Three additions, all decided by the
-# profile: the 80/443 block between the hl:gateway markers is dropped for a
-# profile with no gateway ports; any other mapping whose host port the
-# profile sets empty is dropped (the platform profiles publish only the API
-# server and the gateway); and the blocks between the hl:platform markers are
-# kept only for TOOLS=platform, which also chooses the node image.
+# tests/fixtures/kind-homelab.yaml). One more thing is decided by the
+# profile: a mapping whose host port the profile sets empty is dropped.
 #
 # Everything in this file is a CREATE-TIME decision. kind cannot add nodes,
 # port mappings or API-server settings to a running cluster
@@ -42,32 +38,21 @@ networking:
   # the admin credential is never on a LAN port.
   apiServerPort: ${API_PORT}
 
-# hl:platform-begin
-# The platform profiles only: what Kubeflow's own kind config sets at the
-# pinned distribution tag (tests/install_KinD_create_KinD_cluster_install_
-# kustomize.sh). The API server issues service-account tokens as
-# https://kubernetes.default.svc, which the distribution's oauth2-proxy and
-# Istio expect of in-cluster tokens (projected volumes, M2M). And the
-# DenyServiceExternalIPs admission plugin (CVE-2020-8554): a Service's
-# externalIPs would let anyone who may create Services, as a Profile's
-# editors may, take traffic meant for any address; nothing here uses them.
-# kubeadm's own list is NodeRestriction, so it is named too. Create-time,
-# like everything here, so it is matched from the start.
+# The kubelet collects images nothing runs any more. kind turns that off
+# (imageGCHighThresholdPercent: 100), so every image a node ever pulled stayed
+# for the life of the cluster: by 2026-12-02 four clusters held 230 GB, about
+# 85% of it images no container used. An image unused for IMAGE_GC_MAX_AGE
+# (profiles/common.env) is removed, and all unused ones once the disk the
+# nodes share with the host passes 85%, until it is back under 75%. A pod that
+# needs a removed image again pulls it again. Create-time, like everything
+# here: an existing cluster keeps the kubelet configuration it was made with.
 kubeadmConfigPatches:
 - |
-  apiVersion: kubeadm.k8s.io/v1beta4
-  kind: ClusterConfiguration
-  metadata:
-    name: config
-  apiServer:
-    extraArgs:
-    - name: service-account-issuer
-      value: https://kubernetes.default.svc
-    - name: service-account-signing-key-file
-      value: /etc/kubernetes/pki/sa.key
-    - name: enable-admission-plugins
-      value: NodeRestriction,DenyServiceExternalIPs
-# hl:platform-end
+  apiVersion: kubelet.config.k8s.io/v1beta1
+  kind: KubeletConfiguration
+  imageMaximumGCAge: ${IMAGE_GC_MAX_AGE}
+  imageGCHighThresholdPercent: 85
+  imageGCLowThresholdPercent: 75
 
 # Both nodes run KIND_NODE_IMAGE from versions.env: the image the pinned kind
 # was released with. kind requires the digest, not just the tag, to guarantee
@@ -128,33 +113,6 @@ nodes:
     hostPort: ${PORT_30888}
     listenAddress: "0.0.0.0"
     protocol: TCP
-  # hl:gateway-begin
-  # An ingress controller, for whatever fronts KServe / Model Registry later.
-  # ingress-nginx's kind manifest binds hostPort 80/443 on the ingress-ready
-  # node, so these are plain hostPort passthroughs, not NodePorts. Nothing on
-  # the host listens on 80 or 443 today (only sshd and the stub resolver).
-  #
-  # Note these are bound from cluster creation, not from when an ingress is
-  # installed: kind publishes every mapping on the node container, so the host
-  # gives them up with nothing behind them. Accepted deliberately — a host-level
-  # reverse proxy is an alternative to a cluster ingress, not a companion, and
-  # adding the ingress later without these would cost a full rebuild.
-  # docs/kind.md has the trade in full, including the 8000/8443 middle path.
-  #
-  # The node-side ports are GATEWAY_NODE_HTTP_PORT and GATEWAY_NODE_HTTPS_PORT
-  # (profiles/common.env: 80 and 443, as above). The platform profiles map to
-  # NodePorts 30008 and 30043 instead: their Istio gateway is a NodePort
-  # Service there, since istio-system enforces the restricted Pod Security
-  # standard, which forbids a pod's hostPort (docs/kind.md).
-  - containerPort: ${GATEWAY_NODE_HTTP_PORT}
-    hostPort: ${GATEWAY_HTTP_PORT}
-    listenAddress: "0.0.0.0"
-    protocol: TCP
-  - containerPort: ${GATEWAY_NODE_HTTPS_PORT}
-    hostPort: ${GATEWAY_HTTPS_PORT}
-    listenAddress: "0.0.0.0"
-    protocol: TCP
-  # hl:gateway-end
 
 # One worker, not two. Multi-node buys the compiler nothing today, and every
 # node that runs a pod keeps its own copy of every image it pulls (186 MB to
@@ -165,12 +123,6 @@ nodes:
 # assumptions hold. Reasoning in full: docs/kind.md.
 - role: worker
   image: ${KIND_NODE_IMAGE}
-# hl:platform-begin
-# A second worker, as Kubeflow tests its distribution with: the multi-user
-# stack is about ten components and several times the standalone one.
-- role: worker
-  image: ${KIND_NODE_IMAGE}
-# hl:platform-end
 
 # Registry mirror configuration. kind's node images since v0.27.0 already set
 # containerd's registry config_path, so this patch is a no-op on the pinned kind —

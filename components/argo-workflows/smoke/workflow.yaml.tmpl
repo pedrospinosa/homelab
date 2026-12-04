@@ -1,0 +1,51 @@
+# verify.sh --smoke submits this through argo-server's REST API, as
+# workflow-submitter: two steps in the shape dagship compiles to
+# (`serviceAccountName: workflow-runner`, one parameter `dagship-params`), the
+# first writing an output artifact to the default artifact repository, the
+# second reading it back. A template: verify.sh fills in ${KFP_NAMESPACE},
+# ${ARGO_SMOKE_IMAGE} and ${RUN}; every other `$` stays.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: hl-smoke-argo-${RUN}
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  serviceAccountName: workflow-runner
+  entrypoint: main
+  arguments:
+    parameters:
+    - name: dagship-params
+      value: '{"run": "${RUN}"}'
+  templates:
+  - name: main
+    dag:
+      tasks:
+      - name: produce
+        template: produce
+      - name: consume
+        template: consume
+        dependencies: [produce]
+        arguments:
+          artifacts:
+          - name: token
+            from: "{{tasks.produce.outputs.artifacts.token}}"
+  - name: produce
+    container:
+      image: ${ARGO_SMOKE_IMAGE}
+      command: [sh, -c]
+      args: ['echo "hl-smoke ${RUN} {{workflow.parameters.dagship-params}}" > /tmp/token && echo "HL-SMOKE OK: produced"']
+    outputs:
+      artifacts:
+      - name: token
+        path: /tmp/token
+  - name: consume
+    inputs:
+      artifacts:
+      - name: token
+        path: /tmp/token
+    container:
+      image: ${ARGO_SMOKE_IMAGE}
+      command: [sh, -c]
+      args: ['grep -q "hl-smoke ${RUN}" /tmp/token && echo "HL-SMOKE OK: read back $(cat /tmp/token)"']

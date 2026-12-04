@@ -126,9 +126,9 @@ already proven unreliable for object-store traffic.
 | 8080 | 30080 | now | KFP UI server | axl's default endpoint (`AXL_KFP_ENDPOINT=http://localhost:8080`), and the only endpoint that works — see the next doc |
 | 8333 | 30333 | now | seaweedfs S3 | seaweedfs's native S3 port; 9000 is only a MinIO-compatibility alias upstream |
 | 2746 | 32746 | later | `argo-server` | upstream service port; KFP standalone does not ship the server |
+| 52746 (`argo`) | 32746 | now | `argo-server` (`components/argo-workflows`), plain HTTP, client auth | the same NodePort; the `argo` profile is the one that runs it (its S3 is 58333, NodePort 30333; API server 127.0.0.1:56443) |
 | 8888 | 30888 | P3-4 | MLflow (`components/mlflow`) | reserved first for KFP API debugging; given to MLflow, whose UI and API the host reaches here |
 | 80, 443 | 80, 443 | later | ingress controller | ingress-nginx's [kind manifest](https://github.com/kubernetes/ingress-nginx/blob/main/deploy/static/provider/kind/deploy.yaml) binds `hostPort` 80/443 on the node labelled `ingress-ready=true`, which is why the control plane carries that label |
-| 8880, 8443 (`platform`), 18880, 18443 (`platform-test`) | 30008, 30043 | P4-2 | Istio's ingress gateway (`components/istio`) | a NodePort, not a hostPort: see the platform profiles below |
 
 Nothing on the host listens on any of these today; `ss -ltn` shows only
 sshd and the stub resolver.
@@ -183,7 +183,7 @@ Host homelab
     LocalForward 6443 127.0.0.1:6443
 ```
 
-Then `kind get kubeconfig --name homelab` on the box, copied to the laptop,
+Then `./hl kind get kubeconfig --name homelab` on the box, copied to the laptop,
 works as-is while an `ssh homelab` session is open — the server URL is
 already `https://127.0.0.1:6443` and the certificate already covers
 `127.0.0.1`. Exposing the API on the LAN instead would be a create-time
@@ -296,7 +296,7 @@ Host homelab
 Then copy the kubeconfig across, with an `ssh homelab` session open:
 
 ```bash
-ssh homelab 'kind get kubeconfig --name homelab' > ~/.kube/config-homelab
+ssh homelab '~/dev/dagship-io/homelab/hl kind get kubeconfig --name homelab' > ~/.kube/config-homelab
 KUBECONFIG=~/.kube/config-homelab kubectl get nodes
 ```
 
@@ -306,7 +306,7 @@ referenced by path. Merge it into `~/.kube/config` if you prefer a context to
 a separate file. Re-copy after any `down.sh && up.sh`, since the client
 certificate is regenerated with the cluster.
 
-`kind get kubeconfig` needs Docker access, so run it as a user in the
+`hl kind get kubeconfig` needs Docker access, so run it as a user in the
 `docker` group.
 
 ### Pushing images
@@ -386,7 +386,9 @@ itself: when `t2-wifi-repair` cannot recover the link, the watchdog reboots
 
 **What now happens:** `homelab-kind.service`, installed by
 [`scripts/07-kind-autostart.sh`](https://github.com/pedrospinosa/t2-mac-ubuntu-server/blob/master/scripts/07-kind-autostart.sh)
-in the host repository, runs after Docker at every boot, as the normal user:
+in the host repository, runs after Docker at every boot, as the normal user,
+from the checkout `/etc/default/homelab-kind` names (`HOMELAB_CHECKOUT`,
+`~/dev/dagship-io/homelab` on the homelab box; that script writes the file):
 
 ```bash
 ./hl -p homelab recover          # the same, by hand, at any time
@@ -518,64 +520,26 @@ purpose. Never `netplan apply` anything while doing this — not that the
 cluster touches netplan, but the rule stands: this box has one link and it
 is Wi-Fi.
 
-## Two toolsets: the platform profiles
+## One toolset
 
-The multi-user profiles (`platform`, `platform-test`, spec P4) run the kind
-and node image that Kubeflow's Community Distribution is tested on at
-`KUBEFLOW_DIST_VERSION`, read from its
-`tests/install_KinD_create_KinD_cluster_install_kustomize.sh` at that tag: for
-26.03.1, kind v0.32.0 and Kubernetes 1.36.1. Kubeflow's script takes whatever
-kubectl is newest; here it is pinned to the newest 1.36 patch, since kubectl
-supports one minor version of skew either way and 1.33 against 1.36 is three.
-The standalone profiles keep dagship's nightly versions above. A profile
-chooses with `TOOLS=platform`, and `lib/common.sh` then takes the
-`PLATFORM_*` pins from `versions.env`.
+Every profile runs the same kind and Kubernetes: `KIND_VERSION` with its
+default node image, and kubectl at the same minor (`versions.env`), which
+Kubeflow Pipelines 2.18 and Argo Workflows 4.1 are tested on. The binaries
+are `~/.local/bin/kind` and `~/.local/bin/kubectl`, and every script reaches
+them through `kind()` and `kubectl()` in `lib/common.sh`, which call that
+path and check nothing else on PATH. There were two sets, side by side as
+`kind-<version>` and `kubectl-<version>`, while the standalone profiles
+followed dagship's nightly and the multi-user ones the Kubeflow
+distribution; both reasons are gone, and so are the versioned names.
 
-From the same script, two more create-time settings, kept only for the
-platform profiles (the `hl:platform` blocks of `cluster/kind.yaml.tmpl`): the
-API server issues service-account tokens as `https://kubernetes.default.svc`,
-which the distribution's oauth2-proxy and Istio expect of in-cluster tokens,
-and there is a second worker. Ours, not the script's: the API server also
-runs the `DenyServiceExternalIPs` admission plugin (with kubeadm's
-`NodeRestriction`), since a Profile's editors may create Services and a
-Service's `externalIPs` could take traffic meant for any address
-(CVE-2020-8554; components/kubeflow-roles).
+## Images a node no longer runs
 
-**How the gateway gets 8443 and 8880.** kind maps the host ports to NodePorts
-30043 and 30008 on the control-plane node (`GATEWAY_NODE_HTTPS_PORT`,
-`GATEWAY_NODE_HTTP_PORT`, set by each platform profile), and the Istio
-component makes the gateway's Service a NodePort on those; lint checks the
-two agree. The gateway pod runs on that same node and its Service has
-`externalTrafficPolicy: Local`, so traffic reaches it unNATed, with its
-client's address, and its NetworkPolicy can tell the cluster's own pods
-(which it refuses) from everyone else. Both ports sit in the NodePort range's
-static band (30000 to 30085 for the default range), which the API server
-never assigns on its own, so no Service created earlier can hold them.
-
-P4-1 first planned the ingress-nginx pattern instead, the gateway pod taking
-the node's own 80 and 443 as `hostPort`; that cannot work, because
-`istio-system` enforces the restricted Pod Security standard, which forbids
-a hostPort, and relaxing it would weaken istiod too. The mapping is
-create-time, and it changed before any platform cluster depended on it
-(`platform-test` was recreated; `platform` did not exist). The standalone
-profiles keep the node's 80 and 443, as the live cluster was created (C5).
-
-Two kinds and two kubectls live side by side in `~/.local/bin`, each under its
-version (`kind-<version>`, `kubectl-<version>`), and every script calls them
-through the `kind()` and `kubectl()` functions in `lib/common.sh`, never
-through whatever is first on `PATH`. Those functions never download: `up`,
-`down`, `render` and `registry-gc` fetch (`hl_tool`), and `recover`, which runs
-at boot when the network may be down, only checks (`hl_need`). A plain `kind`
-or `kubectl` from before this change whose checksum is the pin is adopted
-under its versioned name, offline. `registry-gc` reads each cluster with the
-kubectl of the profile that names it.
-
-To run a profile's kubectl by hand, call it by version with the profile's
-context: `~/.local/bin/kubectl-<version> --context kind-<cluster>`; the
-versions are in `versions.env`. Plain `kubectl` and `kind` on `PATH` are
-whatever you installed yourself.
-
-Checked on `platform-test` when this was set up (2026-11-16): the
-`ingress-ready` node label still applies through the same kubeadm patch, and
-containerd 2.3 on the 1.36 node image still reads the registry `config_path`,
-so pulls from `localhost:5001` work unchanged.
+kind turns the kubelet's image collection off, so a node kept every image it
+ever pulled: by 2026-12-02 four clusters held 230 GB, about 85% of it images
+no container used. `cluster/kind.yaml.tmpl` turns it back on: an image
+unused for `IMAGE_GC_MAX_AGE` (`profiles/common.env`, a week) is removed,
+and all unused ones once the disk the nodes share with the host passes 85%,
+until it is back under 75%. It is the kubelet's own setting, fixed when the
+cluster is created, so a cluster made before this keeps collecting nothing.
+A pod that needs a removed image pulls it again, from the local registry or
+the internet.
