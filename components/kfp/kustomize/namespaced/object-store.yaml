@@ -1,17 +1,8 @@
-# How step pods reach the artifact store. Two things the cluster provides:
-#
-# 1. A stable in-cluster DNS name that does not encode which store KFP happens
-#    to ship. KFP 2.16 moved from MinIO to seaweedfs and kept the secret name
-#    `mlpipeline-minio-artifact` for compatibility; the service name did
-#    change. `object-store.kubeflow.svc.cluster.local` is an alias that only
-#    this file has to update if it changes again.
-#
-# 2. A namespaced Secret, `axl-object-store`, the run ServiceAccount can read:
-#    the credentials of upstream's `mlpipeline-minio-artifact` in the env-var
-#    shape S3 clients pick up unchanged via envFrom. It is not in this file:
-#    components/kfp/install.sh creates it if absent, copying the values from
-#    KFP's own Secret, so no credential is written into git (D5). The name
-#    predates the rename to dagship and is kept, since clients refer to it.
+# A stable in-cluster DNS name for the artifact store that does not encode
+# which store KFP happens to ship. KFP 2.16 moved from MinIO to seaweedfs and
+# kept the secret name `mlpipeline-minio-artifact` for compatibility; the
+# service name did change. `object-store.kubeflow.svc.cluster.local` is an
+# alias that only this file has to update if it changes again.
 apiVersion: v1
 kind: Service
 metadata:

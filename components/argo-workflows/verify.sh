@@ -75,7 +75,7 @@ hl_check "argo-server: --auth-mode=client only, plain HTTP" server_args
 hl_check "NodePort argo-server-nodeport is 32746" nodeport_is argo-server-nodeport 32746
 hl_check "NodePort seaweedfs-s3-nodeport is 30333" nodeport_is seaweedfs-s3-nodeport 30333
 hl_check "default artifact repository: bucket $bucket in the store, with mlpipeline-minio-artifact" artifact_repo
-hl_check "Secrets mlpipeline-minio-artifact and axl-object-store in $runs, with their keys" secrets_there
+hl_check "Secret mlpipeline-minio-artifact in $runs, with its keys" secrets_there
 
 hl_check "workflow-runner can create workflowtaskresults in $runs" hl_can "$runner" create workflowtaskresults.argoproj.io -n "$runs"
 hl_check "workflow-runner can patch workflowtaskresults in $runs" hl_can "$runner" patch workflowtaskresults.argoproj.io -n "$runs"

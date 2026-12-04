@@ -6,16 +6,14 @@
 # which). Applied in manifests/' order and waited for. Server-side apply,
 # nothing fetched. Safe to re-run.
 #
-# On a profile without kfp, two Secrets are made here and never committed
-# (D5), the ones components/kfp/install.sh leaves on a profile with it:
+# On a profile without kfp, one Secret is made here and never committed (D5),
+# the one Kubeflow Pipelines brings on a profile with it:
 #
 #   mlpipeline-minio-artifact   the store's key (accesskey, secretkey), random,
 #                               created if absent and kept if present.
 #                               SeaweedFS reads it at start; the controller's
 #                               artifact repository and dagship's Run Config
 #                               read it too.
-#   axl-object-store            the same key in the env-var shape S3 clients
-#                               read through envFrom, as components/kfp makes it.
 
 set -euo pipefail
 # shellcheck source=lib/common.sh
@@ -57,30 +55,6 @@ stringData:
 SECRET
     unset ak sk
     ok "argo-workflows: Secret $ns/mlpipeline-minio-artifact created, random"
-  fi
-  if kc -n "$ns" get secret axl-object-store >/dev/null 2>&1; then
-    ok "argo-workflows: Secret axl-object-store present, kept"
-  else
-    # The base64 values as they are, never decoded.
-    ak="$(kc -n "$ns" get secret mlpipeline-minio-artifact -o jsonpath='{.data.accesskey}')"
-    sk="$(kc -n "$ns" get secret mlpipeline-minio-artifact -o jsonpath='{.data.secretkey}')"
-    [[ -n "$ak" && -n "$sk" ]] || die "argo-workflows: $ns/mlpipeline-minio-artifact has no accesskey/secretkey"
-    kc -n "$ns" create -f - >/dev/null <<SECRET
-apiVersion: v1
-kind: Secret
-metadata:
-  name: axl-object-store
-type: Opaque
-data:
-  AWS_ACCESS_KEY_ID: $ak
-  AWS_SECRET_ACCESS_KEY: $sk
-stringData:
-  AWS_ENDPOINT_URL: http://object-store.${ns}.svc.cluster.local:8333
-  AWS_REGION: us-east-1
-  S3_BUCKET: mlpipeline
-SECRET
-    unset ak sk
-    ok "argo-workflows: Secret axl-object-store created from mlpipeline-minio-artifact"
   fi
 
   hl_apply -f "$m/02-controller.no-kfp.yaml" >/dev/null

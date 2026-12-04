@@ -286,7 +286,7 @@ applied to the cluster by hand: a step uses only what this table lists.
 |---|---|
 | A cluster to submit to | KFP at `http://homelab:8080` (`dship submit --endpoint`) |
 | An image to run in | Its own: `dship build-image --from` a public Python with `uv` (`WORKFLOW_BASE_IMAGE`), pushed to the registry at `localhost:5001`. dagship comes from the workflow's lock |
-| S3 | `http://seaweedfs.kubeflow:8333` from pods (a Run Config's `in_cluster_endpoint`), bucket `mlpipeline`. Credentials: the Secret `mlpipeline-minio-artifact` in `kubeflow` (keys `accesskey`, `secretkey`), which is what a Run Config's `credentials_secret` and a Spark job's env name; `axl-object-store` holds the same credentials in the `AWS_*` shape, for a plain S3 client's `envFrom` |
+| S3 | `http://seaweedfs.kubeflow:8333` from pods (a Run Config's `in_cluster_endpoint`), bucket `mlpipeline`. Credentials: the Secret `mlpipeline-minio-artifact` in `kubeflow` (keys `accesskey`, `secretkey`), which is what a Run Config's `credentials_secret` and a Spark job's env name |
 | Spark | SparkApplications in `kubeflow`, created as `pipeline-runner`, run as `spark-driver`, on the image `images/spark/build.sh --print-image` names, with the `sparkConf` in [images/spark](images/spark/README.md) |
 | Distributed training | `@step(distributed=...)`, on the `dagship-torch` runtime |
 | Feast's online store | `redis.redis.svc.cluster.local:6379`, from pods in `kubeflow` only (a NetworkPolicy; Redis has no password), and not from the host |

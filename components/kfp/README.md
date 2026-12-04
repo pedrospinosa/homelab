@@ -42,7 +42,7 @@ the render:
 | `kustomize/namespaced/` | Everything namespaced, from upstream, plus this cluster's overlays: seaweedfs 4.51 (`SEAWEEDFS_IMAGE`), host-facing NodePort services, a larger artifact PVC, a NetworkPolicy fix for kind, the `workflow-runner` ServiceAccount, and the `object-store` alias. |
 | `render.sh` | Fills in `KFP_VERSION` and the seaweedfs image and renders both into `manifests/`, then takes the UI signing key's Job and empty Secret out. Byte-identical when re-run. Fails if upstream's seaweedfs is not `SEAWEEDFS_IMAGE`, if its workflow defaults changed, or if the signing key is made another way. |
 | `manifests/` | The exact YAML `install.sh` applies. Never edited by hand. |
-| `install.sh` | Server-side apply, cluster-scoped first, then waits for every deployment. Creates the `axl-object-store` Secret if absent. |
+| `install.sh` | Server-side apply, cluster-scoped first, then waits for every deployment. Creates the UI's signing key if absent. |
 | `verify.sh` | Deployments, both host ports, NodePorts, the alias, the Secret, `workflow-runner`'s grants and what it is refused. `--smoke`: an Argo Workflow as `workflow-runner` round-trips an object through the alias. |
 | `uninstall.sh` | Removes it all, database and artifacts included. |
 
@@ -57,10 +57,8 @@ with public default credentials, and they appear in `manifests/02-kfp.yaml`:
 They are fine for a lab reached only from the LAN, and **must change before
 any use beyond one**. `tests/lint.sh` fails if any other Secret is committed.
 
-`axl-object-store` is ours. It is the same store credentials in the env-var
-shape S3 clients read through `envFrom`, and `install.sh` creates it from
-`mlpipeline-minio-artifact` instead of keeping a copy in git. The name
-predates the rename to dagship and is kept for the clients that use it.
+A step reads the store with `mlpipeline-minio-artifact` itself, through
+`secretKeyRef`; this repository makes no copy of it in another shape.
 
 ## What has gone wrong before
 
@@ -98,9 +96,6 @@ predates the rename to dagship and is kept for the clients that use it.
   200, S3A takes the directory for a file, and the output committer's rename
   fails. The overlay runs 4.51, KFP 2.18.0's image; details and the upgrade
   procedure in [docs/kubeflow-pipelines.md](../../docs/kubeflow-pipelines.md).
-- **`axl-object-store` was missing on the live cluster** on 2026-11-14,
-  although the manifests of the time declared it. Now `install.sh` recreates
-  it on every `up` when it is absent.
 - **KFP's API returns node IDs in a field called `pod_name`.** Under the Argo
   version this KFP bundles they are different strings, so pod-log lookups by
   that value return HTTP 500. The details are in

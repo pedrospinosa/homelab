@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # uninstall.sh — remove what install.sh added: KFP's namespaced objects, then
-# its namespace, CRDs and ClusterRoles. The namespace takes KFP's database,
-# artifact store and the axl-object-store Secret with it.
+# its namespace, CRDs and ClusterRoles. The namespace takes KFP's database
+# and artifact store with it.
 #
 #   uninstall.sh --yes                  on a disposable profile
 #   uninstall.sh --yes-destroy-live     on a long-lived one (D11)

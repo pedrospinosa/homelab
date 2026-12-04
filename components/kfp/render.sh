@@ -48,8 +48,7 @@ render namespaced     02-kfp.yaml
 
 # KFP 2.18's UI signing key. Upstream ships the Secret empty and a one-off
 # Job, with a ServiceAccount and a Role of its own, that fills it with a
-# random key. install.sh makes the Secret with its key instead, as it makes
-# axl-object-store: a Job that has run is gone an hour later (its TTL), so
+# random key. install.sh makes the Secret with its key instead: a Job that has run is gone an hour later (its TTL), so
 # every later `up` would start it again and `hl diff` would report it
 # missing in between; and an empty Secret applied again by the same field
 # manager would take the key away. So the Job, what it needs and the empty
