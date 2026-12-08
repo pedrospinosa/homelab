@@ -1,8 +1,8 @@
-# Rendered by components/trainer/render.sh from dagship-io/dagship deploy/kubeflow-trainer/rbac.yaml @ v0.3.2, and the same Role for workflow-runner. Do not edit.
+# Rendered by components/trainer/render.sh from its own dispatcher Role, in namespace kubeflow. Do not edit.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: dagship-trainjob-dispatcher
+  name: trainjob-dispatcher
   namespace: kubeflow
 rules:
 - apiGroups:
@@ -29,12 +29,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: dagship-trainjob-dispatcher
+  name: trainjob-dispatcher-pipeline-runner
   namespace: kubeflow
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: dagship-trainjob-dispatcher
+  name: trainjob-dispatcher
 subjects:
 - kind: ServiceAccount
   name: pipeline-runner
@@ -42,12 +42,12 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: dagship-trainjob-dispatcher-workflow-runner
+  name: trainjob-dispatcher-workflow-runner
   namespace: kubeflow
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: dagship-trainjob-dispatcher
+  name: trainjob-dispatcher
 subjects:
 - kind: ServiceAccount
   name: workflow-runner

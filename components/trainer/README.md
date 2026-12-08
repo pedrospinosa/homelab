@@ -1,27 +1,26 @@
 # components/trainer
 
-Kubeflow Trainer v2 and JobSet, in `kubeflow-system`, plus dagship's
-dispatcher RBAC and `dagship-torch` runtime: the test bed for dagship's
-Dispatch Step, with Trainer as the first Step Provider. First installed
+Kubeflow Trainer v2 and JobSet, in `kubeflow-system`, plus the RBAC that lets
+a pipeline step run a TrainJob: distributed training for the pipelines layer,
+from upstream's manifests alone. First installed
 by hand on 2026-10-31; a component since spec P1.
 
 | | Version (`versions.env`) | Why that version |
 |---|---|---|
-| Kubeflow Trainer | `TRAINER_VERSION`, v2.3.0 when written | The release dagship's C2 work was built against. Its e2e matrix runs Kubernetes 1.32 to 1.35. |
+| Kubeflow Trainer | `TRAINER_VERSION`, v2.3.0 when written | The latest release when written. Its e2e matrix runs Kubernetes 1.32 to 1.35. |
 | JobSet | `JOBSET_VERSION`, v0.12.0 | Not chosen here: Trainer's overlay pins it. `render.sh` refuses if they disagree. |
-| dagship's files | tag `v$DAGSHIP_VERSION` | dagship is their source of truth (spec section 4). |
 
 Runtimes (`ClusterTrainingRuntime`): the eight stock ones (`torch-distributed`,
 `jax-distributed`, `xgboost-distributed`, `mlx-distributed`,
-`deepspeed-distributed`, three `torchtune-*`) and `dagship-torch`. Only
-`torch-distributed` and `dagship-torch` have been run here.
+`deepspeed-distributed`, three `torchtune-*`). Only `torch-distributed` has
+been run here.
 
 TrainJobs run in `kubeflow` with either host, since both hosts run their steps
 there and bring the same store (`seaweedfs.kubeflow:8333`, bucket
 `mlpipeline`). Who dispatches them is the host's ServiceAccount, and
-`manifests/05-dagship-rbac.yaml` gives the same Role to both:
+`manifests/04-dispatcher-rbac.yaml` gives the same Role, `trainjob-dispatcher`, to both:
 
-| Host | Dispatch Step's ServiceAccount |
+| Host | ServiceAccount that runs TrainJobs |
 |---|---|
 | Kubeflow Pipelines (`kfp`) | `pipeline-runner` |
 | Argo Workflows (`argo-workflows`) | `workflow-runner` |
@@ -34,12 +33,11 @@ so this component is installed after one (`components/ORDER`).
 
 | Path | What |
 |---|---|
-| `render.sh`, `split-manager.py` | Regenerate `manifests/` from the pins. Needs a dagship checkout with tags (`DAGSHIP_SRC`). |
+| `render.sh`, `split-manager.py` | Regenerate `manifests/` from the pins. |
 | `manifests/01-jobset.yaml`, `02-trainer.yaml` | Trainer's `overlays/manager`, split so JobSet goes first. |
 | `manifests/03-runtimes.yaml` | Trainer's `overlays/runtimes`. |
-| `manifests/04-dagship.yaml` | dagship's `deploy/kubeflow-trainer/dagship-torch.yaml`: the `dagship-torch` runtime. |
-| `manifests/05-dagship-rbac.yaml` | dagship's `deploy/kubeflow-trainer/rbac.yaml`: the `dagship-trainjob-dispatcher` Role and RoleBinding for `pipeline-runner` in `kubeflow`. Only with `kfp`. |
-| `install.sh` | Applies them in that order (`05` only with `kfp`), waiting for each controller. Server-side apply is required: the CRDs are too large for client-side. |
+| `manifests/04-dispatcher-rbac.yaml` | This repository's own: the `trainjob-dispatcher` Role in `kubeflow` and its RoleBindings for `pipeline-runner` and `workflow-runner`. |
+| `install.sh` | Applies them in that order, waiting for each controller. Server-side apply is required: the CRDs are too large for client-side. |
 | `verify.sh` | Controllers, runtimes, and the dispatching ServiceAccount's grants both ways: 10 that must be allowed, 6 that must be refused. `--smoke` runs (b) and (c) below, `--smoke=heavy` adds (a). |
 | `uninstall.sh` | Removes it all. Deleting the CRDs deletes every TrainJob, so it asks first. |
 | `smoke/*.yaml.tmpl` | The smoke tests, rendered with the pinned images by `verify.sh`. |
@@ -52,7 +50,7 @@ so this component is installed after one (`components/ORDER`).
 - **(b)** A TrainJob pod, on an image with an S3 client (`SMOKE_KUBECTL_IMAGE`
   carries the AWS CLI), writes, reads back and deletes an object in the store.
   No runner image: the smoke proves the pod, the Secret and the store.
-- **(c)** The Dispatch Step's whole lifecycle, run as the dispatching
+- **(c)** A TrainJob's whole lifecycle, run as the dispatching
   ServiceAccount (`pipeline-runner`, or `workflow-runner` on `argo`) from an
   ordinary pod: read the runtime, create a TrainJob, wait on its condition,
   read the JobSet, pods and logs, delete it, and check nothing is left.
@@ -65,8 +63,8 @@ export SMOKE_PYTHON_IMAGE="$PYTHON_BASE_IMAGE"
 envsubst < components/trainer/smoke/probes/failure-probes.yaml.tmpl | kc create -f -
 ```
 
-Then delete the `dagship-probe-*` TrainJobs, and the
-`dagship-probe-fail-fast` TrainingRuntime, by name.
+Then delete the `trainer-probe-*` TrainJobs, and the
+`trainer-probe-fail-fast` TrainingRuntime, by name.
 
 ## Cluster notes
 
@@ -105,7 +103,7 @@ A pod whose image is already on the node is not affected.
 | (c) lifecycle as `pipeline-runner` | Created, waited, read JobSet, pods and logs, deleted; 0 pods left |
 | KFP afterwards | Same deployment generations and images, same 14 running pods and restart counts, health OK |
 
-## What C2 should know
+## Running TrainJobs from a pipeline step
 
 These were observed on this install, except where marked as not tested.
 
@@ -148,10 +146,10 @@ These were observed on this install, except where marked as not tested.
 - To name a stuck image in the error, read the pods' `waiting` state while polling. The
   `DeadlineExceeded` message won't say why.
 
-### Dispatch Step
+### A step that runs a TrainJob
 
 - Always set `activeDeadlineSeconds`; it is the only thing that ends a stuck pull.
-- The Dispatch Step must delete the TrainJob itself. Finished jobs stayed until deleted, and the
+- The step must delete the TrainJob itself. Finished jobs stayed until deleted, and the
   spec has no TTL field.
 - A TrainJob has no owner reference, so nothing ties it to the KFP pod that made it. A cancelled
   run probably leaves it running (not tested).
@@ -162,7 +160,7 @@ These were observed on this install, except where marked as not tested.
 
 ### Images
 
-- The runtime image can be replaced per job with `trainer.image`. The dagship runner worked this way
+- The runtime image can be replaced per job with `trainer.image`. A runner image worked this way
   in (b) and (c).
 - The runner image has boto3 but not `torch` or the `kubernetes` client. Each rank does receive
   `PET_NNODES`, `PET_NODE_RANK`, `PET_NPROC_PER_NODE`, `PET_MASTER_ADDR` and `PET_MASTER_PORT`,

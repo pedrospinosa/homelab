@@ -23,8 +23,8 @@ ns="$KFP_NAMESPACE"
 # Who dispatches TrainJobs (components/trainer/verify.sh): KFP's
 # pipeline-runner, or on a profile without kfp Argo's workflow-runner, each
 # through its own binding to the same Role.
-if hl_installs kfp; then tsa=pipeline-runner tbind=dagship-trainjob-dispatcher
-else tsa=workflow-runner tbind=dagship-trainjob-dispatcher-workflow-runner; fi
+if hl_installs kfp; then tsa=pipeline-runner; else tsa=workflow-runner; fi
+tbind=trainjob-dispatcher-$tsa
 
 # name | component | expected FAIL line (substring) | command that breaks it
 CASES=(
@@ -33,7 +33,7 @@ CASES=(
   "kfp-secret|kfp|Secret ml-pipeline-ui-tensorboard-proxy has the UI's signing key|kc -n $ns delete secret ml-pipeline-ui-tensorboard-proxy"
   "kfp-rolebinding|kfp|workflow-runner can patch workflows|kc -n $ns delete rolebinding workflow-runner-pipeline-runner"
   "trainer-rolebinding|trainer|$tsa can create trainjobs|kc -n $ns delete rolebinding $tbind"
-  "trainer-runtime|trainer|runtime dagship-torch exists|kc delete clustertrainingruntime dagship-torch"
+  "trainer-runtime|trainer|runtime torch-distributed exists|kc delete clustertrainingruntime torch-distributed"
   "trainer-controller|trainer|Trainer controller Available|kc -n kubeflow-system scale deploy kubeflow-trainer-controller-manager --replicas=0"
   "spark-rolebinding|spark-operator|$tsa can create sparkapplications|kc -n $ns delete rolebinding spark-application-submitter"
   "spark-controller|spark-operator|controller Available|kc -n spark-operator scale deploy spark-operator-controller --replicas=0"

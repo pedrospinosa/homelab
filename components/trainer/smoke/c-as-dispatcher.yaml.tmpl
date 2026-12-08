@@ -1,17 +1,16 @@
-# (c) The Dispatch Step's whole lifecycle, run as the ServiceAccount a Dispatch Step runs as
+# (c) A TrainJob's whole lifecycle, run as the ServiceAccount a pipeline step runs as
 # (${DISPATCHER_SA}: KFP's pipeline-runner, or Argo's workflow-runner) from an ordinary pod in
 # its namespace: create the TrainJob, wait on its condition, read its status, pods
-# and logs, then delete it and check the children went with it. Exactly the calls dagship's
-# Trainer Step Adapter makes (dagship/dispatch/adapters/kubeflow_trainer.py: namespaced
-# TrainJobs and pods only), so it passes on exactly the grants of dagship's RBAC. An earlier
-# version also read the ClusterTrainingRuntime and the JobSet, which that RBAC does not grant
-# and the adapter never does.
+# and logs, then delete it and check the children went with it. Namespaced TrainJobs and
+# pods only, so it passes on exactly the grants of manifests/04-dispatcher-rbac.yaml. An
+# earlier version also read the ClusterTrainingRuntime and the JobSet, which that RBAC does
+# not grant and a step never needs.
 apiVersion: v1
 kind: Pod
 metadata:
   labels:
     homelab.dagship.io/smoke: "true"
-  name: dagship-smoke-c-dispatcher
+  name: trainer-smoke-c-dispatcher
   namespace: ${TRAINJOB_NAMESPACE}
 spec:
   serviceAccountName: ${DISPATCHER_SA}
@@ -27,14 +26,14 @@ spec:
       args:
         - |
           set -euo pipefail
-          NS=${TRAINJOB_NAMESPACE} JOB=dagship-smoke-c
+          NS=${TRAINJOB_NAMESPACE} JOB=trainer-smoke-c
           kubectl auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
 
           kubectl create -f - <<'YAML'
           apiVersion: trainer.kubeflow.org/v1alpha1
           kind: TrainJob
           metadata:
-            name: dagship-smoke-c
+            name: trainer-smoke-c
             namespace: ${TRAINJOB_NAMESPACE}
           spec:
             runtimeRef:

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 #
-# install.sh — JobSet, the Trainer controller, the stock runtimes, then
-# dagship's dagship-torch runtime and, on a profile that installs kfp, its
-# dispatcher RBAC for pipeline-runner, in that order. On any other profile the
-# component whose ServiceAccount dispatches binds it (on `argo`,
-# argo-workflows' workflow-runner).
+# install.sh — JobSet, the Trainer controller, the stock runtimes, then the
+# dispatcher RBAC that lets a pipeline step run a TrainJob (pipeline-runner
+# and workflow-runner, in KFP_NAMESPACE), in that order.
 #
 # Server-side apply is required, not just preferred: the CRDs exceed the
 # client-side annotation limit. Each controller is waited for before the next
@@ -28,8 +26,7 @@ hl_rolled_out kubeflow-system "kubeflow-trainer-controller-manager" 300 >&2
 ok "trainer: Trainer controller ready"
 
 hl_apply -f "$m/03-runtimes.yaml" >/dev/null
-hl_apply -f "$m/04-dagship.yaml" >/dev/null
 kc get namespace "$KFP_NAMESPACE" >/dev/null 2>&1 \
   || die "trainer: no namespace $KFP_NAMESPACE; a host (kfp or argo-workflows) brings it and is installed first"
-hl_apply -f "$m/05-dagship-rbac.yaml" >/dev/null
-ok "trainer: runtimes, dagship-torch, and dagship's RBAC for pipeline-runner and workflow-runner in $KFP_NAMESPACE, applied"
+hl_apply -f "$m/04-dispatcher-rbac.yaml" >/dev/null
+ok "trainer: runtimes, and the dispatcher RBAC for pipeline-runner and workflow-runner in $KFP_NAMESPACE, applied"

@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 #
 # verify.sh — are Trainer and JobSet running, and does the ServiceAccount a
-# Dispatch Step runs as have exactly the grants it needs? One `ok` or `FAIL`
+# pipeline step runs as have exactly the grants it needs to run a TrainJob? One `ok` or `FAIL`
 # line per assertion; exit 1 if any failed.
 #
 # TrainJobs run in KFP_NAMESPACE with either host, and that ServiceAccount is
 # the host's: pipeline-runner on a profile with kfp, workflow-runner on one
-# with argo-workflows alone (manifests/05-dagship-rbac.yaml binds both). The
+# with argo-workflows alone (manifests/04-dispatcher-rbac.yaml binds both). The
 # store is the one that namespace's mlpipeline-minio-artifact opens.
 #
 #   verify.sh                 read-only
 #   verify.sh --smoke         also (b) a TrainJob pod round-trips an object in
-#                             the store, and (c) the Dispatch Step's whole
+#                             the store, and (c) a TrainJob's whole
 #                             lifecycle runs as that ServiceAccount
 #   verify.sh --smoke=heavy   also (a) two torch ranks rendezvous. Pulls the
 #                             stock runtime image, about 3 GB (spec section 6)
 #
 # Smoke objects carry homelab.dagship.io/smoke=true and are deleted on exit.
-# The grants are asserted both ways (C7): what dagship's RBAC must allow, and
+# The grants are asserted both ways (C7): what the dispatcher RBAC must allow, and
 # what least privilege says it must not.
 
 set -euo pipefail
@@ -44,8 +44,7 @@ runtime_count_is() { [[ "$(kc get clustertrainingruntimes --no-headers | wc -l)"
 hl_check "JobSet controller Available" available jobset-controller-manager
 hl_check "Trainer controller Available" available kubeflow-trainer-controller-manager
 hl_check "runtime torch-distributed exists" kc get clustertrainingruntime torch-distributed
-hl_check "runtime dagship-torch exists" kc get clustertrainingruntime dagship-torch
-hl_check "9 ClusterTrainingRuntimes (8 stock + dagship-torch)" runtime_count_is 9
+hl_check "8 ClusterTrainingRuntimes, the stock ones" runtime_count_is 8
 
 for v in create get list watch patch delete; do
   hl_check "$sa_name can $v trainjobs in $ns" hl_can "$SA" "$v" trainjobs.trainer.kubeflow.org -n "$ns"
@@ -72,7 +71,7 @@ if [[ -n "$smoke" ]]; then
     kc -n "$ns" delete trainjob,pod -l "${HL_SMOKE_LABEL}=true" --ignore-not-found --wait=false >/dev/null 2>&1 || true
     # (c) creates its own TrainJob, which carries no label; it deletes it
     # itself on success, and this catches a failed run.
-    kc -n "$ns" delete trainjob dagship-smoke-c --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    kc -n "$ns" delete trainjob trainer-smoke-c --ignore-not-found --wait=false >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
   cleanup
@@ -82,19 +81,19 @@ if [[ -n "$smoke" ]]; then
       < "$here/smoke/$1.yaml.tmpl" | kc create -f - >/dev/null
   }
   lifecycle_ok() {
-    kc -n "$ns" wait pod/dagship-smoke-c-dispatcher --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s >/dev/null \
-      && kc -n "$ns" logs dagship-smoke-c-dispatcher | grep -qx DISPATCH-LIFECYCLE-OK
+    kc -n "$ns" wait pod/trainer-smoke-c-dispatcher --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s >/dev/null \
+      && kc -n "$ns" logs trainer-smoke-c-dispatcher | grep -qx DISPATCH-LIFECYCLE-OK
   }
 
   create b-store
   hl_check "smoke (b): a TrainJob pod in $ns, as default, round-trips an object in $STORE_ENDPOINT" \
-    kc -n "$ns" wait trainjob/dagship-smoke-b --for=condition=Complete --timeout=300s
+    kc -n "$ns" wait trainjob/trainer-smoke-b --for=condition=Complete --timeout=300s
   create c-as-dispatcher
-  hl_check "smoke (c): Dispatch Step lifecycle as $sa_name in $ns" lifecycle_ok
+  hl_check "smoke (c): a TrainJob's lifecycle as $sa_name in $ns" lifecycle_ok
   if [[ "$smoke" == heavy ]]; then
     create a-torch-2node
     hl_check "smoke (a): two torch ranks rendezvous over gloo" \
-      kc -n "$ns" wait trainjob/dagship-smoke-a --for=condition=Complete --timeout=900s
+      kc -n "$ns" wait trainjob/trainer-smoke-a --for=condition=Complete --timeout=900s
   fi
 fi
 

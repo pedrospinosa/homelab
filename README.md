@@ -96,11 +96,6 @@ Your box is not called `homelab`: set `LAN_HOST_NAME` in
 `profiles/common.env` to its name, which MLflow admits as a Host and an
 Origin (the cluster's registry already uses the machine's own hostname).
 
-Rendering the Trainer component also needs a checkout of
-[dagship](https://github.com/dagship-io/dagship) with its release tags, at
-`~/dev/dagship-io/dagship` or wherever `DAGSHIP_SRC` points. Installing does
-not: the rendered output is committed.
-
 ### Using it from dagship
 
 | | Kubeflow Pipelines | Argo Workflows |
@@ -247,7 +242,7 @@ out, before it touches anything.
 | Component | Namespace | What a workflow uses it for |
 |---|---|---|
 | [`kfp`](components/kfp/README.md) | `kubeflow` | Runs the pipelines; seaweedfs is the S3 store everything shares |
-| [`trainer`](components/trainer/README.md) | `kubeflow-system` | Distributed PyTorch steps (dagship's Dispatch Step, runtime `dagship-torch`) |
+| [`trainer`](components/trainer/README.md) | `kubeflow-system` | Distributed training: TrainJobs that a pipeline step runs, on the stock runtimes |
 | [`spark-operator`](components/spark-operator/README.md) | `spark-operator` | SparkApplications submitted by steps, on [`images/spark`](images/spark/README.md) |
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
@@ -288,7 +283,7 @@ applied to the cluster by hand: a step uses only what this table lists.
 | An image to run in | Its own: `dship build-image --from` a public Python with `uv` (`WORKFLOW_BASE_IMAGE`), pushed to the registry at `localhost:5001`. dagship comes from the workflow's lock |
 | S3 | `http://seaweedfs.kubeflow:8333` from pods (a Run Config's `in_cluster_endpoint`), bucket `mlpipeline`. Credentials: the Secret `mlpipeline-minio-artifact` in `kubeflow` (keys `accesskey`, `secretkey`), which is what a Run Config's `credentials_secret` and a Spark job's env name |
 | Spark | SparkApplications in `kubeflow`, created as `pipeline-runner`, run as `spark-driver`, on the image `images/spark/build.sh --print-image` names, with the `sparkConf` in [images/spark](images/spark/README.md) |
-| Distributed training | `@step(distributed=...)`, on the `dagship-torch` runtime |
+| Distributed training | `@step(distributed=...)`, on the `dagship-torch` runtime, which dagship installs (`deploy/kubeflow-trainer/dagship-torch.yaml`); the grants to run a TrainJob are the `trainer` component's |
 | Feast's online store | `redis.redis.svc.cluster.local:6379`, from pods in `kubeflow` only (a NetworkPolicy; Redis has no password), and not from the host |
 | MLflow | `http://mlflow.mlflow.svc.cluster.local:5000` from pods (`MLFLOW_TRACKING_URI` in the Run Config); `http://homelab:8888` from the host, by name (the LAN IP is refused), with the two variables in [components/mlflow](components/mlflow/README.md#what-a-client-needs-to-know) |
 
