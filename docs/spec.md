@@ -28,7 +28,7 @@ Rebuild the homelab from git.
 - **Host layer:** every setting on the MacBook comes from a script in
   `t2-mac-ubuntu-server`, or is a documented manual step where a script is
   impossible (firmware, OS install, router).
-- **Platform layer:** from a clean clone of `dagship-io/homelab`, one command
+- **Platform layer:** from a clean clone of this repository, one command
   builds the kind cluster and everything on it, a second command proves it
   works, and the same two commands work on any Linux host with Docker.
 - **Demo pieces:** Spark Operator, the Spark image, Redis and MLflow from the

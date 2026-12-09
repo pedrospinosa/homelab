@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# verify.sh — is KFP standalone up and reachable the way dagship uses it?
+# verify.sh — is KFP standalone up and reachable the way a pipeline client uses it?
 # One `ok` or `FAIL` line per assertion; exit 1 if any failed.
 #
 #   verify.sh            read-only

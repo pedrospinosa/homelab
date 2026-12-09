@@ -1,11 +1,14 @@
 # homelab
 
-The platform layer of the Dagship homelab as code: one kind cluster with two
-hosts for dagship workflows, Kubeflow Pipelines and Argo Workflows, over one
-set of components (Kubeflow Trainer, the Spark Operator, MLflow, Redis for
-Feast), rebuilt from this repository with one command and proven with a
-second. It is one person's test area: no logins, no multi-tenancy (that stack
-is at the git tag `multi-user-final`). The contracts every file here follows
+The Kubeflow ecosystem on one machine, as code: one kind cluster with two
+workflow hosts, Kubeflow Pipelines and Argo Workflows, over one set of
+components (Kubeflow Trainer, the Spark Operator, MLflow, Redis for Feast,
+KServe), rebuilt from this repository with one command and proven with a
+second. Any client that speaks Kubeflow Pipelines' or Argo's API can use it:
+the KFP SDK, the `argo` CLI, or a tool built on them such as
+[dagship](https://github.com/dagship-io/dagship), which is what the examples
+below use. It is one person's test area: no logins, no multi-tenancy (that
+stack is at the git tag `multi-user-final`). The contracts every file here follows
 and every decision, with its date and reason, are in
 [docs/spec.md](docs/spec.md).
 
@@ -61,7 +64,7 @@ named in `/etc/default/homelab-kind`, which there is
 `~/dev/dagship-io/homelab`. Clone to that path on such a box.
 
 ```bash
-git clone https://github.com/dagship-io/homelab.git && cd homelab
+git clone https://github.com/pedrospinosa/homelab.git && cd homelab
 ./hl -p homelab doctor          # is this host ready? says what is missing, changes nothing
 ./hl -p homelab up              # registry, kind cluster, images, then every component
 ./hl -p homelab verify --smoke  # every component's assertions, and real workloads
@@ -96,7 +99,11 @@ Your box is not called `homelab`: set `LAN_HOST_NAME` in
 `profiles/common.env` to its name, which MLflow admits as a Host and an
 Origin (the cluster's registry already uses the machine's own hostname).
 
-### Using it from dagship
+### Using it from a client
+
+What a client needs to reach each host. The commands are dagship's, the
+client this repository's `e2e` uses; the KFP SDK's `kfp.Client(host=...)` and
+`argo submit --argo-server` take the same endpoints.
 
 | | Kubeflow Pipelines | Argo Workflows |
 |---|---|---|
@@ -147,7 +154,7 @@ what it installs. The repository installs three ways, and each is tested:
 | What it is | the server's cluster: both hosts | its disposable twin | Kubeflow Pipelines alone | Argo Workflows alone |
 | Cluster | `homelab` | `homelab-test` | `homelab-kfp` | `homelab-argo` |
 | `down` | refused without `--yes-destroy-live` | `--yes` | `--yes` | `--yes` |
-| KFP UI (dagship's `--endpoint`) | `http://homelab:8080` | `http://homelab:18080` | `http://homelab:28080` | none |
+| KFP UI server (a client's endpoint) | `http://homelab:8080` | `http://homelab:18080` | `http://homelab:28080` | none |
 | argo-server | `http://homelab:2746` | `http://homelab:12746` | none | `http://homelab:52746` |
 | S3 (seaweedfs, bucket `mlpipeline`) | `:8333` | `:18333` | `:28333` | `:58333` |
 | MLflow (UI and API) | `http://homelab:8888` | `http://homelab:18888` | `http://homelab:28888` | `http://homelab:58888` |
@@ -254,7 +261,7 @@ Argo Workflows is a second host, beside Kubeflow Pipelines or without it:
 
 | Component | Namespace | What it does there |
 |---|---|---|
-| [`argo-workflows`](components/argo-workflows/README.md) | `kubeflow` | `argo-server`, the API dagship's Argo adapter calls (client auth, plain HTTP). Beside Kubeflow Pipelines it uses KFP's own workflow controller and store. Without, as on the `argo` profile, it brings the same controller, store and `workflow-runner` under the same names, so every other component works beside either host. |
+| [`argo-workflows`](components/argo-workflows/README.md) | `kubeflow` | `argo-server`, the API a client submits through, such as the `argo` CLI or dagship's Argo adapter (client auth, plain HTTP). Beside Kubeflow Pipelines it uses KFP's own workflow controller and store. Without, as on the `argo` profile, it brings the same controller, store and `workflow-runner` under the same names, so every other component works beside either host. |
 
 ### What it costs at idle
 
@@ -266,12 +273,12 @@ kind nodes, on a box with 16 CPUs and 62 GiB. Kubeflow Pipelines with MySQL
 and seaweedfs was 930 MiB of it and MLflow 561 MiB. Not measured again since
 Pipelines 2.18, Kubernetes 1.36 and `argo-server`.
 
-## The line with the demo
+## The line with a workflow
 
 This repository is the platform: the cluster, what runs on it, and the
-addresses and grants a workflow is given. The ML platform demo, and any other
-workflow, lives in its own repository and owns everything that describes the
-work: the dagship workflow and its steps, the Run Config, the Feast feature
+addresses and grants a workflow is given. A workflow, such as the ML platform
+demo, lives in its own repository and owns everything that describes the
+work: its pipeline and steps, its run configuration, the Feast feature
 repository (entities, feature views, `feature_store.yaml`), the MLflow helper
 and the lineage check, the data under `s3://mlpipeline/raw/`, and the model
 code. Nothing here knows about a particular workflow, and nothing there is
@@ -279,16 +286,17 @@ applied to the cluster by hand: a step uses only what this table lists.
 
 | A workflow needs | It gets, from here |
 |---|---|
-| A cluster to submit to | KFP at `http://homelab:8080` (`dship submit --endpoint`) |
-| An image to run in | Its own: `dship build-image --from` a public Python with `uv` (`WORKFLOW_BASE_IMAGE`), pushed to the registry at `localhost:5001`. dagship comes from the workflow's lock |
+| A cluster to submit to | KFP at `http://homelab:8080`, or `argo-server` at `http://homelab:2746` |
+| An image to run in | Its own, pushed to the registry at `localhost:5001`; with dagship, `dship build-image --from` a public Python with `uv` (`WORKFLOW_BASE_IMAGE`) |
 | S3 | `http://seaweedfs.kubeflow:8333` from pods (a Run Config's `in_cluster_endpoint`), bucket `mlpipeline`. Credentials: the Secret `mlpipeline-minio-artifact` in `kubeflow` (keys `accesskey`, `secretkey`), which is what a Run Config's `credentials_secret` and a Spark job's env name |
 | Spark | SparkApplications in `kubeflow`, created as `pipeline-runner`, run as `spark-driver`, on the image `images/spark/build.sh --print-image` names, with the `sparkConf` in [images/spark](images/spark/README.md) |
-| Distributed training | `@step(distributed=...)`, on the `dagship-torch` runtime, which dagship installs (`deploy/kubeflow-trainer/dagship-torch.yaml`); the grants to run a TrainJob are the `trainer` component's |
+| Distributed training | TrainJobs on Kubeflow Trainer's stock runtimes, or on one the workflow's tool installs (dagship installs `dagship-torch`); the grants to run a TrainJob are the `trainer` component's |
 | Feast's online store | `redis.redis.svc.cluster.local:6379`, from pods in `kubeflow` only (a NetworkPolicy; Redis has no password), and not from the host |
 | MLflow | `http://mlflow.mlflow.svc.cluster.local:5000` from pods (`MLFLOW_TRACKING_URI` in the Run Config); `http://homelab:8888` from the host, by name (the LAN IP is refused), with the two variables in [components/mlflow](components/mlflow/README.md#what-a-client-needs-to-know) |
 
 A change on either side of the line is made there: a new feature view is a
-commit to the demo; a new service the demo needs is a component here first.
+commit to the workflow's repository; a new service a workflow needs is a
+component here first.
 
 ## Tests
 
@@ -297,7 +305,7 @@ commit to the demo; a new service the demo needs is a component here first.
 | T0 | Static: shellcheck, kubeconform, pins in one place, no secrets | `./hl lint` (also in CI on every PR) |
 | T1 | Rendered output matches the pins | `./hl render && git diff --exit-code` (also weekly in CI) |
 | T2 | A clean clone builds everything | `down --yes`, `up`, `verify --smoke` on `test`, from a fresh clone |
-| T3 | dagship runs on it, same result as locally | `./hl -p test e2e` |
+| T3 | A real workflow (dagship's iris example) runs on it, same result as locally | `./hl -p test e2e` |
 | T4 | A second `up` changes nothing | `./hl -p test up && ./hl -p test diff` |
 | T5 | `verify` fails when things are broken | `HL_PROFILE=test tests/negative.sh` |
 | T6 | The live cluster matches git | `./hl -p homelab diff`, then `up`, `verify`, `e2e` |
