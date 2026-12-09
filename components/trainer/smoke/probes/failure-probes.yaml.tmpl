@@ -5,7 +5,7 @@
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
 metadata:
-  name: dagship-probe-crash
+  name: trainer-probe-crash
   namespace: kubeflow
 spec:
   runtimeRef:
@@ -29,7 +29,7 @@ spec:
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
 metadata:
-  name: dagship-probe-deadline
+  name: trainer-probe-deadline
   namespace: kubeflow
 spec:
   runtimeRef:
@@ -45,7 +45,7 @@ spec:
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
 metadata:
-  name: dagship-probe-badimage
+  name: trainer-probe-badimage
   namespace: kubeflow
 spec:
   runtimeRef:
@@ -60,7 +60,7 @@ spec:
 apiVersion: trainer.kubeflow.org/v1alpha1
 kind: TrainJob
 metadata:
-  name: dagship-probe-badimage-deadline
+  name: trainer-probe-badimage-deadline
   namespace: kubeflow
 spec:
   runtimeRef:

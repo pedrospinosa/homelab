@@ -10,7 +10,7 @@ kind: TrainJob
 metadata:
   labels:
     homelab.dagship.io/smoke: "true"
-  name: dagship-smoke-b
+  name: trainer-smoke-b
   namespace: ${TRAINJOB_NAMESPACE}
 spec:
   runtimeRef:
@@ -33,7 +33,7 @@ spec:
         set -eu
         aws configure set default.s3.addressing_style path
         s3api() { aws --endpoint-url "${STORE_ENDPOINT}" --region us-east-1 s3api "$@"; }
-        key="_dagship/trainer-smoke/$HOSTNAME.txt"
+        key="_homelab/trainer-smoke/$HOSTNAME.txt"
         printf 'hello from %s' "$HOSTNAME" > /tmp/body
         s3api put-object --bucket "${STORE_BUCKET}" --key "$key" --body /tmp/body >/dev/null
         s3api get-object --bucket "${STORE_BUCKET}" --key "$key" /tmp/got >/dev/null
