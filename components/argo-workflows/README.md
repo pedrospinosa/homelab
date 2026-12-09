@@ -1,15 +1,16 @@
 # argo-workflows
 
-Argo Workflows as a host for dagship: `argo-server`, the API dagship's Argo
-adapter calls (`dship submit/status/logs/outputs --target argo`), at
+Argo Workflows as a second host: `argo-server`, the API a client submits
+through (the `argo` CLI, or dagship's Argo adapter:
+`dship submit/status/logs/outputs --target argo`), at
 `ARGO_WORKFLOWS_VERSION` in `versions.env` (v4.1.6 when written).
 
 It installs beside Kubeflow Pipelines or without it, and presents the same
 thing either way: runs in the namespace `kubeflow`, as the ServiceAccount
 `workflow-runner`, with the store at `seaweedfs.kubeflow:8333`, its Secret
 `mlpipeline-minio-artifact` and the bucket `mlpipeline`. So a component that
-works beside one host works beside the other, and a dagship Run Config for
-Argo is the same with or without Kubeflow Pipelines.
+works beside one host works beside the other, and a client's store
+configuration for Argo is the same with or without Kubeflow Pipelines.
 
 ## What it installs
 
