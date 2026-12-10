@@ -6,7 +6,7 @@ components (Kubeflow Trainer, the Spark Operator, MLflow, Redis for Feast,
 KServe), rebuilt from this repository with one command and proven with a
 second. Any client that speaks Kubeflow Pipelines' or Argo's API can use it:
 the KFP SDK, the `argo` CLI, or a tool built on them such as
-[dagship](https://github.com/dagship-io/dagship), which is what the examples
+[dagship](https://pypi.org/project/dagship/), which is what the examples
 below use. It is one person's test area: no logins, no multi-tenancy (that
 stack is at the git tag `multi-user-final`). The contracts every file here follows
 and every decision, with its date and reason, are in
