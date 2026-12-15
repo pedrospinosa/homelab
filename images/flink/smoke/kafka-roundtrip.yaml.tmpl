@@ -1,0 +1,54 @@
+# The PyFlink smoke job (kafka_roundtrip.py, baked into the image), as a step
+# would run its own: a FlinkDeployment in application mode, created as the
+# step's account, run as the ServiceAccount flink, on this image. Rendered by
+# verify.sh --smoke with KFP_NAMESPACE, IMAGE, FLINK_VERSION,
+# FLINK_API_VERSION and RUN; deleted on exit.
+#
+# This is the shape of any PyFlink job on images/flink: the jar is Flink's
+# Python driver, the job is the .py file, and the Python is the image's
+# virtual environment, for the client (-pyclientexec) and the workers
+# (python.executable).
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: hl-smoke-flink-kafka
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  image: ${IMAGE}
+  # A Dockerfile change rebuilds under the same tag (images/flink/README.md).
+  imagePullPolicy: Always
+  flinkVersion: ${FLINK_API_VERSION}
+  serviceAccount: flink
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "1"
+    python.executable: /opt/venv/bin/python
+  podTemplate:
+    metadata:
+      labels:
+        homelab.dagship.io/smoke: "true"
+  jobManager:
+    resource:
+      memory: 1536m
+      cpu: 0.5
+  taskManager:
+    resource:
+      memory: 1536m
+      cpu: 0.5
+  job:
+    jarURI: local:///opt/flink/opt/flink-python-${FLINK_VERSION}.jar
+    entryClass: org.apache.flink.client.python.PythonDriver
+    args:
+    - -pyclientexec
+    - /opt/venv/bin/python
+    - -py
+    - /opt/homelab/smoke/kafka_roundtrip.py
+    - --bootstrap
+    - homelab-kafka-bootstrap.kafka.svc.cluster.local:9092
+    - --source
+    - hl-smoke-flink-in-${RUN}
+    - --sink
+    - hl-smoke-flink-out-${RUN}
+    parallelism: 1
+    upgradeMode: stateless

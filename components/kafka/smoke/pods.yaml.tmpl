@@ -1,0 +1,114 @@
+# verify.sh --smoke renders these with KFP_NAMESPACE, KAFKA_CLIENT_IMAGE and
+# RUN, and deletes them on exit. Both run Strimzi's Kafka image, the broker's
+# own, for its command-line tools.
+#
+# hl-smoke-kafka-client, in the KFP namespace like a step: creates a topic
+# through the admin API, produces a message to it and consumes it back, then
+# produces to a topic nobody created (auto-creation) and reads that back too,
+# and deletes both topics. It succeeds only if every message comes back.
+#
+# hl-smoke-kafka-outsider, in `default`: the NetworkPolicy must stop it. It
+# first resolves the Service, so a refusal cannot be a DNS failure, and it
+# succeeds only if the connection times out: kindnet drops what a policy
+# refuses, while a broker that is down or has no endpoint answers at once.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-kafka-client
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 300
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: client
+    image: ${KAFKA_CLIENT_IMAGE}
+    imagePullPolicy: IfNotPresent
+    env:
+    - name: RUN
+      value: "${RUN}"
+    - name: KAFKA_HEAP_OPTS
+      value: -Xmx192m
+    - name: LOG_DIR
+      value: /tmp
+    command: [bash, -c]
+    args:
+    - |
+      set -u
+      bs=homelab-kafka-bootstrap.kafka.svc.cluster.local:9092
+      made="hl-smoke-$RUN" auto="hl-smoke-auto-$RUN" msg="hello $RUN"
+      cd /opt/kafka
+      roundtrip() {  # topic: produce one message, consume it back
+        echo "$msg" | bin/kafka-console-producer.sh --bootstrap-server "$bs" --topic "$1" >/dev/null 2>&1 || return 1
+        got=$(bin/kafka-console-consumer.sh --bootstrap-server "$bs" --topic "$1" --from-beginning \
+          --max-messages 1 --timeout-ms 60000 2>/dev/null)
+        [ "$got" = "$msg" ]
+      }
+      rc=0
+      if bin/kafka-topics.sh --bootstrap-server "$bs" --create --topic "$made" --partitions 1 --replication-factor 1 >/dev/null \
+         && roundtrip "$made"; then
+        echo "HL-SMOKE OK: created $made, produced and consumed \"$msg\" through $bs"
+      else
+        echo "HL-SMOKE FAILED: create, produce or consume on $made"; rc=1
+      fi
+      if roundtrip "$auto"; then
+        echo "HL-SMOKE OK: $auto was created by producing to it, and read back"
+      else
+        echo "HL-SMOKE FAILED: produce or consume on the uncreated topic $auto"; rc=1
+      fi
+      bin/kafka-topics.sh --bootstrap-server "$bs" --delete --topic "$made" >/dev/null 2>&1
+      bin/kafka-topics.sh --bootstrap-server "$bs" --delete --topic "$auto" >/dev/null 2>&1
+      exit "$rc"
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 512Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-kafka-outsider
+  namespace: default
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 180
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: outsider
+    image: ${KAFKA_CLIENT_IMAGE}
+    imagePullPolicy: IfNotPresent
+    command: [bash, -c]
+    args:
+    - |
+      svc=homelab-kafka-bootstrap.kafka.svc.cluster.local
+      getent hosts "$svc" >/dev/null || { echo "HL-SMOKE FAILED: $svc does not resolve"; exit 1; }
+      timeout 5 bash -c "exec 3<>/dev/tcp/$svc/9092"; rc=$?
+      case "$rc" in
+        124) echo "HL-SMOKE REFUSED: no answer from $svc:9092 in 5s from namespace default" ;;
+        0) echo "HL-SMOKE FAILED: reached $svc:9092 from namespace default"; exit 1 ;;
+        *) echo "HL-SMOKE FAILED: the connection failed at once ($rc), so not dropped by a policy"; exit 1 ;;
+      esac
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {memory: 64Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]

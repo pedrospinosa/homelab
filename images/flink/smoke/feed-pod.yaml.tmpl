@@ -1,0 +1,50 @@
+# verify.sh --smoke, before the job: a Kafka client in the KFP namespace, like
+# a step's poller, creates the job's two topics and writes three messages to
+# the first. Strimzi's Kafka image, the broker's own, for its tools. Rendered
+# with KFP_NAMESPACE, KAFKA_CLIENT_IMAGE and RUN; deleted on exit.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-flink-feed
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 300
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: feed
+    image: ${KAFKA_CLIENT_IMAGE}
+    imagePullPolicy: IfNotPresent
+    env:
+    - name: RUN
+      value: "${RUN}"
+    - name: KAFKA_HEAP_OPTS
+      value: -Xmx192m
+    - name: LOG_DIR
+      value: /tmp
+    command: [bash, -c]
+    args:
+    - |
+      set -eu
+      bs=homelab-kafka-bootstrap.kafka.svc.cluster.local:9092
+      cd /opt/kafka
+      for t in "hl-smoke-flink-in-$RUN" "hl-smoke-flink-out-$RUN"; do
+        bin/kafka-topics.sh --bootstrap-server "$bs" --create --topic "$t" --partitions 1 --replication-factor 1 >/dev/null
+      done
+      printf 'a-%s\nb-%s\nc-%s\n' "$RUN" "$RUN" "$RUN" \
+        | bin/kafka-console-producer.sh --bootstrap-server "$bs" --topic "hl-smoke-flink-in-$RUN" >/dev/null
+      echo "HL-SMOKE OK: three messages in hl-smoke-flink-in-$RUN"
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 512Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]

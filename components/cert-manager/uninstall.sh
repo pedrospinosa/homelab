@@ -2,8 +2,9 @@
 #
 # uninstall.sh — remove cert-manager. Deleting its CRDs deletes every
 # Certificate and Issuer on the cluster, so it asks first unless told
-# otherwise, and it refuses while KServe is installed: KServe's webhooks
-# serve a certificate cert-manager issued, and stop being renewed without it.
+# otherwise, and it refuses while KServe or the Flink operator is installed:
+# their webhooks serve a certificate cert-manager issued, and stop being
+# renewed without it.
 #
 #   uninstall.sh --yes                  on a disposable profile
 #   uninstall.sh --yes-destroy-live     on a long-lived one (D11)
@@ -28,6 +29,9 @@ elif (( ! yes && ! live )); then
 fi
 if kc get namespace kserve >/dev/null 2>&1; then
   die "KServe is installed and its webhooks need cert-manager: run components/kserve/uninstall.sh first."
+fi
+if kc get namespace flink-operator >/dev/null 2>&1; then
+  die "The Flink operator is installed and its webhook needs cert-manager: run components/flink-operator/uninstall.sh first."
 fi
 
 kc delete --ignore-not-found --timeout=300s -f "$m" >/dev/null

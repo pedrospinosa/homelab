@@ -1,0 +1,36 @@
+# Flink's own WordCount, from the examples in the official image: a bounded
+# job on built-in text, so it runs to FINISHED. Submitted as pipeline-runner
+# (the account a KFP step has), run as the ServiceAccount flink, in
+# application mode. verify.sh --smoke renders and deletes it. The image
+# needs nothing of ours: this proves the operator, its webhook and the grant;
+# images/flink's smoke proves PyFlink and Kafka.
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: hl-smoke-flink-wordcount
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  image: ${FLINK_IMAGE}
+  imagePullPolicy: IfNotPresent
+  flinkVersion: ${FLINK_API_VERSION}
+  serviceAccount: flink
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "1"
+  podTemplate:
+    metadata:
+      labels:
+        homelab.dagship.io/smoke: "true"
+  jobManager:
+    resource:
+      memory: 1024m
+      cpu: 0.5
+  taskManager:
+    resource:
+      memory: 1024m
+      cpu: 0.5
+  job:
+    jarURI: local:///opt/flink/examples/streaming/WordCount.jar
+    parallelism: 1
+    upgradeMode: stateless

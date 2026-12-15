@@ -1,0 +1,7 @@
+# Rendered by components/flink-operator/render.sh from the flink-operator namespace @ 1.16.1. Do not edit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: flink-operator
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
