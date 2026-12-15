@@ -2,9 +2,10 @@
 
 cert-manager, `CERT_MANAGER_VERSION` in `versions.env` (v1.21.3 when
 written), in namespace `cert-manager`: the controller, cainjector and the
-webhook, and its six CRDs. It is here for one thing, the certificate
-KServe's webhooks serve ([`components/kserve`](../kserve/README.md)), so it
-comes before `kserve` in `components/ORDER`. Nothing else in the homelab
+webhook, and its six CRDs. It is here for one thing, the certificates
+webhooks serve: KServe's ([`components/kserve`](../kserve/README.md)) and the
+Flink operator's ([`components/flink-operator`](../flink-operator/README.md)),
+so it comes before both in `components/ORDER`. Nothing else in the homelab
 uses it: no ClusterIssuer is made, no ACME account, no ingress certificate.
 
 ## Why this version
@@ -25,7 +26,7 @@ that nothing here needs.
 | Choice | Why |
 |---|---|
 | The namespace enforces Pod Security `restricted` | Upstream's namespace carries no label. Its three pods already meet `restricted`, and `render.sh` checks they still do, so the label costs nothing and a later release that needs more fails the render, not the install. |
-| No ClusterIssuer | KServe ships its own namespaced self-signed `Issuer`. A cluster-wide issuer would be something any namespace's Certificate could use, for nobody. |
+| No ClusterIssuer | KServe and the Flink operator each ship their own namespaced self-signed `Issuer`. A cluster-wide issuer would be something any namespace's Certificate could use, for nobody. |
 | `install.sh` waits until the webhook admits an Issuer | The Deployments are Available some seconds before cainjector writes the webhook's `caBundle`. KServe's install, which comes next, applies an Issuer at once and would be refused in between. The wait is a server-side dry run: it goes through the webhook and creates nothing. |
 | Nothing in git that a controller rewrites (C12) | The two webhook configurations are committed without a `caBundle`; cainjector writes it in the cluster, and `hl diff` does not see it, since server-side apply never owned the field. `render.sh` refuses a release that ships one, or a CRD with a conversion webhook. |
 
@@ -37,7 +38,7 @@ that nothing here needs.
 | `manifests/01-cert-manager.yaml` | The exact YAML applied: 47 objects. Two Roles and their bindings are in `kube-system`, where it keeps its leader-election leases. |
 | `install.sh` | Applies it, waits for the CRDs, the three rollouts, and the webhook. No Secret to make: cert-manager makes its own (`cert-manager-webhook-ca`). |
 | `verify.sh` | Read-only: the six CRDs, the three Deployments rolled out at the pinned version, the namespace's Pod Security, the `caBundle` cainjector wrote in both webhooks, and eight refusals (C7): a pod's default ServiceAccount, `pipeline-runner` and `workflow-runner` can make no Issuer, ClusterIssuer or Certificate and read no Secret of cert-manager's. `--smoke` adds a self-signed Issuer and a Certificate that becomes Ready, in a throwaway namespace. |
-| `uninstall.sh` | Removes it. Every Certificate and Issuer on the cluster goes with the CRDs, so it asks first, and it refuses while KServe is installed. |
+| `uninstall.sh` | Removes it. Every Certificate and Issuer on the cluster goes with the CRDs, so it asks first, and it refuses while KServe or the Flink operator is installed. |
 
 There is no `drift.sh`: `install.sh` creates nothing outside `manifests/`.
 

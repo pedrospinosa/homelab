@@ -1,0 +1,46 @@
+# A template: render.sh fills in KFP_NAMESPACE.
+#
+# What a step needs to run a Flink job: create a FlinkDeployment in the runs
+# namespace (or apply one: server-side apply is a patch), follow it to
+# RUNNING or FINISHED, read its pods' logs, and delete it when done. Granted
+# to the ServiceAccount a step runs as with either host, pipeline-runner
+# (Kubeflow Pipelines) and workflow-runner (Argo Workflows), as the Spark
+# Operator's grant is. Nothing cluster-wide, no `update` (a replace of the
+# whole object), no status writes (which would let a step fake RUNNING), no
+# session jobs, blue-green deployments or state snapshots.
+#
+# The Flink cluster a FlinkDeployment starts runs as the ServiceAccount
+# `flink` in the same namespace (the chart's, in 03-operator.yaml); a
+# FlinkDeployment names it as spec.serviceAccount.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flinkdeployment-submitter
+  namespace: ${KFP_NAMESPACE}
+rules:
+- apiGroups: ["flink.apache.org"]
+  resources: ["flinkdeployments"]
+  verbs: ["create", "get", "list", "watch", "patch", "delete"]
+- apiGroups: ["flink.apache.org"]
+  resources: ["flinkdeployments/status"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flinkdeployment-submitter
+  namespace: ${KFP_NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flinkdeployment-submitter
+subjects:
+- kind: ServiceAccount
+  name: pipeline-runner
+  namespace: ${KFP_NAMESPACE}
+- kind: ServiceAccount
+  name: workflow-runner
+  namespace: ${KFP_NAMESPACE}

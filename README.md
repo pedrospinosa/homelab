@@ -3,8 +3,8 @@
 The Kubeflow ecosystem on one machine, as code: one kind cluster with two
 workflow hosts, Kubeflow Pipelines and Argo Workflows, over one set of
 components (Kubeflow Trainer, the Spark Operator, MLflow, Redis for Feast,
-KServe), rebuilt from this repository with one command and proven with a
-second. Any client that speaks Kubeflow Pipelines' or Argo's API can use it:
+KServe, Kafka and the Flink operator), rebuilt from this repository with
+one command and proven with a second. Any client that speaks Kubeflow Pipelines' or Argo's API can use it:
 the KFP SDK, the `argo` CLI, or a tool built on them such as
 [dagship](https://pypi.org/project/dagship/), which is what the examples
 below use. It is one person's test area: no logins, no multi-tenancy (that
@@ -71,8 +71,8 @@ git clone https://github.com/pedrospinosa/homelab.git && cd homelab
 ./hl -p homelab e2e             # dagship's iris example on the cluster, compared with a local run
 ```
 
-A first `up` pulls several gigabytes of images over the network, builds two
-(Spark and MLflow), and takes half an hour or more on a
+A first `up` pulls several gigabytes of images over the network, builds three
+(Spark, MLflow and Flink), and takes half an hour or more on a
 slow link; later ones are quick. Every verb is safe to run again after an
 interruption: if `up` stops halfway, run it again.
 
@@ -141,7 +141,10 @@ dship compile flow.py:Flow --target kfp --config run-config.yaml \
 
 MLflow is `http://homelab:8888` from the host and
 `http://mlflow.mlflow.svc.cluster.local:5000` from a step; Feast's online
-store is `redis.redis.svc.cluster.local:6379`.
+store is `redis.redis.svc.cluster.local:6379`; Kafka is
+`homelab-kafka-bootstrap.kafka.svc.cluster.local:9092` from a step, and a
+Flink job is a `FlinkDeployment` in `kubeflow` on an image built from
+[`images/flink`](images/flink/README.md).
 
 ## Profiles
 
@@ -253,8 +256,10 @@ out, before it touches anything.
 | [`spark-operator`](components/spark-operator/README.md) | `spark-operator` | SparkApplications submitted by steps, on [`images/spark`](images/spark/README.md) |
 | [`redis`](components/redis/README.md) | `redis` | Feast's online store |
 | [`mlflow`](components/mlflow/README.md) | `mlflow` | Tracking, lineage and the model registry, on [`images/mlflow`](images/mlflow/README.md) |
-| [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Issues KServe's webhook certificate |
+| [`cert-manager`](components/cert-manager/README.md) | `cert-manager` | Issues KServe's and the Flink operator's webhook certificates |
 | [`kserve`](components/kserve/README.md) | `kserve`; models in `kubeflow` | Serves a model a step registered through MLflow, in Standard mode (plain Deployments) |
+| [`kafka`](components/kafka/README.md) | `kafka` | One Kafka broker (Strimzi, KRaft) a step publishes events to and a Flink job reads |
+| [`flink-operator`](components/flink-operator/README.md) | `flink-operator`; jobs in `kubeflow` | FlinkDeployments created by steps, in application mode, on [`images/flink`](images/flink/README.md) (PyFlink and the Kafka connector) |
 | [`gc`](components/gc/README.md) | (the host) | Optional: a timer that runs `./hl prune --apply` |
 
 Argo Workflows is a second host, beside Kubeflow Pipelines or without it:
@@ -292,6 +297,8 @@ applied to the cluster by hand: a step uses only what this table lists.
 | Spark | SparkApplications in `kubeflow`, created as `pipeline-runner`, run as `spark-driver`, on the image `images/spark/build.sh --print-image` names, with the `sparkConf` in [images/spark](images/spark/README.md) |
 | Distributed training | TrainJobs on Kubeflow Trainer's stock runtimes, or on one the workflow's tool installs (dagship installs `dagship-torch`); the grants to run a TrainJob are the `trainer` component's |
 | Feast's online store | `redis.redis.svc.cluster.local:6379`, from pods in `kubeflow` only (a NetworkPolicy; Redis has no password), and not from the host |
+| Kafka | `homelab-kafka-bootstrap.kafka.svc.cluster.local:9092` (plain, no authentication), from pods in `kubeflow` only (a NetworkPolicy), and not from the host. Topics are the workflow's: its client creates them, or producing to one creates it |
+| Flink | FlinkDeployments in `kubeflow`, created as `pipeline-runner`, run as `flink`, on an image `FROM` the one `images/flink/build.sh --print-image` names, with the `FlinkDeployment` in [images/flink](images/flink/README.md) |
 | MLflow | `http://mlflow.mlflow.svc.cluster.local:5000` from pods (`MLFLOW_TRACKING_URI` in the Run Config); `http://homelab:8888` from the host, by name (the LAN IP is refused), with the two variables in [components/mlflow](components/mlflow/README.md#what-a-client-needs-to-know) |
 
 A change on either side of the line is made there: a new feature view is a
@@ -317,8 +324,8 @@ runner, weekly, on demand, and on a pull request that changes `cluster/`,
 `lib/`, `profiles/` or `hl`; a failed weekly run opens an issue. A hosted
 runner cannot hold a whole cluster, so each job is one host or both
 (`HL_CI_HOST`: `kfp`, `argo` or `both`) plus at most one component
-(`HL_CI_COMPONENT`: Trainer, Spark Operator, Redis, MLflow). The same on any
-box:
+(`HL_CI_COMPONENT`: Trainer, Spark Operator, Redis, MLflow, KServe, Kafka,
+Flink). The same on any box:
 
 ```bash
 HL_CI_HOST=argo HL_CI_COMPONENT=mlflow ./hl -p ci up && HL_CI_HOST=argo HL_CI_COMPONENT=mlflow ./hl -p ci verify --smoke

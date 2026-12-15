@@ -1,0 +1,53 @@
+# verify.sh --smoke, after the job: a Kafka client in the KFP namespace reads
+# the job's output topic and succeeds only if it holds exactly the three
+# messages fed in, each marked by the job's Python function. Rendered with
+# KFP_NAMESPACE, KAFKA_CLIENT_IMAGE and RUN; deleted on exit, and both topics
+# with it (verify.sh).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hl-smoke-flink-check
+  namespace: ${KFP_NAMESPACE}
+  labels:
+    homelab.dagship.io/smoke: "true"
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 300
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: check
+    image: ${KAFKA_CLIENT_IMAGE}
+    imagePullPolicy: IfNotPresent
+    env:
+    - name: RUN
+      value: "${RUN}"
+    - name: KAFKA_HEAP_OPTS
+      value: -Xmx192m
+    - name: LOG_DIR
+      value: /tmp
+    command: [bash, -c]
+    args:
+    - |
+      set -u
+      bs=homelab-kafka-bootstrap.kafka.svc.cluster.local:9092
+      cd /opt/kafka
+      got=$(bin/kafka-console-consumer.sh --bootstrap-server "$bs" --topic "hl-smoke-flink-out-$RUN" \
+        --from-beginning --max-messages 3 --timeout-ms 60000 2>/dev/null | sort | tr '\n' ' ')
+      want="flink:a-$RUN flink:b-$RUN flink:c-$RUN "
+      if [ "$got" = "$want" ]; then
+        echo "HL-SMOKE OK: hl-smoke-flink-out-$RUN holds $got"
+      else
+        echo "HL-SMOKE FAILED: hl-smoke-flink-out-$RUN holds \"$got\", wanted \"$want\""; exit 1
+      fi
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 512Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]

@@ -53,6 +53,14 @@ CASES=(
   "kserve-reader-sa|kserve|ServiceAccount kserve-models in $ns carries that Secret|kc -n $ns delete sa kserve-models"
   "cert-manager-webhook|cert-manager|cert-manager, cainjector and webhook rolled out|kc -n cert-manager scale deploy cert-manager-webhook --replicas=0"
   "cert-manager-psa|cert-manager|namespace cert-manager enforces the restricted|kc label namespace cert-manager pod-security.kubernetes.io/enforce-"
+  # Streaming. The Kafka's own pods and NetworkPolicy are the operator's to
+  # put back, within seconds, so the breaks are the operator and what `up`
+  # applies.
+  "kafka-operator|kafka|Strimzi operator Available|kc -n kafka scale deploy strimzi-cluster-operator --replicas=0"
+  "kafka-psa|kafka|namespace kafka enforces the restricted|kc label namespace kafka pod-security.kubernetes.io/enforce-"
+  "flink-rolebinding|flink-operator|$tsa can create flinkdeployments|kc -n $ns delete rolebinding flinkdeployment-submitter"
+  "flink-operator-down|flink-operator|operator and webhook rolled out|kc -n flink-operator scale deploy flink-kubernetes-operator --replicas=0"
+  "flink-webhook-secret|flink-operator|the webhook keystore's password is one install.sh made|kc -n flink-operator delete secret flink-operator-webhook-secret"
   # Argo Workflows as a host: argo-server and who may submit through it.
   "argo-server-down|argo-workflows|Deployment argo-server Available|kc -n $ns scale deploy argo-server --replicas=0"
   "argo-server-nodeport|argo-workflows|NodePort argo-server-nodeport is 32746|kc -n $ns delete svc argo-server-nodeport"

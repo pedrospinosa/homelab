@@ -1,0 +1,79 @@
+# A template: render.sh fills in KAFKA_VERSION and KFP_NAMESPACE.
+#
+# One Kafka for the steps of either host: a single node that is both KRaft
+# controller and broker, as Strimzi's own kafka-single-node example, with
+# every replication factor at 1. Reached by pods in KFP_NAMESPACE at
+# homelab-kafka-bootstrap.kafka.svc.cluster.local:9092, in plain text with
+# no authentication: the NetworkPolicy Strimzi makes from networkPolicyPeers
+# is the access control, as Redis's own is. Any client admitted may create a
+# topic, through the admin API or by producing to it.
+#
+# No entity operator (Topic and User Operators): topics are a workflow's,
+# made by its own client, and there are no users.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: homelab
+spec:
+  replicas: 1
+  roles:
+  - controller
+  - broker
+  storage:
+    type: jbod
+    volumes:
+    # The cluster's default StorageClass (kind's local-path, which does not
+    # enforce the size). Kept when the Kafka is deleted; uninstall.sh
+    # deletes it.
+    - id: 0
+      type: persistent-claim
+      size: 10Gi
+      deleteClaim: false
+      kraftMetadata: shared
+  # A fixed heap under the container's limit: the page cache does the rest.
+  jvmOptions:
+    -Xms: 512m
+    -Xmx: 512m
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 1536Mi
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: homelab
+  namespace: kafka
+spec:
+  kafka:
+    version: ${KAFKA_VERSION}
+    listeners:
+    - name: plain
+      port: 9092
+      type: internal
+      tls: false
+      networkPolicyPeers:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: ${KFP_NAMESPACE}
+    config:
+      # One node: every replicated internal topic, and the default for new
+      # ones, has one replica.
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      # A producer may create its topic by writing to it (Kafka's default,
+      # stated): one partition unless the client asks for more.
+      auto.create.topics.enable: true
+      num.partitions: 1
+      # A week of data at most, and at most 1 GiB a partition, so a stream
+      # left running cannot fill the node's disk.
+      log.retention.hours: 168
+      log.retention.bytes: 1073741824
