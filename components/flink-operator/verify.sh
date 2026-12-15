@@ -32,7 +32,12 @@ SA="system:serviceaccount:${ns}:${runner}"
 here="$HL_ROOT/components/flink-operator"
 
 established() { [[ "$(kc get crd "$1" -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" == True ]]; }
-rolled_out() { hl_rolled_out flink-operator flink-kubernetes-operator 1; }
+# Rolled out, and running: hl_rolled_out counts a Deployment scaled to zero
+# as rolled out.
+rolled_out() {
+  hl_rolled_out flink-operator flink-kubernetes-operator 1 \
+    && [[ "$(kc -n flink-operator get deploy flink-kubernetes-operator -o jsonpath='{.status.availableReplicas}')" -ge 1 ]]
+}
 pinned_images() {
   local images
   images="$(kc -n flink-operator get deploy flink-kubernetes-operator -o jsonpath='{range .spec.template.spec.containers[*]}{.image}{"\n"}{end}')" || return 1
